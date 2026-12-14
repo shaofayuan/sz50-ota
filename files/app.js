@@ -1986,9 +1986,7 @@
                     '<span>升级进度</span><span id="otaPctText">' + pct + '%</span></div>' +
                     '<div style="height:8px;background:rgba(128,140,160,.25);border-radius:4px;overflow:hidden">' +
                     '<div id="otaPctBar" style="height:100%;width:' + pct + '%;background:linear-gradient(90deg,var(--accent-2,#06b6d4),var(--accent,#3b82f6));' +
-                    'border-radius:4px;transition:width .5s ease"></div></div>' +
-                    '<pre style="font-size:11px;color:#8a94a6;margin:10px 0 0;white-space:pre-wrap">' +
-                    otaEsc((st.log || '').split('|').join('\n')) + '</pre>';
+                    'border-radius:4px;transition:width .5s ease"></div></div>';
             }
             if (st.state === 'running') {
                 if (!OTA_TIMER) OTA_TIMER = setInterval(otaPollOnce, 2000);
@@ -1999,7 +1997,7 @@
                         { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
                     ]);
                 } else if (st.state === 'failed') {
-                    otaShowDialog('升级失败', '升级未完成，原文件已自动备份。请稍后重试。', [
+                    otaShowDialog('升级失败', '升级未完成，请稍后重试。', [
                         { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
                     ]);
                 }
