@@ -20,7 +20,8 @@ TMP=/tmp/.ota.$$
 WORK=/mnt/userdata
 OTA_CONF=/home/root/fyapp/ota.conf
 # 清单文件名：ota.conf 可写 manifest=version-new.json 指定新机专用清单，默认 version.json
-MANIFEST=$(sed -n 's/^[[:space:]]*manifest[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '')
+MANIFEST=$(sed -n 's/^[[:space:]]*manifest[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '
+')
 [ -n "$MANIFEST" ] || MANIFEST=version.json
 
 QUIET=0   # check 模式设为1：只 echo 不写日志，避免查询污染 status 的进度日志
@@ -132,7 +133,8 @@ if [ "$1" = "check" ]; then
     _live=""
     for _idx in /srv/www/index.html /webui/index.html; do
         [ -f "$_idx" ] || continue
-        _live=$(grep -o 'app\.js?v=[0-9][0-9.]*' "$_idx" 2>/dev/null | head -n1 | cut -d= -f2)
+        # 跳过 HTML 注释里的示例版本号（形如 <!-- app.js?v= -->），只取 script 标签的
+        _live=$(grep -oE '<script[^>]*src="app\.js\?v=[0-9][0-9.]*"' "$_idx" 2>/dev/null | head -n1 | grep -oE 'v=[0-9][0-9.]*' | cut -d= -f2)
         [ -n "$_live" ] && break
     done
     if [ -n "$_live" ]; then
