@@ -72,7 +72,14 @@ _get_manifest() {
             _IS_ZIP=1
             log "zip清单模式: $_u"
             progress 10
-            _dl "$TMP/pkg.zip" "$_u" 60 || return 1
+            # ★ 2026-12-14 修：codeload CDN 会缓存旧 zip，导致清单sha与文件不符校验失败。
+            #   加时间戳 query 绕过缓存（codeload 忽略该参数，但 CDN 视为新 URL）。
+            _dl_url="$_u"
+            case "$_dl_url" in
+                *\?*) _dl_url="$_dl_url&_t=$(date +%s)" ;;
+                *)    _dl_url="$_dl_url?_t=$(date +%s)" ;;
+            esac
+            _dl "$TMP/pkg.zip" "$_dl_url" 60 || return 1
             progress 35
             [ -s "$TMP/pkg.zip" ] || return 1
             mkdir -p "$TMP/pkg" 2>/dev/null
