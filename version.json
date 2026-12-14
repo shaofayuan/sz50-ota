@@ -1,8 +1,8 @@
 {
-  "version": "1.5.1",
+  "version": "1.5.2",
   "platform": "",
   "released": "2026-12-14",
-  "note": "apply防重复识别残留假run,允许自救",
+  "note": "版本判断改用页面ver源+数值比较,修当前版本显示1.3.9",
   "files": [
     {
       "path": "/webui/app.css",
@@ -12,7 +12,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "75480dea84dff12eaa770986f633fc42db3ab7041410364bc433ad6f030b1e25"
+      "sha256": "0d325eab54d960cc6e12be9e1bc40fc0c41699e19a7cafd9085f2a3067c050b9"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -32,7 +32,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "2767f59da8640ed195daa29620e820ef9b561373b093b2a01482b768cdcec3d7"
+      "sha256": "78d07951e635debf49df5334d035f800ef857b488c39e4cc2502099b2e0ef471"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
