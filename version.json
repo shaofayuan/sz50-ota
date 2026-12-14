@@ -1,8 +1,8 @@
 {
-  "version": "1.4.2",
+  "version": "1.4.3",
   "platform": "old",
   "released": "2026-12-14",
-  "note": "修复WiFi6型号显示:兼容hotspot.wifi_gen",
+  "note": "修复型号显示+publish_all同步遗漏",
   "files": [
     {
       "path": "/webui/app.css",
@@ -12,7 +12,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "cde29dba1f808f389c76e9dcc42b8785d8462275a0edc76e7d806a360ad72636"
+      "sha256": "75480dea84dff12eaa770986f633fc42db3ab7041410364bc433ad6f030b1e25"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -32,7 +32,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "dbbd8f92929b5a4529d3dd697bf3e9e2e9d6df607f5dcab2fe8fc756a3768eda"
+      "sha256": "fe8eaf122ba293d0c22a1c1b9820b316764cda1a550277d060a94f920fd02924"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
