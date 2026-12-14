@@ -1,8 +1,8 @@
 {
-  "version": "1.5.4",
+  "version": "1.5.5",
   "platform": "new",
   "released": "2026-12-15",
-  "note": "仅5G搜网修复:补CFUN复位+数据卡纠正",
+  "note": "切网模不丢卡:显式ATCMD_NODE复位+对面槽SIM重枚举",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "62071e15682ff5d97e49cea04b050dae6e8eb0bea9ce378d903710e112d99e58"
+      "sha256": "2bb3c361e2349401e0e1e04defab1e23012c56eb35ca9890980cfa9d4b2c7240"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "87ce225baccaa3a309daafa52027d7f158a1a7c64c6c04077c3e7e3c61d078cc"
+      "sha256": "774ae4b0aced5d7e5cc08db3c610b657ffdf4136f5842b2cde5de6625e04c85a"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
