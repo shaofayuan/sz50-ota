@@ -1,8 +1,8 @@
 {
-  "version": "1.4.3",
+  "version": "1.4.4",
   "platform": "old",
   "released": "2026-12-14",
-  "note": "修复型号显示+publish_all同步遗漏",
+  "note": "下载失败自动重试3次,避免卡10%",
   "files": [
     {
       "path": "/webui/app.css",
@@ -32,7 +32,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "fe8eaf122ba293d0c22a1c1b9820b316764cda1a550277d060a94f920fd02924"
+      "sha256": "5a34d7be9d7a4122d653b53e24ccc3cdb6c809d99f974a9e000ce67912d60d90"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
