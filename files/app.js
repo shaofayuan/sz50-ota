@@ -2050,23 +2050,16 @@
         $('#view').innerHTML =
             '<div class="grid g3">' +
             card({
-                title: '重启设备', sub: '安全重启，约 1~2 分钟', icon: 'refresh', color: 'c-blue',
-                body: '<div style="font-size:var(--fs-md);color:#8a94a6;margin-bottom:10px">' +
-                    '当前运行时长 ' + fmtDur(st.uptime || sys.Uptime) + '。重启期间热点会中断。</div>' +
-                    '<button class="btn primary" data-act="power" data-mode="reboot">立即重启</button>'
+                title: '重启设备', sub: '重启后热点短暂中断', icon: 'refresh', color: 'c-blue',
+                body: '<button class="btn primary" data-act="power" data-mode="reboot">立即重启</button>'
             }) +
             card({
-                title: '关机', sub: '关闭设备电源', icon: 'power', color: 'c-orange', grad: 'g-orange',
-                body: '<div style="font-size:var(--fs-md);color:#8a94a6;margin-bottom:10px">' +
-                    '关机后需手动重新上电。数据不会丢失。</div>' +
-                    '<button class="btn warn" data-act="power" data-mode="poweroff">立即关机</button>'
+                title: '关机', sub: '需手动重新上电', icon: 'power', color: 'c-orange', grad: 'g-orange',
+                body: '<button class="btn warn" data-act="power" data-mode="poweroff">立即关机</button>'
             }) +
             card({
-                title: '恢复出厂设置', sub: '仅恢复设置，保留用户数据', icon: 'close', color: 'c-red', grad: 'g-red',
-                body: '<div style="font-size:var(--fs-md);color:#8a94a6;margin-bottom:10px">' +
-                    '会清除：程序配置、定时任务、流量限额、黑白名单、DHCP 设置、壁纸。<br>' +
-                    '<b>/mnt/data 中的用户数据不会被删除。</b>执行后自动重启。</div>' +
-                    '<button class="btn danger" data-act="reset">恢复出厂设置</button>'
+                title: '恢复出厂设置', sub: '恢复设置，保留数据', icon: 'close', color: 'c-red', grad: 'g-red',
+                body: '<button class="btn danger" data-act="reset">恢复出厂设置</button>'
             }) +
             '</div>' +
             otaCardHTML +
