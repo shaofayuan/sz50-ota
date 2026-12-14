@@ -1,8 +1,8 @@
 {
-  "version": "1.3.27",
+  "version": "1.3.28",
   "platform": "new",
   "released": "2026-12-14",
-  "note": "修复新机平台误判+同步最新前端",
+  "note": "新机平台判据修复+codeload反缓存",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "c0cf2a5ecdd07e9f69df8ce97c35bfc71b59887afcbaefa63dab2b56dd707ab4"
+      "sha256": "a834a7b19ebe5967b1c7a5fec53befbc793c059a346f3654c0bc61a9ad66ddd3"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -27,7 +27,7 @@
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files-new/ota.sh",
-      "sha256": "3a654f1157aead877a6b54dbf32b5ef6a14d5162592ed64d8aae99c0eaa393cf"
+      "sha256": "3dbbf8ef74caf0f1b6a449dc6799ca78fb45285aa643e76670302cd03ffe6b6c"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
