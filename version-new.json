@@ -1,8 +1,8 @@
 {
-  "version": "1.4.9",
+  "version": "1.5.0",
   "platform": "new",
   "released": "2026-12-14",
-  "note": "修假running:用ota.start时间戳兼容busybox",
+  "note": "统一发布根治:所有清单文件从主源同步,dev.cgi不再遗漏",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "141edda76f4776666a426aa04abaedf85ef5c006d2c277a3c8a35c42a4c23d5c"
+      "sha256": "5cace9112c5871d21ada53bd30f4a001e5c0da441b4209ec89ac2b532aff2355"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
