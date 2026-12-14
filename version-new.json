@@ -1,8 +1,8 @@
 {
-  "version": "1.4.2",
+  "version": "1.4.3",
   "platform": "new",
   "released": "2026-12-14",
-  "note": "修复WiFi6型号显示:兼容hotspot.wifi_gen",
+  "note": "修复型号显示+publish_all同步遗漏",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "acfa9995404614721d561324222763f8b648e2186ad64065f248b0258388a994"
+      "sha256": "fe8eaf122ba293d0c22a1c1b9820b316764cda1a550277d060a94f920fd02924"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
