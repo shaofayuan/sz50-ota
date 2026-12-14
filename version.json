@@ -1,0 +1,48 @@
+{
+  "version": "1.3.11",
+  "platform": "old",
+  "released": "2026-12-14",
+  "note": "首个正式版: 中文SSID/信号修复/短信去重/守护判活/CPU优化/OTA",
+  "files": [
+    {
+      "path": "/webui/app.js",
+      "url": "files/app.js",
+      "sha256": "3e6cc4f177cf77f3c10372e47729701debb419ffa1b44dbc1cf93cf07cd4ca81"
+    },
+    {
+      "path": "/usr/local/bin/cpu_tune.sh",
+      "url": "files/cpu_tune.sh",
+      "sha256": "3b6048d3b7366b2740501de0cb3cb13752a92c2c49606b5849f5ae56bd38ca72"
+    },
+    {
+      "path": "/webui/cgi-bin/dev.cgi",
+      "url": "files/dev.cgi",
+      "sha256": "4594dac86a06a540126b2b82fc263dc3066fdf31b322d8f3904f0fa06c0d7acc"
+    },
+    {
+      "path": "/home/root/fyapp/lib/hotspot.sh",
+      "url": "files/hotspot.sh",
+      "sha256": "c66db18e8c6c5633f8ba1c309a3d47763b5f272433cda7a1b961634ef190af25"
+    },
+    {
+      "path": "/webui/index.html",
+      "url": "files/index.html",
+      "sha256": "1b6d729730e47c5bf2859662b87e984fa335252bb3c235ff7763ea5e4596bd47"
+    },
+    {
+      "path": "/webui/sms_pdu.py",
+      "url": "files/sms_pdu.py",
+      "sha256": "33a1c0e1712e676132189c2db9194e04b896ad0c7eb5f13fd2b69897dc23b02a"
+    },
+    {
+      "path": "/home/root/fyapp/smsfwd.sh",
+      "url": "files/smsfwd.sh",
+      "sha256": "1a28ccceebb4fb8398ed87145f18036c934a8aa97c32355dc14af6358e4a34c3"
+    },
+    {
+      "path": "/home/root/fyapp/lib/state.sh",
+      "url": "files/state.sh",
+      "sha256": "df5e3ce969f5057c3bd86a5797d7681ab0670a64a23d65c1f322ba9bd8295141"
+    }
+  ]
+}
