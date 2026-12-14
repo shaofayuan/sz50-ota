@@ -578,8 +578,17 @@ api_update_apply() {
     #   避免多进程同时下载/覆盖导致状态错乱、反复重启。
     #   （残留的假 run 由 status 的 180s 超时检测清理）
     if [ -f /mnt/userdata/ota.run ]; then
-        _st=$(cat /mnt/userdata/ota.done 2>/dev/null)
-        [ "$_st" = "0" ] || { _ok '{"ok":false,"msg":"升级已在进行中，请勿重复点击"}'; return 0; }
+        # ★ 2026-12-14 修：只有"新鲜"的升级(ota.start 在180s内)才算真在跑、拒绝重复。
+        #   ota.start 不存在或过期 = 残留的假 run（重启/崩溃遗留），必须允许重新升级，
+        #   否则用户永远卡在假running、无法自救（之前只看 run+done 就误锁死）。
+        _stamp=$(cat /mnt/userdata/ota.start 2>/dev/null)
+        case "$_stamp" in ''|*[!0-9]*) _stamp=0 ;; esac
+        _age=$(( $(date +%s) - _stamp ))
+        if [ "$_stamp" -gt 0 ] && [ "$_age" -lt 180 ]; then
+            _ok '{"ok":false,"msg":"升级已在进行中，请勿重复点击"}'; return 0
+        fi
+        # 残留：清掉再继续
+        rm -f /mnt/userdata/ota.run 2>/dev/null
     fi
     # ★ 自举引导：旧版 ota.sh 禁止更新自身(*/ota.sh)，会导致清单含 ota.sh 时升级中断。
     #   dev.cgi 本身可 OTA 更新，由它负责在升级前就地解除该禁令——
@@ -613,10 +622,11 @@ api_update_status() {
         #   旧逻辑只看 run 存在就判 running → 永远转圈。
         #   加超时：ota.log 最后更新超过 180s 视为残留，清理并判 failed。
         _now=$(date +%s)
-        # busybox stat 无 -c %Y，改读 apply 启动时写的纯数字时间戳文件
+        # busybox stat 无 -c %Y，改读 apply 启动时写的纯数字时间戳文件。
+        # ★ ota.start 不存在 = 旧版遗留的残留 run（旧apply没写时间戳）→ 直接判残留。
         _lm=$(cat /mnt/userdata/ota.start 2>/dev/null)
         case "$_lm" in ''|*[!0-9]*) _lm=0 ;; esac
-        if [ "$_lm" -gt 0 ] && [ $(( _now - _lm )) -gt 180 ]; then
+        if [ "$_lm" -eq 0 ] || [ $(( _now - _lm )) -gt 180 ]; then
             rm -f /mnt/userdata/ota.run 2>/dev/null
             echo 1 > /mnt/userdata/ota.done 2>/dev/null
             _done=1
