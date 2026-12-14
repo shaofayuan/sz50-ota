@@ -1,8 +1,8 @@
 {
-  "version": "1.3.22",
+  "version": "1.3.23",
   "platform": "old",
   "released": "2026-12-14",
-  "note": "云端更新卡片改用云下载图标",
+  "note": "修复发现新版本却提示已最新:本地版本读面板实际版本",
   "files": [
     {
       "path": "/webui/app.css",
@@ -12,7 +12,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "f4ebf27daf11fb6bf2df651faa5288ae0151f560c9306d28d8b86e32bfcc5ffc"
+      "sha256": "cde29dba1f808f389c76e9dcc42b8785d8462275a0edc76e7d806a360ad72636"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -32,12 +32,12 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "12b231a93b29f84651c63401624c03f0eeff319ad561d000af64b16e037bb7a4"
+      "sha256": "d158674eb48c6cef348cda363da1895786506811d94b8c6e760b1ac7603d8a99"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files/ota.sh",
-      "sha256": "d08bd1c4fadbcbe44eb7a89eb5b78b29209250e5df3b9b6dc2678933d9700541"
+      "sha256": "6c10c79933ac8897ddc83dba9b25d94b58c539b4bc143444c051cd28cfda3f96"
     },
     {
       "path": "/webui/sms_pdu.py",
