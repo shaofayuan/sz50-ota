@@ -128,15 +128,21 @@ if [ "$1" = "check" ]; then
     echo "说明=$_n"
     echo "本机平台=$(_local_platform)"
     [ -n "$_p" ] && [ "$_p" != "$(_local_platform)" ] && echo "警告: 清单平台与本机不符, 请勿升级"
-    # 本地版本：优先读面板 index.html 里实际运行的前端版本（用户看到的），
-    # 避免 ota_version 状态文件被手动操作写乱导致"发现新版本却提示已最新"。
+    # 本地版本：读面板 index.html 里实际运行的前端版本（用户看到的）。
+    # ★ 2026-12-14 终极修：老机上残留了旧的 /srv/www/index.html(1.3.9)，
+    #   之前 for 循环先扫 /srv/www 读到 1.3.9 就 break，永远读不到真正的 /webui(1.5.1)，
+    #   导致"明明1.5.1却报当前1.3.9、提示发现新版本"。
+    #   按平台只读对应目录：new→/srv/www，old→/webui，不再两个都扫。
+    if [ "$(_local_platform)" = "new" ]; then
+        _idx=/srv/www/index.html
+    else
+        _idx=/webui/index.html
+    fi
     _live=""
-    for _idx in /srv/www/index.html /webui/index.html; do
-        [ -f "$_idx" ] || continue
-        # 跳过 HTML 注释里的示例版本号（形如 <!-- app.js?v= -->），只取 script 标签的
-        _live=$(grep -oE '<script[^>]*src="app\.js\?v=[0-9][0-9.]*"' "$_idx" 2>/dev/null | head -n1 | grep -oE 'v=[0-9][0-9.]*' | cut -d= -f2)
-        [ -n "$_live" ] && break
-    done
+    if [ -f "$_idx" ]; then
+        # 简单 BRE：[0-9] 要求版本号紧跟其后，注释里的 "app.js?v=" 无数字自然排除
+        _live=$(grep -o 'app\.js?v=[0-9][0-9.]*' "$_idx" 2>/dev/null | head -n1 | cut -d= -f2)
+    fi
     if [ -n "$_live" ]; then
         echo "本地版本=$_live"
     elif [ -f "$WORK/ota_version" ]; then
