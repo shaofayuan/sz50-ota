@@ -2225,10 +2225,14 @@ _api_netmode_at() {
     # 记住用户选择（与 dbus 路径同口径：modem NV 不跨重启保留档位，落 conf 供回放/回显）
     _conf_set netmode_pref "$_aname"
     _conf_set netmode_ril "$(_ril_of "$_aslot")"
-    # 落定循环：读→比→重设，最多 5 次 × 5s，丢后台不阻塞接口（照搬原厂节奏）。
-    # 命令串整条拼进脚本文本——setsid 子 shell 拿不到本文件的函数，同 _netmode_settle。
+    # ★ 2026-12-14 修「仅5G搜网慢/搜不到」：照搬原厂 v510_startup_shell.sh 的完整序列。
+    #   原厂：写 SPTESTMODE → sleep 8 → CFUN=0 → CFUN=1 → 回读补发。
+    #   我们原来只写 SPTESTMODE + 读回比对，缺 CFUN 复位 → modem 不重新选网，
+    #   仅5G SA 时 CEREG 一直 2,0（实测 60s 完全不搜网）。补上复位才能触发 SA 搜网。
+    #   全程丢后台，接口立即返回，前端 20s 后回读校正。
     _nmpair="$_n1,$_n2"
     setsid sh -c "
+        # ① 档位落定：读→比→重设，最多 5 次 × 5s
         _i=0
         while [ \$_i -lt 5 ]; do
             sleep 5
@@ -2237,6 +2241,36 @@ _api_netmode_at() {
             [ \"\$_f\" = '$_nmpair' ] && break
             /sbin/atcmd 'AT+SPTESTMODE=$_nmpair' >/dev/null 2>&1
             _i=\$((_i + 1))
+        done
+        # ② 协议栈复位触发真正重新选网（等 AT 走完再 CFUN，否则撞 InProgress）
+        sleep 8
+        /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
+        sleep 1
+        /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+        # CFUN=1 可能被 ofono InProgress 拒掉，回读补发（原厂同款）
+        _ni=0
+        while [ \$_ni -lt 3 ]; do
+            sleep 4
+            _nc=\$(/sbin/atcmd 'AT+CFUN?' 2>/dev/null)
+            case \"\$_nc\" in
+                *': 1'*) break ;;
+                *) /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1 ;;
+            esac
+            _ni=\$((_ni + 1))
+        done
+        # ③ CFUN 复位会让 ofono 把数据卡改判到另一槽（已知坑）——纠正回目标槽，
+        #   否则 SA 档位写在目标槽、数据卡却跑到对面槽，就停在无 SA 的槽搜不到网。
+        _dc=\$(dbus-send --system --print-reply --reply-timeout=8000 --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null | sed -n 's/^[[:space:]]*object path \"\(.*\)\"\$/\1/p' | sed -n '1p')
+        [ -n \"\$_dc\" ] && [ \"\$_dc\" != '$(_ril_of "$_aslot")' ] && dbus-send --system --print-reply --reply-timeout=8000 --dest=org.ofono / org.ofono.Manager.SetDataCard objpath:$(_ril_of "$_aslot") >/dev/null 2>&1
+        # ④ CFUN 复位会把档位冲回默认，复位后再写一次目标档位并落定
+        _j=0
+        while [ \$_j -lt 3 ]; do
+            /sbin/atcmd 'AT+SPTESTMODE=$_nmpair' >/dev/null 2>&1
+            sleep 2
+            _v=\$(/sbin/atcmd 'AT+SPTESTMODE?' 2>/dev/null | sed -n 's/^+SPTESTMODE: *//p' | tr -d '\\r')
+            _f=\$(printf '%s' \"\$_v\" | cut -d, -f1,2 | tr -d ' ')
+            [ \"\$_f\" = '$_nmpair' ] && break
+            _j=\$((_j + 1))
         done
     " >/dev/null 2>&1 &
     # 把写入的档位一起返回，前端拿到就能立刻把选中的按钮画上，不必等回读
