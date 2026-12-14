@@ -18,6 +18,10 @@ LOG=/mnt/userdata/ota.log
 BASE_URL=""
 TMP=/tmp/.ota.$$
 WORK=/mnt/userdata
+OTA_CONF=/home/root/fyapp/ota.conf
+# 清单文件名：ota.conf 可写 manifest=version-new.json 指定新机专用清单，默认 version.json
+MANIFEST=$(sed -n 's/^[[:space:]]*manifest[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '')
+[ -n "$MANIFEST" ] || MANIFEST=version.json
 
 QUIET=0   # check 模式设为1：只 echo 不写日志，避免查询污染 status 的进度日志
 log() {
@@ -45,10 +49,17 @@ _dl() {
 command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || die "设备无 curl/wget"
 mkdir -p "$TMP" 2>/dev/null || die "无法建临时目录"
 
-# 平台探测：老机(913/fyapp gen)=old，新机(WiFi6)=new。
+# 平台探测：老机(913/fyapp gen)=old，新机(WiFi6/UDX710)=new。
 # 用于校验远程清单的 platform 字段，防止老机刷到新机包（路径 /srv/www vs /webui 不同）。
+# ★ 2026-12-14 修：旧判据 [ -d /srv/www ] && [ ! -d /home/root/fyapp/lib ] 在已适配新机上失效——
+#   适配会在 /home/root/fyapp/lib 建守护文件，导致新机被误判 old、apply 拒绝升级。
+#   改用硬件不可变特征（我方适配改不掉）：cmdline udx710 / aic8800驱动 / thttpd指向/srv/www。
+#   老机三项都不满足 → old；新机任一满足 → new。
 _local_platform() {
-    [ -d /srv/www ] && [ ! -d /home/root/fyapp/lib ] && echo new || echo old
+    grep -q 'udx710_marlin3' /proc/cmdline 2>/dev/null && { echo new; return 0; }
+    lsmod 2>/dev/null | grep -q 'aic8800' && { echo new; return 0; }
+    grep -q '/srv/www' /etc/thttpd.conf 2>/dev/null && { echo new; return 0; }
+    echo old
 }
 
 # 取版本清单：URL 指向 zip(codeload) 时，下载 zip 并从包内读 version.json；
@@ -61,15 +72,22 @@ _get_manifest() {
             _IS_ZIP=1
             log "zip清单模式: $_u"
             progress 10
-            _dl "$TMP/pkg.zip" "$_u" 60 || return 1
+            # ★ 2026-12-14 修：codeload CDN 会缓存旧 zip，导致清单sha与文件不符校验失败。
+            #   加时间戳 query 绕过缓存（codeload 忽略该参数，但 CDN 视为新 URL）。
+            _dl_url="$_u"
+            case "$_dl_url" in
+                *\?*) _dl_url="$_dl_url&_t=$(date +%s)" ;;
+                *)    _dl_url="$_dl_url?_t=$(date +%s)" ;;
+            esac
+            _dl "$TMP/pkg.zip" "$_dl_url" 60 || return 1
             progress 35
             [ -s "$TMP/pkg.zip" ] || return 1
             mkdir -p "$TMP/pkg" 2>/dev/null
             unzip -o -q "$TMP/pkg.zip" -d "$TMP/pkg" 2>/dev/null || return 1
             # GitHub codeload zip 带一层「仓库名-分支/」前缀，version.json 不在根，
             # 用 find 递归找（本地测试包没有前缀也能找到）
-            _vf=$(find "$TMP/pkg" -name version.json -type f 2>/dev/null | head -n1)
-            [ -n "$_vf" ] || { log "zip内无version.json"; return 1; }
+            _vf=$(find "$TMP/pkg" -name "$MANIFEST" -type f 2>/dev/null | head -n1)
+            [ -n "$_vf" ] || { log "zip内无$MANIFEST"; return 1; }
             cp -f "$_vf" "$TMP/ver.json"
             ;;
         *)
@@ -98,7 +116,7 @@ if [ "$1" = "check" ]; then
     # 本地版本：优先读面板 index.html 里实际运行的前端版本（用户看到的），
     # 避免 ota_version 状态文件被手动操作写乱导致"发现新版本却提示已最新"。
     _live=""
-    for _idx in /webui/index.html /srv/www/index.html; do
+    for _idx in /srv/www/index.html /webui/index.html; do
         [ -f "$_idx" ] || continue
         _live=$(grep -o 'app\.js?v=[0-9][0-9.]*' "$_idx" 2>/dev/null | head -n1 | cut -d= -f2)
         [ -n "$_live" ] && break
@@ -174,11 +192,14 @@ if [ "$1" = "apply" ]; then
             /dev/*|/proc/*|/sys/*|/dev/mtd*) die "禁止更新路径: $_path" ;;
         esac
         if [ -n "$_pkg" ]; then
-            # zip 模式：文件在解压目录里找 basename
+            # zip 模式：按清单 url 的完整相对路径定位（files/app.js 或 files-new/app.js）。
+            # ★ 2026-12-14 修：zip 内现在同时有 files/ 和 files-new/ 两套同名文件，
+            #   旧代码只取 basename + find|head 会拿到先出现的老机版 → 新机校验必失败。
+            #   _rel 形如 files-new/app.js，用路径后缀精确匹配。
             _bn=${_rel##*/}
-            _src=$(find "$TMP/pkg" -name "$_bn" -type f 2>/dev/null | head -n1)
-            [ -n "$_src" ] || die "zip 包内找不到: $_bn"
-            cp -f "$_src" "$TMP/f$_i" 2>/dev/null || die "取包内文件失败: $_bn"
+            _src=$(find "$TMP/pkg" -type f -path "*/$_rel" 2>/dev/null | head -n1)
+            [ -n "$_src" ] || die "zip 包内找不到: $_rel"
+            cp -f "$_src" "$TMP/f$_i" 2>/dev/null || die "取包内文件失败: $_rel"
         else
             log "[$_i] 下载 $_rel"
             _dl "$TMP/f$_i" "$BASE_URL/$_rel" 30 || die "下载失败: $_rel"
