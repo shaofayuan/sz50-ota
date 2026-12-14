@@ -1958,6 +1958,19 @@
         pg.style.display = 'none'; pg.textContent = '';
         m.style.display = 'flex';
     }
+    function otaLoading(text) {
+        var m = otaModal();
+        document.getElementById('otaModalTitle').textContent = '云端更新';
+        document.getElementById('otaModalBody').innerHTML =
+            '<div style="display:flex;align-items:center;gap:14px;min-height:90px">' +
+            '<div class="ota-spin" style="width:30px;height:30px;border:3px solid rgba(128,140,160,.3);' +
+            'border-top-color:var(--accent,#3b82f6);border-radius:50%;animation:ota-spin .8s linear infinite;flex:none"></div>' +
+            '<div style="font-size:var(--fs-md,14px);color:#c8d0dc" id="otaLoadingText">' + otaEsc(text || '正在检查更新，请稍候…') + '</div></div>' +
+            '<style>@keyframes ota-spin{to{transform:rotate(360deg)}}</style>';
+        document.getElementById('otaModalBtns').innerHTML = '';
+        var pg = document.getElementById('otaModalProgress'); pg.style.display = 'none'; pg.textContent = '';
+        m.style.display = 'flex';
+    }
     function otaCloseDialog() { var m = document.getElementById('otaModal'); if (m) m.style.display = 'none'; }
     function otaEsc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
         return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
@@ -1966,24 +1979,35 @@
     function otaPollOnce() {
         return get('api/update/status').then(function (st) {
             st = st || {};
+            var pct = Number(st.progress) || 0;
             var pg = document.getElementById('otaModalProgress');
-            if (pg) { pg.style.display = 'block'; pg.textContent = (st.log || '').split('|').join('\n'); }
+            if (pg) {
+                pg.style.display = 'block';
+                pg.innerHTML = '<div style="display:flex;justify-content:space-between;margin-bottom:5px">' +
+                    '<span>升级进度</span><span id="otaPctText">' + pct + '%</span></div>' +
+                    '<div style="height:8px;background:rgba(128,140,160,.25);border-radius:4px;overflow:hidden">' +
+                    '<div id="otaPctBar" style="height:100%;width:' + pct + '%;background:linear-gradient(90deg,var(--accent-2,#06b6d4),var(--accent,#3b82f6));' +
+                    'border-radius:4px;transition:width .5s ease"></div></div>' +
+                    '<pre style="font-size:11px;color:#8a94a6;margin:10px 0 0;white-space:pre-wrap">' +
+                    otaEsc((st.log || '').split('|').join('\n')) + '</pre>';
+            }
             if (st.state === 'running') {
                 if (!OTA_TIMER) OTA_TIMER = setInterval(otaPollOnce, 2000);
             } else {
                 if (OTA_TIMER) { clearInterval(OTA_TIMER); OTA_TIMER = null; }
                 if (st.state === 'success') {
-                    otaShowDialog('升级完成', '设备已升级到新版本，守护进程已重启。', [
+                    otaShowDialog('升级完成', '设备即将自动重启，重启后即为新版本。', [
                         { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
                     ]);
                 } else if (st.state === 'failed') {
-                    otaShowDialog('升级失败', '升级未完成，请查看日志或稍后重试。原文件已自动备份。', [
+                    otaShowDialog('升级失败', '升级未完成，原文件已自动备份。请稍后重试。', [
                         { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
                     ]);
                 }
             }
         }, function () {});
     }
+
     function otaPollStart() { if (!OTA_TIMER) { otaPollOnce(); OTA_TIMER = setInterval(otaPollOnce, 2000); } }
 
     function paintSys() {
@@ -2596,6 +2620,7 @@
                 });
                 break;
             case 'otaCheck':
+                otaLoading('正在检查更新，请稍候…');
                 run(function () {
                     return get('api/update/check').then(function (d) {
                         d = d || {};
@@ -2610,11 +2635,7 @@
                         var btns = [];
                         if (d.hasUpdate) {
                             btns.push({ text: '立即更新', cls: 'primary sm', onClick: function () {
-                                otaShowDialog('正在升级', '正在从云端下载并安装更新，请勿断电…', [
-                                    { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
-                                ]);
-                                var pg = document.getElementById('otaModalProgress');
-                                if (pg) { pg.style.display = 'block'; pg.textContent = '正在下发升级指令…'; }
+                                otaLoading('正在下发升级指令…');
                                 run(function () {
                                     return act('api/update/apply', {}).then(function () { otaPollStart(); });
                                 });
@@ -2622,6 +2643,10 @@
                         }
                         btns.push({ text: '关闭', cls: 'sm', onClick: otaCloseDialog });
                         otaShowDialog('发现新版本', body, btns);
+                    }, function (e) {
+                        otaShowDialog('检查失败', '无法连接更新服务器：' + otaEsc(e.message || e), [
+                            { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
+                        ]);
                     });
                 });
                 break;
