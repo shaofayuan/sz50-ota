@@ -1,8 +1,8 @@
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "platform": "new",
   "released": "2026-12-14",
-  "note": "统一发布根治:所有清单文件从主源同步,dev.cgi不再遗漏",
+  "note": "apply防重复识别残留假run,允许自救",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "5cace9112c5871d21ada53bd30f4a001e5c0da441b4209ec89ac2b532aff2355"
+      "sha256": "2767f59da8640ed195daa29620e820ef9b561373b093b2a01482b768cdcec3d7"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "35e32489c050ef69d514d4b87273192056d6128956a83fbf4890a090b7746723"
+      "sha256": "fc898f889b536edd15018885ca892e1cc68539a3cc98637fa2bcec8d57ef6340"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
