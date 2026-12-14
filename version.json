@@ -1,8 +1,8 @@
 {
-  "version": "1.5.6",
+  "version": "1.5.7",
   "platform": "",
   "released": "2026-12-15",
-  "note": "SA切换最终优化:早退口径修复+条件兜底复位,不打断不断网不丢卡",
+  "note": "WiFi6数据修复:PDP承载看护+APN自动设置",
   "files": [
     {
       "path": "/webui/app.css",
@@ -32,7 +32,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "9a3855b007fbc0601f6484fdd999a40ae228d6166476d146b08fc90d687e6bfe"
+      "sha256": "09b1a5f1e5df95a2db1e16b4d377b408f027dae1a1808003c246b9f84970717a"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
