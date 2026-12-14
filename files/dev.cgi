@@ -2193,8 +2193,19 @@ _api_netmode_at() {
     _aslot=$1; _amode=$2; _aname=$3
     set -- $(_netmode_pair)
     _c1=${1:-131}; _c2=${2:-3}
-    case "$_c1" in ''|0) _c1=131 ;; esac
-    case "$_c2" in ''|0|1) _c2=3 ;; esac
+    # ★ 2026-12-15 修「SA→SA 仍复位导致20s断网」：
+    #   _netmode_pair 优先用 ofono tech_pref（槽1报 LTE only=3），但 SA 让位值在
+    #   AT 档位是 1（1,128）。两个口径不同 → _n1=1 vs _c1=3 永远不等 → 每次点
+    #   「仅5G」都执行完整 CFUN 复位、断网20s。
+    #   写入目标是 AT 档位，早退比较也必须用 AT 原始回读（保留让位值1），同口径。
+    _atpair=$(/sbin/atcmd 'AT+SPTESTMODE?' 2>/dev/null | sed -n 's/^+SPTESTMODE: *//p' | tr -d '
+')
+    _a1=$(printf '%s' "$_atpair" | cut -d, -f1 | tr -dc '0-9')
+    _a2=$(printf '%s' "$_atpair" | cut -d, -f2 | tr -dc '0-9')
+    if [ -n "$_a1" ] && [ -n "$_a2" ]; then _c1=$_a1; _c2=$_a2; fi
+    case "$_c1" in '') _c1=131 ;; esac
+    case "$_c2" in '') _c2=3 ;; esac
+    # 注意：不再把让位值 1 兜底成 3 —— 1 是 SA 的合法让位值
     if [ "$_aslot" = "1" ]; then
         _n1=$_amode
         case "$_amode" in
@@ -2252,9 +2263,15 @@ _api_netmode_at() {
             /sbin/atcmd 'AT+SPTESTMODE=$_nmpair' >/dev/null 2>&1
             _i=\$((_i + 1))
         done
-        # ② 协议栈复位触发真正重新选网（等 AT 走完再 CFUN，否则撞 InProgress）
-        sleep 8
-        # ★ 2026-12-15：显式 ATCMD_NODE=目标槽——裸atcmd(跟随数据卡)的CFUN会让SIM去枚举，
+        # ② 条件兜底复位：实测写入档位后 4s 就能注册 SA，盲目 CFUN 反而打断注册、
+        #   造成 20s 断网 + SIM 瞬态丢失。等 12s，已注册(stat=1)就跳过复位；
+        #   没注册才做 CFUN 触发重新选网（照搬原厂序列）。
+        sleep 12
+        _reg=\$(/sbin/atcmd 'AT+CEREG?' 2>/dev/null | sed -n 's/^+CEREG: *//p' | tr -d '')
+        case \"\$_reg\" in
+            *,1,*) ;;
+            *)
+        # ★ 显式 ATCMD_NODE=目标槽——裸atcmd(跟随数据卡)的CFUN会让SIM去枚举，
         #   显式指定节点则不会(实测)。目标槽ril在父shell展开为具体值。
         ATCMD_NODE=$_tril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
         sleep 1
@@ -2270,6 +2287,8 @@ _api_netmode_at() {
             esac
             _ni=\$((_ni + 1))
         done
+            ;;
+        esac
         # ③ CFUN 复位会让 ofono 把数据卡改判到另一槽（已知坑）——纠正回目标槽，
         #   否则 SA 档位写在目标槽、数据卡却跑到对面槽，就停在无 SA 的槽搜不到网。
         _dc=\$(dbus-send --system --print-reply --reply-timeout=8000 --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null | sed -n 's/^[[:space:]]*object path \"\(.*\)\"\$/\1/p' | sed -n '1p')
