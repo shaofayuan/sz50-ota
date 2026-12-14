@@ -574,6 +574,14 @@ api_update_apply() {
     _u=$(api_update_url)
     [ -n "$_u" ] || { _err 1001 "未配置更新地址"; return 0; }
     [ -x "$OTA_SH" ] || { _err 1002 "设备缺少 ota.sh"; return 0; }
+    # ★ 自举引导：旧版 ota.sh 禁止更新自身(*/ota.sh)，会导致清单含 ota.sh 时升级中断。
+    #   dev.cgi 本身可 OTA 更新，由它负责在升级前就地解除该禁令——
+    #   这样无论设备上是哪版 ota.sh，都不再需要手动 push 引导。
+    if grep -q '\*/ota.sh|' "$OTA_SH" 2>/dev/null; then
+        mount -o remount,rw / 2>/dev/null
+        sed -i 's|\*/ota\.sh|/dev/|' "$OTA_SH" 2>/dev/null
+        chmod 755 "$OTA_SH" 2>/dev/null
+    fi
     rm -f /mnt/userdata/ota.done /mnt/userdata/ota.rebooted 2>/dev/null
     echo 0 > /mnt/userdata/ota.progress 2>/dev/null
     : > /mnt/userdata/ota.run 2>/dev/null
