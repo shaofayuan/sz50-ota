@@ -2,7 +2,7 @@
   "version": "1.5.7",
   "platform": "",
   "released": "2026-12-15",
-  "note": "WiFi6数据修复:PDP承载看护+APN自动设置",
+  "note": "WiFi6 PDP data guard",
   "files": [
     {
       "path": "/webui/app.css",
