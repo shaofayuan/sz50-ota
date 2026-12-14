@@ -95,8 +95,21 @@ if [ "$1" = "check" ]; then
     echo "说明=$_n"
     echo "本机平台=$(_local_platform)"
     [ -n "$_p" ] && [ "$_p" != "$(_local_platform)" ] && echo "警告: 清单平台与本机不符, 请勿升级"
-    # 本地版本（若有）
-    [ -f "$WORK/ota_version" ] && echo "本地版本=$(cat "$WORK/ota_version" 2>/dev/null)" || echo "本地版本=(未记录)"
+    # 本地版本：优先读面板 index.html 里实际运行的前端版本（用户看到的），
+    # 避免 ota_version 状态文件被手动操作写乱导致"发现新版本却提示已最新"。
+    _live=""
+    for _idx in /webui/index.html /srv/www/index.html; do
+        [ -f "$_idx" ] || continue
+        _live=$(grep -o 'app\.js?v=[0-9][0-9.]*' "$_idx" 2>/dev/null | head -n1 | cut -d= -f2)
+        [ -n "$_live" ] && break
+    done
+    if [ -n "$_live" ]; then
+        echo "本地版本=$_live"
+    elif [ -f "$WORK/ota_version" ]; then
+        echo "本地版本=$(cat "$WORK/ota_version" 2>/dev/null)"
+    else
+        echo "本地版本=(未记录)"
+    fi
     cleanup
     exit 0
 fi
