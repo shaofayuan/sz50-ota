@@ -2647,12 +2647,14 @@
                         d = d || {};
                         var el = document.getElementById('otaInfo');
                         if (el) el.textContent = '最新版本 ' + (d.remote || '--');
-                        var body = '<div style="color:#8a94a6;margin-bottom:8px">最新版本</div>' +
-                            '<div style="font-size:var(--fs-xl,20px);font-weight:700;color:var(--accent,#3b82f6);margin-bottom:14px">' +
+                        var cur = d.local && d.local !== '(未记录)' ? d.local : '--';
+                        var body = '<div style="color:#8a94a6;margin-bottom:6px">当前版本</div>' +
+                            '<div style="font-size:var(--fs-lg,16px);font-weight:600;margin-bottom:12px">' +
+                            otaEsc(cur) + '</div>' +
+                            '<div style="color:#8a94a6;margin-bottom:6px">最新版本 · 修复问题</div>' +
+                            '<div style="font-size:var(--fs-lg,16px);font-weight:700;color:var(--accent,#3b82f6);margin-bottom:6px">' +
                             otaEsc(d.remote || '--') + '</div>' +
-                            '<div style="color:#8a94a6;margin-bottom:6px">修复问题</div>' +
-                            '<div>' + otaEsc(d.note || '无说明') + '</div>' +
-                            (d.hasUpdate ? '' : '<div style="color:#4ade80;margin-top:14px;font-size:12px">已是最新版本</div>');
+                            '<div>' + otaEsc(d.note || '无说明') + '</div>';
                         var btns = [];
                         if (d.hasUpdate) {
                             btns.push({ text: '立即更新', cls: 'primary sm', onClick: function () {
@@ -2663,7 +2665,7 @@
                             }});
                         }
                         btns.push({ text: '关闭', cls: 'sm', onClick: otaCloseDialog });
-                        otaShowDialog('发现新版本', body, btns);
+                        otaShowDialog(d.hasUpdate ? '发现新版本' : '已是最新版本', body, btns);
                     }, function (e) {
                         otaShowDialog('检查失败', '无法连接更新服务器：' + otaEsc(e.message || e), [
                             { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
