@@ -1,8 +1,8 @@
 {
-  "version": "1.5.0",
+  "version": "1.5.1",
   "platform": "",
   "released": "2026-12-14",
-  "note": "统一发布根治:所有清单文件从主源同步,dev.cgi不再遗漏",
+  "note": "apply防重复识别残留假run,允许自救",
   "files": [
     {
       "path": "/webui/app.css",
@@ -22,7 +22,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "235468829cfbd76b9d8099bd56e20f23705dba6e6df852fc9696dbd56153debc"
+      "sha256": "a13867a583b72d3e9a6f93f4fbf03d983dd3ea77929601e799089433882e845d"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -32,7 +32,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "5cace9112c5871d21ada53bd30f4a001e5c0da441b4209ec89ac2b532aff2355"
+      "sha256": "2767f59da8640ed195daa29620e820ef9b561373b093b2a01482b768cdcec3d7"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
