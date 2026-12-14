@@ -793,7 +793,7 @@
 
         /* --- 设备信息 --- */
         var devRows = [
-            ['设备名称', esc(sys.Host || st.host || '--')],
+            ['设备名称', 'SZ50'],
             ['WiFi名称', esc(hs.ssid || wf.Ssid || '--')],
             ['WiFi密码', esc(hs.passphrase || wf.Pass || '--'), 'mono'],
             ['WiFi 频段', esc(wifiIs5g ? '5G' : '2.4G')],
@@ -2044,7 +2044,7 @@
                 title: '设备信息', sub: '系统与固件版本', icon: 'chip', color: 'c-purple', grad: 'g-purple',
                 body: rows([
                     ['型号', genTag(st.wifi_gen)],
-                    ['设备名称', esc(sys.Host || st.host || '--')],
+                    ['设备名称', 'SZ50'],
                     ['设备标识', esc(sys.DeviceId || st.device_id || '--'), 'mono'],
                     ['系统编译', esc(sys.BuildDate || '--')],
                     ['系统版本', esc(sys.EtcVersion || '--'), 'mono'],
@@ -2775,7 +2775,7 @@
         var ok = Number(st.pid) > 0;
         $('#devDot').className = 'dot' + (ok ? '' : ' off');
         $('#devStat').textContent = ok ? '设备在线' : '守护进程未运行';
-        $('#devName').textContent = (S.sys && S.sys.Host) || st.host || 'SZ50';
+        $('#devName').textContent = 'SZ50';
     }
 
     /* 每一页正文真正要用到的接口。后台只刷「当前这一页」要的那几路——
