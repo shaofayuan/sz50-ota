@@ -1,8 +1,8 @@
 {
-  "version": "1.5.2",
+  "version": "1.5.3",
   "platform": "new",
   "released": "2026-12-14",
-  "note": "版本判断改用页面ver源+数值比较,修当前版本显示1.3.9",
+  "note": "终极修版本读取:按平台只读对应index,不受残留srv干扰",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "78d07951e635debf49df5334d035f800ef857b488c39e4cc2502099b2e0ef471"
+      "sha256": "5cae68eeebfc024fb9d05a20258e64fb1b58d0a4b93658503775f4e8e5f325bf"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -27,7 +27,7 @@
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files-new/ota.sh",
-      "sha256": "cdbd515cc037a19cb095b62c90a05006e57782d251a7fe865d7054d7cecd713e"
+      "sha256": "2ebecb974eff72ae3e8cd1d95695e586d52cf944af1b8f79af472b6182c0ab67"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
