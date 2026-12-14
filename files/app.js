@@ -1974,38 +1974,71 @@
     function otaEsc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
         return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
 
-    var OTA_TIMER = null;
+    var OTA_TIMER = null, OTA_SHOWN = 0, OTA_TARGET = 0, OTA_ANIM = null;
+    function otaDrawProgress(v) {
+        var pg = document.getElementById('otaModalProgress');
+        if (!pg) return;
+        pg.style.display = 'block';
+        var bar = document.getElementById('otaPctBar'), txt = document.getElementById('otaPctText');
+        if (bar) bar.style.width = v + '%';
+        if (txt) txt.textContent = v + '%';
+    }
+    function otaEnsureProgressDOM() {
+        var pg = document.getElementById('otaModalProgress');
+        if (pg && !document.getElementById('otaPctBar')) {
+            pg.innerHTML = '<div style="display:flex;justify-content:space-between;margin-bottom:5px">' +
+                '<span>升级进度</span><span id="otaPctText">0%</span></div>' +
+                '<div style="height:8px;background:rgba(128,140,160,.25);border-radius:4px;overflow:hidden">' +
+                '<div id="otaPctBar" style="height:100%;width:0%;background:linear-gradient(90deg,var(--accent-2,#06b6d4),var(--accent,#3b82f6));' +
+                'border-radius:4px;transition:width .35s ease"></div></div>';
+        }
+        if (pg) pg.style.display = 'block';
+    }
+    // 显示值平滑逼近目标值：避免后端瞬间跳变导致"10%直接完成"
+    function otaAnimate() {
+        if (OTA_ANIM) return;
+        OTA_ANIM = setInterval(function () {
+            var diff = OTA_TARGET - OTA_SHOWN;
+            if (diff <= 0) { if (OTA_SHOWN !== OTA_TARGET) { OTA_SHOWN = OTA_TARGET; otaDrawProgress(OTA_SHOWN); } clearInterval(OTA_ANIM); OTA_ANIM = null; return; }
+            OTA_SHOWN += Math.max(1, Math.ceil(diff * 0.18));
+            if (OTA_SHOWN > OTA_TARGET) OTA_SHOWN = OTA_TARGET;
+            otaDrawProgress(OTA_SHOWN);
+        }, 90);
+    }
     function otaPollOnce() {
         return get('api/update/status').then(function (st) {
             st = st || {};
             var pct = Number(st.progress) || 0;
-            var pg = document.getElementById('otaModalProgress');
-            if (pg) {
-                pg.style.display = 'block';
-                pg.innerHTML = '<div style="display:flex;justify-content:space-between;margin-bottom:5px">' +
-                    '<span>升级进度</span><span id="otaPctText">' + pct + '%</span></div>' +
-                    '<div style="height:8px;background:rgba(128,140,160,.25);border-radius:4px;overflow:hidden">' +
-                    '<div id="otaPctBar" style="height:100%;width:' + pct + '%;background:linear-gradient(90deg,var(--accent-2,#06b6d4),var(--accent,#3b82f6));' +
-                    'border-radius:4px;transition:width .5s ease"></div></div>';
-            }
+            otaEnsureProgressDOM();
+            if (pct > OTA_TARGET) OTA_TARGET = pct;
+            otaAnimate();
             if (st.state === 'running') {
-                if (!OTA_TIMER) OTA_TIMER = setInterval(otaPollOnce, 2000);
+                if (!OTA_TIMER) OTA_TIMER = setInterval(otaPollOnce, 800);
             } else {
                 if (OTA_TIMER) { clearInterval(OTA_TIMER); OTA_TIMER = null; }
-                if (st.state === 'success') {
-                    otaShowDialog('升级完成', '设备即将自动重启，重启后即为新版本。', [
-                        { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
-                    ]);
-                } else if (st.state === 'failed') {
-                    otaShowDialog('升级失败', '升级未完成，请稍后重试。', [
-                        { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
-                    ]);
-                }
+                OTA_TARGET = 100; otaAnimate();   // 完成前先把进度走满
+                var done = function () {
+                    if (st.state === 'success') {
+                        otaShowDialog('升级完成', '设备即将自动重启，重启后即为新版本。', [
+                            { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
+                        ]);
+                    } else if (st.state === 'failed') {
+                        otaShowDialog('升级失败', '升级未完成，请稍后重试。', [
+                            { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
+                        ]);
+                    }
+                };
+                setTimeout(done, OTA_SHOWN >= 100 ? 200 : 1100);
             }
         }, function () {});
     }
 
-    function otaPollStart() { if (!OTA_TIMER) { otaPollOnce(); OTA_TIMER = setInterval(otaPollOnce, 2000); } }
+    function otaPollStart() {
+        OTA_SHOWN = 0; OTA_TARGET = 0;
+        if (OTA_ANIM) { clearInterval(OTA_ANIM); OTA_ANIM = null; }
+        otaEnsureProgressDOM(); otaDrawProgress(0);
+        if (!OTA_TIMER) { otaPollOnce(); OTA_TIMER = setInterval(otaPollOnce, 800); }
+    }
 
     function paintSys() {
         var sys = S.sys || {}, st = S.state || {};
