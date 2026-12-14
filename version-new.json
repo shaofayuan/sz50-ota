@@ -1,8 +1,8 @@
 {
-  "version": "1.5.3",
+  "version": "1.5.4",
   "platform": "new",
-  "released": "2026-12-14",
-  "note": "终极修版本读取:按平台只读对应index,不受残留srv干扰",
+  "released": "2026-12-15",
+  "note": "仅5G搜网修复:补CFUN复位+数据卡纠正",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "5cae68eeebfc024fb9d05a20258e64fb1b58d0a4b93658503775f4e8e5f325bf"
+      "sha256": "62071e15682ff5d97e49cea04b050dae6e8eb0bea9ce378d903710e112d99e58"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "fc898f889b536edd15018885ca892e1cc68539a3cc98637fa2bcec8d57ef6340"
+      "sha256": "87ce225baccaa3a309daafa52027d7f158a1a7c64c6c04077c3e7e3c61d078cc"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
