@@ -1,8 +1,8 @@
 {
-  "version": "1.4.8",
+  "version": "1.4.9",
   "platform": "new",
   "released": "2026-12-14",
-  "note": "apply防重复+status残留清理",
+  "note": "修假running:用ota.start时间戳兼容busybox",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "896fdb084da3c9ba171bf222aea622fafcf7aa7433e4252f823a507f36de89af"
+      "sha256": "141edda76f4776666a426aa04abaedf85ef5c006d2c277a3c8a35c42a4c23d5c"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "ba13e40a47104aeab6e4dc7c0c1ff93698a684b09a98ab5aef2ccc90a88f0a30"
+      "sha256": "35e32489c050ef69d514d4b87273192056d6128956a83fbf4890a090b7746723"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
