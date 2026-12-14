@@ -1,8 +1,8 @@
 {
-  "version": "1.5.5",
+  "version": "1.5.6",
   "platform": "new",
   "released": "2026-12-15",
-  "note": "切网模不丢卡:显式ATCMD_NODE复位+对面槽SIM重枚举",
+  "note": "SA切换最终优化:早退口径修复+条件兜底复位,不打断不断网不丢卡",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "2bb3c361e2349401e0e1e04defab1e23012c56eb35ca9890980cfa9d4b2c7240"
+      "sha256": "9a3855b007fbc0601f6484fdd999a40ae228d6166476d146b08fc90d687e6bfe"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "774ae4b0aced5d7e5cc08db3c610b657ffdf4136f5842b2cde5de6625e04c85a"
+      "sha256": "9160100ad95c217a426b8075e028c7ce8284d50824c6b4b837f3229a3182ec0a"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
