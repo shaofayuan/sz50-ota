@@ -1,8 +1,8 @@
 {
-  "version": "1.4.9",
+  "version": "1.5.0",
   "platform": "",
   "released": "2026-12-14",
-  "note": "修假running:用ota.start时间戳兼容busybox",
+  "note": "统一发布根治:所有清单文件从主源同步,dev.cgi不再遗漏",
   "files": [
     {
       "path": "/webui/app.css",
@@ -22,7 +22,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "c8981452ac4157e3376f95b63cae327b899d27e0c502eeed6db70a635b02cfae"
+      "sha256": "235468829cfbd76b9d8099bd56e20f23705dba6e6df852fc9696dbd56153debc"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -32,7 +32,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "141edda76f4776666a426aa04abaedf85ef5c006d2c277a3c8a35c42a4c23d5c"
+      "sha256": "5cace9112c5871d21ada53bd30f4a001e5c0da441b4209ec89ac2b532aff2355"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
