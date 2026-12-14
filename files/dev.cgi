@@ -601,26 +601,11 @@ api_update_status() {
             *)  _st=failed ;;
         esac
     fi
-    # 进度百分比：按 ota.log 里的阶段关键词估算（不依赖 ota.sh 改造）
-    _total=$(cat /mnt/userdata/ota.total 2>/dev/null)
-    case "$_total" in ''|*[!0-9]*) _total=8 ;; esac
-    _pct=0
-    if echo "$_log" | grep -q 'OTA 成功'; then
-        _pct=100
-    elif [ "$_st" = success ]; then
-        _pct=100
-    elif echo "$_log" | grep -q '备份 '; then
-        # 进入备份=下载校验完成，按"已更新"条数推进 65→95%
-        _n=$(echo "$_log" | grep -o '已更新 ' | wc -l)
-        _pct=$(( 65 + _n * 30 / _total ))
-        [ "$_pct" -gt 95 ] && _pct=95
-    elif echo "$_log" | grep -q '校验通过'; then
-        _n=$(echo "$_log" | grep -o '校验通过' | wc -l)
-        _pct=$(( 10 + _n * 55 / _total ))
-        [ "$_pct" -gt 64 ] && _pct=64
-    elif echo "$_log" | grep -q 'OTA 开始'; then
-        _pct=5
-    fi
+    # 进度百分比：直接读 ota.sh 实时写入的进度文件（真实反映各阶段）
+    _pct=$(cat /mnt/userdata/ota.progress 2>/dev/null)
+    case "$_pct" in ''|*[!0-9]*) _pct=0 ;; esac
+    [ "$_pct" -gt 100 ] 2>/dev/null && _pct=100
+    [ "$_st" = success ] && _pct=100
     # 升级成功后自动重启（延迟 4s 让前端看到"升级完成"，flag 防重复）
     if [ "$_st" = success ] && [ ! -f /mnt/userdata/ota.rebooted ]; then
         : > /mnt/userdata/ota.rebooted 2>/dev/null
