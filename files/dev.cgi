@@ -551,25 +551,34 @@ OTA_SH=/home/root/fyapp/ota.sh
 OTA_CONF=/home/root/fyapp/ota.conf
 
 api_update_url() {
-    sed -n 's/^[[:space:]]*update_url[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d ''
+    sed -n 's/^[[:space:]]*update_url[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '
+'
 }
 api_update_check() {
+    # 返回结构化 JSON: {remote, note, hasUpdate, local}
     _u=$(api_update_url)
-    [ -n "$_u" ] || { _err 1001 "未配置更新地址(ota.conf update_url=)"; return 0; }
+    [ -n "$_u" ] || { _err 1001 "未配置更新地址"; return 0; }
     [ -x "$OTA_SH" ] || { _err 1002 "设备缺少 ota.sh"; return 0; }
     _r=$("$OTA_SH" check "$_u" 2>&1)
-    _ok "\"$(_jesc "$(printf '%s' "$_r" | tr '
-' '|')")\""
+    _remote=$(printf '%s' "$_r" | grep -m1 '远程版本=' | awk '{print $1}' | cut -d= -f2)
+    _note=$(printf '%s' "$_r" | grep -m1 '说明=' | sed 's/^说明=//' | tr -d '
+')
+    _local=$(printf '%s' "$_r" | grep -m1 '本地版本=' | sed 's/^本地版本=//' | tr -d '
+')
+    [ -n "$_remote" ] || { _err 1003 "无法解析更新信息"; return 0; }
+    _has=0
+    if [ -z "$_local" ] || [ "$_local" = "(未记录)" ] || [ "$_remote" != "$_local" ]; then _has=1; fi
+    _ok "{\"remote\":\"$(_jesc "$_remote")\",\"note\":\"$(_jesc "$_note")\",\"hasUpdate\":$_has,\"local\":\"$(_jesc "$_local")\"}"
 }
 api_update_apply() {
     _u=$(api_update_url)
     [ -n "$_u" ] || { _err 1001 "未配置更新地址"; return 0; }
     [ -x "$OTA_SH" ] || { _err 1002 "设备缺少 ota.sh"; return 0; }
     rm -f /mnt/userdata/ota.done 2>/dev/null
-    # 后台执行, CGI 立即返回; 状态落 /mnt/userdata/ota.done + ota.log
-    # 用 -c 脚本 + 位置参数: $0=sh $1=ota.sh $2=url
-    setsid /bin/sh -c '"$1" apply "$2" >/dev/null 2>&1; echo $? > /mnt/userdata/ota.done'         sh "$OTA_SH" "$_u" >/dev/null 2>&1 </dev/null &
-    _res 0 "已开始更新, 请用 update/status 查看进度"
+    : > /mnt/userdata/ota.run 2>/dev/null   # running 标记，status 据此判 idle/running
+    # 后台执行，CGI 立即返回；完成后写 ota.done(0=成功) 并删 ota.run
+    setsid /bin/sh -c '"$1" apply "$2" >/dev/null 2>&1; echo $? > /mnt/userdata/ota.done; rm -f /mnt/userdata/ota.run'         sh "$OTA_SH" "$_u" >/dev/null 2>&1 </dev/null &
+    _res 0 "已开始更新"
 }
 api_update_rollback() {
     [ -x "$OTA_SH" ] || { _err 1002 "设备缺少 ota.sh"; return 0; }
@@ -579,14 +588,18 @@ api_update_rollback() {
 }
 api_update_status() {
     _log=""
-    [ -f /mnt/userdata/ota.log ] && _log=$(tail -n 15 /mnt/userdata/ota.log 2>/dev/null | tr '
+    [ -f /mnt/userdata/ota.log ] && _log=$(tail -n 12 /mnt/userdata/ota.log 2>/dev/null | tr '
 ' '|')
     _done=$(cat /mnt/userdata/ota.done 2>/dev/null)
-    case "$_done" in
-        0) _st=success ;;
-        '') _st=running ;;
-        *)  _st=failed ;;
-    esac
+    if [ -f /mnt/userdata/ota.run ]; then
+        _st=running
+    else
+        case "$_done" in
+            0) _st=success ;;
+            '') _st=idle ;;
+            *)  _st=failed ;;
+        esac
+    fi
     _ok "{\"state\":\"$_st\",\"log\":\"$(_jesc "$_log")\"}"
 }
 
