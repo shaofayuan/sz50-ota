@@ -1,8 +1,8 @@
 {
-  "version": "1.5.5",
+  "version": "1.5.6",
   "platform": "",
   "released": "2026-12-15",
-  "note": "切网模不丢卡:显式ATCMD_NODE复位+对面槽SIM重枚举",
+  "note": "SA切换最终优化:早退口径修复+条件兜底复位,不打断不断网不丢卡",
   "files": [
     {
       "path": "/webui/app.css",
@@ -22,7 +22,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "88ebf039747026009f69254cb0dc7ea1bfce42b18f001a4e51f3c14db73ddee9"
+      "sha256": "d36e92dd5aec22536a5bafd125aad764b70f6227d98218a456a9ee95983dfe9e"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -32,7 +32,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "2bb3c361e2349401e0e1e04defab1e23012c56eb35ca9890980cfa9d4b2c7240"
+      "sha256": "9a3855b007fbc0601f6484fdd999a40ae228d6166476d146b08fc90d687e6bfe"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
