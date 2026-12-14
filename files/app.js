@@ -2068,7 +2068,7 @@
             '<div style="margin-top:14px">' + card({
                 title: '设备信息', sub: '系统与固件版本', icon: 'chip', color: 'c-purple', grad: 'g-purple',
                 body: rows([
-                    ['型号', genTag(st.wifi_gen)],
+                    ['型号', genTag(st.wifi_gen || (st.hotspot && st.hotspot.wifi_gen))],
                     ['设备名称', 'SZ50'],
                     ['设备标识', esc(sys.DeviceId || st.device_id || '--'), 'mono'],
                     ['系统编译', esc(sys.BuildDate || '--')],
