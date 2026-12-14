@@ -1921,32 +1921,80 @@
     }
 
     /* OTA 状态轮询：apply/rollback 是后台执行，用轻量轮询局部更新，不重绘整页 */
+    /* ===== OTA 模态框：检查更新 → 弹全屏框显示版本+修复说明，有更新才给升级按钮 ===== */
+    function otaModal() {
+        var m = document.getElementById('otaModal');
+        if (!m) {
+            m = document.createElement('div');
+            m.id = 'otaModal';
+            m.style.cssText = 'position:fixed;inset:0;z-index:9999;display:none;' +
+                'align-items:center;justify-content:center;background:rgba(6,12,26,.72);padding:20px';
+            m.innerHTML = '<div style="background:var(--card,#fff);border-radius:16px;' +
+                'padding:26px 24px;max-width:420px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.4);color:var(--txt,#e8eef8)">' +
+                '<div style="font-size:var(--fs-xl,20px);font-weight:700;margin-bottom:6px" id="otaModalTitle">检查更新</div>' +
+                '<div id="otaModalBody" style="font-size:var(--fs-md,14px);line-height:1.7;margin:14px 0;word-break:break-all"></div>' +
+                '<div id="otaModalProgress" style="display:none;font-size:12px;color:#8a94a6;' +
+                'white-space:pre-wrap;max-height:160px;overflow:auto;margin:10px 0"></div>' +
+                '<div id="otaModalBtns" style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px"></div>' +
+                '</div>';
+            document.body.appendChild(m);
+        }
+        return m;
+    }
+    function otaShowDialog(title, bodyHtml, buttons) {
+        var m = otaModal();
+        document.getElementById('otaModalTitle').textContent = title;
+        document.getElementById('otaModalBody').innerHTML = bodyHtml;
+        var box = document.getElementById('otaModalBtns');
+        box.innerHTML = '';
+        buttons.forEach(function (b) {
+            var btn = document.createElement('button');
+            btn.className = 'btn ' + (b.cls || 'sm');
+            btn.textContent = b.text;
+            btn.onclick = b.onClick;
+            box.appendChild(btn);
+        });
+        var pg = document.getElementById('otaModalProgress');
+        pg.style.display = 'none'; pg.textContent = '';
+        m.style.display = 'flex';
+    }
+    function otaCloseDialog() { var m = document.getElementById('otaModal'); if (m) m.style.display = 'none'; }
+    function otaEsc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
     var OTA_TIMER = null;
     function otaPollOnce() {
-        return get('api/update/status').then(function (d) {
-            var st = d || {}, el = document.getElementById('otaInfo')  // api() 已解包 Data, lg = document.getElementById('otaLog');
-            if (el) el.textContent = '状态: ' + (st.state || '--');
-            if (lg) lg.textContent = (st.log || '').split('|').join('\n');
-            if (st.state === 'running') { if (!OTA_TIMER) OTA_TIMER = setInterval(otaPollOnce, 3000); }
-            else if (OTA_TIMER) { clearInterval(OTA_TIMER); OTA_TIMER = null; }
+        return get('api/update/status').then(function (st) {
+            st = st || {};
+            var pg = document.getElementById('otaModalProgress');
+            if (pg) { pg.style.display = 'block'; pg.textContent = (st.log || '').split('|').join('\n'); }
+            if (st.state === 'running') {
+                if (!OTA_TIMER) OTA_TIMER = setInterval(otaPollOnce, 2000);
+            } else {
+                if (OTA_TIMER) { clearInterval(OTA_TIMER); OTA_TIMER = null; }
+                if (st.state === 'success') {
+                    otaShowDialog('升级完成', '设备已升级到新版本，守护进程已重启。', [
+                        { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
+                    ]);
+                } else if (st.state === 'failed') {
+                    otaShowDialog('升级失败', '升级未完成，请查看日志或稍后重试。原文件已自动备份。', [
+                        { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
+                    ]);
+                }
+            }
         }, function () {});
     }
-    function otaPollStart() { if (!OTA_TIMER) { otaPollOnce(); OTA_TIMER = setInterval(otaPollOnce, 3000); } }
+    function otaPollStart() { if (!OTA_TIMER) { otaPollOnce(); OTA_TIMER = setInterval(otaPollOnce, 2000); } }
 
     function paintSys() {
         var sys = S.sys || {}, st = S.state || {};
-        // 云端更新卡片：后台 apply 用 update/status 轮询，局部刷新日志区
+        // 云端更新卡片：点「检查更新」弹全屏模态框（版本+修复说明+立即更新）
         var otaCardHTML = card({
-            title: '云端更新', sub: '从 OTA 服务器升级脚本/前端（不动分区镜像）', icon: 'refresh', color: 'c-teal', grad: 'g-teal',
+            title: '云端更新', sub: '在线检查并升级固件', icon: 'refresh', color: 'c-teal', grad: 'g-teal',
             body: '<div style="font-size:12px;color:#8a94a6;margin:-2px 0 10px">' +
-                '需在 ota.conf 配置 update_url。只更新白名单文件，校验失败自动中止，升级前自动备份可回滚。</div>' +
-                '<div id="otaInfo" style="font-size:13px;margin-bottom:10px;color:#c8d0dc">状态: --</div>' +
-                '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-                '<button class="btn sm" data-act="otaCheck">检查更新</button>' +
-                '<button class="btn primary sm" data-act="otaApply">立即升级</button>' +
-                '<button class="btn warn sm" data-act="otaRollback">回滚</button>' +
-                '<button class="btn sm" data-act="otaStatus">刷新状态</button>' +
-                '</div><div id="otaLog" class="mono" style="font-size:11px;color:#7f8b9c;margin-top:10px;white-space:pre-wrap;max-height:120px;overflow:auto"></div>'
+                '从云端检查新版本。检查只显示版本号与修复说明；有新版本时可一键升级，升级前自动备份。</div>' +
+                '<button class="btn primary sm" data-act="otaCheck">检查更新</button>' +
+                '<div id="otaInfo" style="font-size:12px;color:#8a94a6;margin-top:10px">当前版本由检查后显示</div>'
         });
         var battCardHTML = battCard(sys.Battery);
         $('#view').innerHTML =
@@ -2550,32 +2598,32 @@
             case 'otaCheck':
                 run(function () {
                     return get('api/update/check').then(function (d) {
-                        var msg = d || '无返回';   // api() 已解包 Data, 这里 d 就是字符串
+                        d = d || {};
                         var el = document.getElementById('otaInfo');
-                        if (el) el.textContent = msg;
+                        if (el) el.textContent = '最新版本 ' + (d.remote || '--');
+                        var body = '<div style="color:#8a94a6;margin-bottom:8px">最新版本</div>' +
+                            '<div style="font-size:var(--fs-xl,20px);font-weight:700;color:var(--accent,#3b82f6);margin-bottom:14px">' +
+                            otaEsc(d.remote || '--') + '</div>' +
+                            '<div style="color:#8a94a6;margin-bottom:6px">修复问题</div>' +
+                            '<div>' + otaEsc(d.note || '无说明') + '</div>' +
+                            (d.hasUpdate ? '' : '<div style="color:#4ade80;margin-top:14px;font-size:12px">已是最新版本</div>');
+                        var btns = [];
+                        if (d.hasUpdate) {
+                            btns.push({ text: '立即更新', cls: 'primary sm', onClick: function () {
+                                otaShowDialog('正在升级', '正在从云端下载并安装更新，请勿断电…', [
+                                    { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
+                                ]);
+                                var pg = document.getElementById('otaModalProgress');
+                                if (pg) { pg.style.display = 'block'; pg.textContent = '正在下发升级指令…'; }
+                                run(function () {
+                                    return act('api/update/apply', {}).then(function () { otaPollStart(); });
+                                });
+                            }});
+                        }
+                        btns.push({ text: '关闭', cls: 'sm', onClick: otaCloseDialog });
+                        otaShowDialog('发现新版本', body, btns);
                     });
                 });
-                break;
-            case 'otaApply':
-                if (!confirm('确定从云端升级吗？\n\n升级会覆盖白名单文件并自动重启守护。')) break;
-                run(function () {
-                    return act('api/update/apply', {}).then(function () {
-                        var el = document.getElementById('otaInfo');
-                        if (el) el.textContent = '升级已开始, 点「刷新状态」看进度';
-                        otaPollStart();
-                    });
-                });
-                break;
-            case 'otaRollback':
-                if (!confirm('确定回滚到上一次升级前的备份吗？')) break;
-                run(function () {
-                    return act('api/update/rollback', {}).then(function () {
-                        otaPollStart();
-                    });
-                });
-                break;
-            case 'otaStatus':
-                otaPollOnce();
                 break;
             case 'power':
                 var md = t.getAttribute('data-mode');
