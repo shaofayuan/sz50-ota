@@ -1,13 +1,13 @@
 {
-  "version": "1.3.13",
+  "version": "1.3.14",
   "platform": "old",
   "released": "2026-12-14",
-  "note": "OTA交互重构: 弹窗显示版本/修复说明, 仅有更新时可升级, 删除回滚刷新",
+  "note": "检查加载动画+更新进度条+升级后自动重启",
   "files": [
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "8a3546b9cc23d5ed0809ed5704804329d53b3ab320e452181f525bd3f8f3c609"
+      "sha256": "f2a53ac7bc4cb2d3443828af9835360ea50d9d53c8275bbab6b13d1bdd0df752"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -17,7 +17,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "c2427bd28d66a394e2c3dfc015f849efb9a2ab9e0ac8980dc4431447312920b4"
+      "sha256": "7e8971e4bd07a0163e8d87a264a83c856be084bfa27ef2752a8fb54fb0ae9dea"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -27,7 +27,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "a3aafc60bd92312ec93a279d4e94a6501671ffb18271cf7711cd19eead9e5130"
+      "sha256": "9eda58427e006ad6ecc29b388aba2699d3e6c1965cfb318506309133ad6a78c4"
     },
     {
       "path": "/webui/sms_pdu.py",
