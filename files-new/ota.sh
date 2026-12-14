@@ -192,11 +192,14 @@ if [ "$1" = "apply" ]; then
             /dev/*|/proc/*|/sys/*|/dev/mtd*) die "禁止更新路径: $_path" ;;
         esac
         if [ -n "$_pkg" ]; then
-            # zip 模式：文件在解压目录里找 basename
+            # zip 模式：按清单 url 的完整相对路径定位（files/app.js 或 files-new/app.js）。
+            # ★ 2026-12-14 修：zip 内现在同时有 files/ 和 files-new/ 两套同名文件，
+            #   旧代码只取 basename + find|head 会拿到先出现的老机版 → 新机校验必失败。
+            #   _rel 形如 files-new/app.js，用路径后缀精确匹配。
             _bn=${_rel##*/}
-            _src=$(find "$TMP/pkg" -name "$_bn" -type f 2>/dev/null | head -n1)
-            [ -n "$_src" ] || die "zip 包内找不到: $_bn"
-            cp -f "$_src" "$TMP/f$_i" 2>/dev/null || die "取包内文件失败: $_bn"
+            _src=$(find "$TMP/pkg" -type f -path "*/$_rel" 2>/dev/null | head -n1)
+            [ -n "$_src" ] || die "zip 包内找不到: $_rel"
+            cp -f "$_src" "$TMP/f$_i" 2>/dev/null || die "取包内文件失败: $_rel"
         else
             log "[$_i] 下载 $_rel"
             _dl "$TMP/f$_i" "$BASE_URL/$_rel" 30 || die "下载失败: $_rel"
