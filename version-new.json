@@ -1,8 +1,8 @@
 {
-  "version": "1.4.5",
+  "version": "1.4.6",
   "platform": "new",
   "released": "2026-12-14",
-  "note": "修复老机ota.sh同步遗漏+下载重试",
+  "note": "修复平台误判:老机清单留空platform+manifest判据",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "ecf8aed1903df67330a5e45b3ef19000f4d9b9df14af80f873b8c28ca6942673"
+      "sha256": "2032397bfcb75b18b702e281706c185a3100aeb1b925c7fc373e1845675b7513"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -27,7 +27,7 @@
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files-new/ota.sh",
-      "sha256": "fde36573db3062f448ce61f263d14d45c9d2bacb2fc5bc2792330fa9c3feb537"
+      "sha256": "361a735c310ef8b9d5bcecadb4775c8e1f1cd695d34840d64fa6bdb8b105dbae"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
