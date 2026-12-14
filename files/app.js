@@ -1920,8 +1920,7 @@
         }) + '</div>';
     }
 
-    /* OTA 状态轮询：apply/rollback 是后台执行，用轻量轮询局部更新，不重绘整页 */
-    /* ===== OTA 模态框：检查更新 → 弹全屏框显示版本+修复说明，有更新才给升级按钮 ===== */
+    /* OTA 弹窗 */
     function otaModal() {
         var m = document.getElementById('otaModal');
         if (!m) {
@@ -2012,13 +2011,9 @@
 
     function paintSys() {
         var sys = S.sys || {}, st = S.state || {};
-        // 云端更新卡片：点「检查更新」弹全屏模态框（版本+修复说明+立即更新）
         var otaCardHTML = card({
-            title: '云端更新', sub: '在线检查并升级固件', icon: 'refresh', color: 'c-teal', grad: 'g-teal',
-            body: '<div style="font-size:12px;color:#8a94a6;margin:-2px 0 10px">' +
-                '从云端检查新版本。检查只显示版本号与修复说明；有新版本时可一键升级，升级前自动备份。</div>' +
-                '<button class="btn primary sm" data-act="otaCheck">检查更新</button>' +
-                '<div id="otaInfo" style="font-size:12px;color:#8a94a6;margin-top:10px">当前版本由检查后显示</div>'
+            title: '云端更新', sub: '在线升级固件', icon: 'refresh', color: 'c-teal', grad: 'g-teal',
+            body: '<button class="btn primary sm" data-act="otaCheck">检查更新</button>'
         });
         var battCardHTML = battCard(sys.Battery);
         $('#view').innerHTML =
@@ -2048,6 +2043,7 @@
             '<div style="margin-top:14px">' + card({
                 title: '设备信息', sub: '系统与固件版本', icon: 'chip', color: 'c-purple', grad: 'g-purple',
                 body: rows([
+                    ['型号', genTag(st.wifi_gen)],
                     ['设备名称', esc(sys.Host || st.host || '--')],
                     ['设备标识', esc(sys.DeviceId || st.device_id || '--'), 'mono'],
                     ['系统编译', esc(sys.BuildDate || '--')],
