@@ -38,13 +38,29 @@ progress() { printf '%s' "$1" > "$PROGRESS" 2>/dev/null; }
 # 没有 curl 才退回 wget。两个工具设备都有，但 curl 对 HTTPS 重定向兼容更好。
 _dl() {
     _dst=$1; _url=$2; _timeout=$3
-    if command -v curl >/dev/null 2>&1; then
-        curl -sL -m "$_timeout" --retry 1 -o "$_dst" "$_url" 2>/dev/null
-    elif command -v wget >/dev/null 2>&1; then
-        wget -q -T "$_timeout" -O "$_dst" "$_url" 2>/dev/null
-    else
-        return 1
-    fi
+    # ★ 2026-12-14 修：单凭 curl --retry 1 遇到临时网络抖动仍会失败，
+    #   失败后进度卡在10%、用户以为死机。改为显式多次重试 + 每次校验文件非空。
+    # 单次超时封顶25s（即使传入60s），3次重试共约75s，避免卡两分钟
+    _per=25
+    case "$_timeout" in ''|*[!0-9]*) _per=25 ;; *) [ "$_timeout" -lt 25 ] && _per=$_timeout ;; esac
+    _try=0
+    while [ "$_try" -lt 3 ]; do
+        _try=$((_try+1))
+        rm -f "$_dst" 2>/dev/null
+        if command -v curl >/dev/null 2>&1; then
+            curl -sL -m "$_per" --connect-timeout 8 -o "$_dst" "$_url" 2>/dev/null
+        elif command -v wget >/dev/null 2>&1; then
+            wget -q -T "$_per" -O "$_dst" "$_url" 2>/dev/null
+        else
+            return 1
+        fi
+        if [ -s "$_dst" ]; then
+            [ "$_try" -gt 1 ] && log "下载重试第 $_try 次成功"
+            return 0
+        fi
+        [ "$_try" -lt 3 ] && sleep 2
+    done
+    return 1
 }
 command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || die "设备无 curl/wget"
 mkdir -p "$TMP" 2>/dev/null || die "无法建临时目录"
@@ -221,9 +237,11 @@ if [ "$1" = "apply" ]; then
         _dir=${_path%/*}
         mkdir -p "$_dir" 2>/dev/null
         cp -f "$TMP/f$_i" "$_path.ota_new" 2>/dev/null || die "写入失败: $_path（rootfs只读?）"
-        # busybox chmod 无 --reference：脚本/无扩展名给755，配置/html/txt给644
+        # busybox chmod 无 --reference
+        # ★ 2026-12-14 修：*.js/*.py 曾被归到 * 分支给755，thttpd 对可执行文件返回403，
+        #   导致新机 app.js 加载失败、页面无数据。静态资源必须644。
         case "$_path" in
-            *.conf|*.ini|*.html|*.css|*.json|*.txt|*.pem) chmod 644 "$_path.ota_new" 2>/dev/null ;;
+            *.conf|*.ini|*.html|*.css|*.js|*.py|*.json|*.txt|*.pem|*.png|*.jpg|*.svg) chmod 644 "$_path.ota_new" 2>/dev/null ;;
             *) chmod 755 "$_path.ota_new" 2>/dev/null ;;
         esac
         mv -f "$_path.ota_new" "$_path" 2>/dev/null || die "替换失败: $_path"
