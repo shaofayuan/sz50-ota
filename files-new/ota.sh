@@ -102,7 +102,7 @@ if [ "$1" = "check" ]; then
     # 本地版本：优先读面板 index.html 里实际运行的前端版本（用户看到的），
     # 避免 ota_version 状态文件被手动操作写乱导致"发现新版本却提示已最新"。
     _live=""
-    for _idx in /webui/index.html /srv/www/index.html; do
+    for _idx in /srv/www/index.html /webui/index.html; do
         [ -f "$_idx" ] || continue
         _live=$(grep -o 'app\.js?v=[0-9][0-9.]*' "$_idx" 2>/dev/null | head -n1 | cut -d= -f2)
         [ -n "$_live" ] && break
