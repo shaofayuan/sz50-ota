@@ -1,0 +1,237 @@
+#!/bin/sh
+# ota.sh —— 设备端文件级 OTA 更新（面板「系统更新」调用）
+#
+# 用法:
+#   ota.sh check              检查更新：输出版本清单要点
+#   ota.sh apply <version.json URL>   下载+校验+覆盖+重启守护
+#
+# 安全设计:
+#   - 只更新 version.json 里列出的文件（脚本/前端/配置），绝不碰分区镜像
+#   - 每个文件 sha256 校验通过才覆盖；任一失败整体中止，不写任何文件
+#   - 不备份原文件（省 /mnt/userdata 空间）；rootfs 先 remount rw 再写
+#   - 用 curl(优先)/wget 下载到临时目录，不直接写目标路径
+#   - 全程写日志 /mnt/userdata/ota.log
+#
+# 存放位置: 设备 /home/root/fyapp/ota.sh
+
+LOG=/mnt/userdata/ota.log
+BASE_URL=""
+TMP=/tmp/.ota.$$
+WORK=/mnt/userdata
+
+QUIET=0   # check 模式设为1：只 echo 不写日志，避免查询污染 status 的进度日志
+log() {
+    [ "$QUIET" = 1 ] || echo "$(date '+%F %T') $*" >> "$LOG" 2>/dev/null
+    echo "$*"
+}
+die() { log "错误: $*"; cleanup; exit 1; }
+cleanup() { rm -rf "$TMP" 2>/dev/null; }
+# 实时进度：dev.cgi 的 status 直接读这个文件，不再靠日志猜
+PROGRESS=/mnt/userdata/ota.progress
+progress() { printf '%s' "$1" > "$PROGRESS" 2>/dev/null; }
+
+# 下载函数：优先 curl（实测 busybox wget 访问 Gitee raw 会 400，curl -L 正常），
+# 没有 curl 才退回 wget。两个工具设备都有，但 curl 对 HTTPS 重定向兼容更好。
+_dl() {
+    _dst=$1; _url=$2; _timeout=$3
+    if command -v curl >/dev/null 2>&1; then
+        curl -sL -m "$_timeout" --retry 1 -o "$_dst" "$_url" 2>/dev/null
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -T "$_timeout" -O "$_dst" "$_url" 2>/dev/null
+    else
+        return 1
+    fi
+}
+command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || die "设备无 curl/wget"
+mkdir -p "$TMP" 2>/dev/null || die "无法建临时目录"
+
+# 平台探测：老机(913/fyapp gen)=old，新机(WiFi6)=new。
+# 用于校验远程清单的 platform 字段，防止老机刷到新机包（路径 /srv/www vs /webui 不同）。
+_local_platform() {
+    [ -d /srv/www ] && [ ! -d /home/root/fyapp/lib ] && echo new || echo old
+}
+
+# 取版本清单：URL 指向 zip(codeload) 时，下载 zip 并从包内读 version.json；
+# 否则直接下载 version.json。结果统一放 $TMP/ver.json，zip 留在 $TMP/pkg.zip 供 apply 用。
+_IS_ZIP=0   # 全局标记：来源是否为 zip（apply 据此决定从包内取文件）
+_get_manifest() {
+    _u=$1
+    case "$_u" in
+        *.zip|*codeload.githubusercontent.com*|*codeload.github.com*)
+            _IS_ZIP=1
+            log "zip清单模式: $_u"
+            progress 10
+            _dl "$TMP/pkg.zip" "$_u" 60 || return 1
+            progress 35
+            [ -s "$TMP/pkg.zip" ] || return 1
+            mkdir -p "$TMP/pkg" 2>/dev/null
+            unzip -o -q "$TMP/pkg.zip" -d "$TMP/pkg" 2>/dev/null || return 1
+            # GitHub codeload zip 带一层「仓库名-分支/」前缀，version.json 不在根，
+            # 用 find 递归找（本地测试包没有前缀也能找到）
+            _vf=$(find "$TMP/pkg" -name version.json -type f 2>/dev/null | head -n1)
+            [ -n "$_vf" ] || { log "zip内无version.json"; return 1; }
+            cp -f "$_vf" "$TMP/ver.json"
+            ;;
+        *)
+            _dl "$TMP/ver.json" "$_u" 12 || return 1
+            ;;
+    esac
+    [ -s "$TMP/ver.json" ]
+}
+
+# ---------- check: 只读取远程清单，不做任何写入 ----------
+if [ "$1" = "check" ]; then
+    QUIET=1
+    URL=${2:-}
+    [ -n "$URL" ] || die "用法: ota.sh check <version.json|zip URL>"
+    _get_manifest "$URL" || die "下载版本清单失败"
+    # 用 grep 提取关键字段（无 jq）
+    _v=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/ver.json" | head -n1)
+    _d=$(sed -n 's/.*"released"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/ver.json" | head -n1)
+    _n=$(sed -n 's/.*"note"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/ver.json" | head -n1)
+    _c=$(grep -c '"path"' "$TMP/ver.json" 2>/dev/null)
+    _p=$(sed -n 's/.*"platform"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/ver.json" | head -n1)
+    echo "远程版本=$_v 发布=$_d 文件数=$_c 平台=${_p:-未标注}"
+    echo "说明=$_n"
+    echo "本机平台=$(_local_platform)"
+    [ -n "$_p" ] && [ "$_p" != "$(_local_platform)" ] && echo "警告: 清单平台与本机不符, 请勿升级"
+    # 本地版本（若有）
+    [ -f "$WORK/ota_version" ] && echo "本地版本=$(cat "$WORK/ota_version" 2>/dev/null)" || echo "本地版本=(未记录)"
+    cleanup
+    exit 0
+fi
+
+# ---------- apply: 下载 + 校验 + 覆盖 ----------
+if [ "$1" = "apply" ]; then
+    URL=${2:-}
+    [ -n "$URL" ] || die "用法: ota.sh apply <version.json URL>"
+    log "=== OTA 开始: $URL ==="
+    progress 5
+
+    _get_manifest "$URL" || die "下载版本清单失败"
+    _v=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/ver.json" | head -n1)
+    [ -n "$_v" ] || die "版本清单格式错误"
+    # 平台校验：清单标注了 platform 且与本机不符时拒绝，避免写错路径变砖
+    _p=$(sed -n 's/.*"platform"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/ver.json" | head -n1)
+    if [ -n "$_p" ] && [ "$_p" != "$(_local_platform)" ]; then
+        die "平台不符: 清单=$_p 本机=$(_local_platform), 已拒绝升级"
+    fi
+    log "目标版本=$_v 平台=$_p"
+
+    # 解析 files 数组：每个 {path,url,sha256} 块。用 awk 拆成 TSV 三列。
+    awk '
+      /"path"/    { p=$0; sub(/.*"path"[[:space:]]*:[[:space:]]*"/,"",p); sub(/".*/,"",p) }
+      /"url"/     { u=$0; sub(/.*"url"[[:space:]]*:[[:space:]]*"/,"",u); sub(/".*/,"",u) }
+      /"sha256"/  { s=$0; sub(/.*"sha256"[[:space:]]*:[[:space:]]*"/,"",s); sub(/".*/,"",s);
+                    if(p!="" && u!="" && s!=""){ print p "\t" u "\t" s; p=u=s="" } }
+    ' "$TMP/ver.json" > "$TMP/files.tsv"
+    [ -s "$TMP/files.tsv" ] || die "清单里没有可更新文件"
+
+    # 基准 URL = 清单 URL 去掉末尾文件名
+    BASE_URL=${URL%/*}
+
+    # ★ zip 包模式（GitHub 用）：清单里有 "package": "<完整URL>" 时，
+    #   只下载一个 zip（走 codeload.github.com，绕过被墙的 raw 域名），
+    #   解压后从包内取文件。逐文件模式作为兼容保留。
+    _pkg=$(sed -n 's/.*"package"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/ver.json" | head -n1)
+    # URL 本身是 zip 时强制进 zip 分支（即使 manifest 没写 package 字段）
+    [ "$_IS_ZIP" = 1 ] && [ -z "$_pkg" ] && _pkg="$URL"
+    if [ -n "$_pkg" ]; then
+        # 若 _get_manifest 已从 zip URL 下载并解压过，直接用；否则按 package URL 下载
+        if [ ! -f "$TMP/pkg.zip" ]; then
+            case "$_pkg" in http://*|https://*) ;; *) die "非法 package URL: $_pkg" ;; esac
+            log "zip包模式: $_pkg"
+            _dl "$TMP/pkg.zip" "$_pkg" 60 || die "下载 zip 包失败"
+        fi
+        [ -s "$TMP/pkg.zip" ] || die "zip 包为空"
+        [ -d "$TMP/pkg" ] || mkdir -p "$TMP/pkg" 2>/dev/null || die "无法建解压目录"
+        unzip -o -q "$TMP/pkg.zip" -d "$TMP/pkg" 2>/dev/null || die "zip 解压失败"
+    fi
+
+    # 阶段1：全部下载 + 校验（此阶段不写任何目标文件）
+    _total=$(wc -l < "$TMP/files.tsv" 2>/dev/null)
+    case "$_total" in ''|*[!0-9]*|0) _total=1 ;; esac
+    _i=0
+    while IFS="$(printf '\t')" read -r _path _rel _sha; do
+        _i=$((_i+1))
+        [ -n "$_path" ] || continue
+        case "$_path" in /*) ;; *) die "非法目标路径: $_path" ;; esac
+        # 禁止更新分区设备；ota.sh 允许自更新（原子替换，进度修复必须能OTA生效）
+        case "$_path" in
+            /dev/*|/proc/*|/sys/*|/dev/mtd*) die "禁止更新路径: $_path" ;;
+        esac
+        if [ -n "$_pkg" ]; then
+            # zip 模式：文件在解压目录里找 basename
+            _bn=${_rel##*/}
+            _src=$(find "$TMP/pkg" -name "$_bn" -type f 2>/dev/null | head -n1)
+            [ -n "$_src" ] || die "zip 包内找不到: $_bn"
+            cp -f "$_src" "$TMP/f$_i" 2>/dev/null || die "取包内文件失败: $_bn"
+        else
+            log "[$_i] 下载 $_rel"
+            _dl "$TMP/f$_i" "$BASE_URL/$_rel" 30 || die "下载失败: $_rel"
+        fi
+        [ -s "$TMP/f$_i" ] || die "下载为空: $_rel"
+        _got=$(sha256sum "$TMP/f$_i" 2>/dev/null | awk '{print $1}')
+        [ "$_got" = "$_sha" ] || die "SHA256 不匹配: $_rel (期望 $_sha 实际 $_got)"
+        log "[$_i] 校验通过"
+        progress $(( 35 + _i * 20 / _total ))
+    done < "$TMP/files.tsv"
+
+    # 阶段3：覆盖（rootfs 默认 ro，必须先 remount rw；busybox 无 chmod --reference）
+    # ★ 2026-12-14 修「写入失败」：设备重启后 rootfs 回到 ro，旧代码没 remount 直接写必失败。
+    mount -o remount,rw / 2>/dev/null
+    _i=0
+    while IFS="$(printf '\t')" read -r _path _rel _sha; do
+        _i=$((_i+1))
+        _dir=${_path%/*}
+        mkdir -p "$_dir" 2>/dev/null
+        cp -f "$TMP/f$_i" "$_path.ota_new" 2>/dev/null || die "写入失败: $_path（rootfs只读?）"
+        # busybox chmod 无 --reference：脚本/无扩展名给755，配置/html/txt给644
+        case "$_path" in
+            *.conf|*.ini|*.html|*.css|*.json|*.txt|*.pem) chmod 644 "$_path.ota_new" 2>/dev/null ;;
+            *) chmod 755 "$_path.ota_new" 2>/dev/null ;;
+        esac
+        mv -f "$_path.ota_new" "$_path" 2>/dev/null || die "替换失败: $_path"
+        log "已更新 $_path"
+        progress $(( 55 + _i * 40 / _total ))
+    done < "$TMP/files.tsv"
+    sync
+    mount -o remount,ro / 2>/dev/null
+
+    # 记录版本（不备份原文件，省空间）
+    echo "$_v" > "$WORK/ota_version"
+    progress 100
+    log "=== OTA 成功: $_v ($_total 个文件) ==="
+    cleanup
+
+    # ★ 重启守护使新代码生效（延迟 2s 让 CGI 先返回）。
+    #   必须按平台分别处理：老机(913/fyapp gen)守护是 fyapp __daemon，
+    #   新机(WiFi6)才是 sz50d.sh。旧实现只重启 sz50d → 老机 OTA 后改动不生效。
+    #   用 setsid 脱离会话，避免随 CGI 进程被回收。
+    (sleep 2
+     if [ -x /home/root/sz50d.sh ] && [ -f /tmp/sz50d.lock ]; then
+         # 新机
+         for p in $(cat /tmp/sz50d.lock 2>/dev/null); do kill "$p" 2>/dev/null; done
+         rm -f /tmp/sz50d.lock
+         setsid /bin/sh /home/root/sz50d.sh >/dev/null 2>&1 </dev/null &
+     else
+         # 老机：kill + 手动拉起，必须写 pidfile（今天踩过的坑：不写会误报守护未运行）
+         for p in $(ps | grep '[f]yapp __daemon' | awk '{print $1}'); do kill "$p" 2>/dev/null; done
+         sleep 2
+         setsid /bin/sh /home/root/fyapp/fyapp __daemon >/dev/null 2>&1 </dev/null &
+         echo $! > /tmp/fyapp.pid
+     fi
+    ) >/dev/null 2>&1 &
+    exit 0
+fi
+
+# ---------- rollback: 已禁用（不备份原文件，无回滚数据）----------
+if [ "$1" = "rollback" ]; then
+    log "错误: 当前配置不备份原文件，无法回滚"
+    echo "不支持回滚：升级不备份原文件（为节省空间）。如需回滚请用刷机包重刷。"
+    exit 1
+fi
+
+echo "用法: ota.sh check <url> | ota.sh apply <url> | ota.sh rollback"
+cleanup
+exit 1
