@@ -1,13 +1,13 @@
 {
-  "version": "1.3.18",
+  "version": "1.3.19",
   "platform": "old",
   "released": "2026-12-14",
-  "note": "自举引导:永久解决ota.sh自更新鸡生蛋问题",
+  "note": "进度条平滑缓动+阶段延迟,不再瞬间跳完成",
   "files": [
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "b7eb1db8b2c99d6f788257e40ea04ce8942a7f32ce69908a0f27c47667c198c2"
+      "sha256": "e90a0bd4f16921d52630a63a0e09b5276a32cc31b0eb0d7d8cc646ea8ae767cc"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -27,12 +27,12 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "0462f5453f23dfbe205e8e4136976ccb92a4fddec74bfc12ed6d4bae3e028c0a"
+      "sha256": "edc650c58d0fddf0882c9e21590c795fb221cd35058e3ce0cc8c39deb6798d10"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files/ota.sh",
-      "sha256": "b20db49e4b69f9ed674ddc25bb613e135b78148f3e343a89f1ccdd8a84ab6a9b"
+      "sha256": "d08bd1c4fadbcbe44eb7a89eb5b78b29209250e5df3b9b6dc2678933d9700541"
     },
     {
       "path": "/webui/sms_pdu.py",
