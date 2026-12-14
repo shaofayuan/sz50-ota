@@ -1,13 +1,13 @@
 {
-  "version": "1.4.1",
+  "version": "1.4.2",
   "platform": "new",
   "released": "2026-12-14",
-  "note": "修复app.js权限403(静态资源644)",
+  "note": "修复WiFi6型号显示:兼容hotspot.wifi_gen",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "cde29dba1f808f389c76e9dcc42b8785d8462275a0edc76e7d806a360ad72636"
+      "sha256": "75480dea84dff12eaa770986f633fc42db3ab7041410364bc433ad6f030b1e25"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "e90fa0b5e40da909164ee2bca89cd9971a6eacc8877a5c0a4ac3a04cda0f5afa"
+      "sha256": "acfa9995404614721d561324222763f8b648e2186ad64065f248b0258388a994"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
