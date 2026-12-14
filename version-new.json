@@ -1,8 +1,8 @@
 {
-  "version": "1.4.3",
+  "version": "1.4.4",
   "platform": "new",
   "released": "2026-12-14",
-  "note": "修复型号显示+publish_all同步遗漏",
+  "note": "下载失败自动重试3次,避免卡10%",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "fe8eaf122ba293d0c22a1c1b9820b316764cda1a550277d060a94f920fd02924"
+      "sha256": "5a34d7be9d7a4122d653b53e24ccc3cdb6c809d99f974a9e000ce67912d60d90"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -27,7 +27,7 @@
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files-new/ota.sh",
-      "sha256": "49d71469cbc202eaaf08928bf8cc0e071fbff516722a5aba27ea3c2a6b12220a"
+      "sha256": "fde36573db3062f448ce61f263d14d45c9d2bacb2fc5bc2792330fa9c3feb537"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
