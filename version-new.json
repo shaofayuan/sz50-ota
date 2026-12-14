@@ -1,8 +1,8 @@
 {
-  "version": "1.4.0",
+  "version": "1.4.1",
   "platform": "new",
   "released": "2026-12-14",
-  "note": "统一发布:两平台前端同步+CACHE_GEN修复",
+  "note": "修复app.js权限403(静态资源644)",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "e7fa01bc214fc40a06af3ca1e1ab500ec5c62a11f9212079680619233a33267f"
+      "sha256": "e90fa0b5e40da909164ee2bca89cd9971a6eacc8877a5c0a4ac3a04cda0f5afa"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -27,7 +27,7 @@
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files-new/ota.sh",
-      "sha256": "cc2a09e2183ced55d271477b2fd92bd2d451e713eb1396619755ed178c6a3258"
+      "sha256": "49d71469cbc202eaaf08928bf8cc0e071fbff516722a5aba27ea3c2a6b12220a"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
