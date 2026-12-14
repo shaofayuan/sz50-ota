@@ -65,16 +65,14 @@ _dl() {
 command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || die "设备无 curl/wget"
 mkdir -p "$TMP" 2>/dev/null || die "无法建临时目录"
 
-# 平台探测：老机(913/fyapp gen)=old，新机(WiFi6/UDX710)=new。
-# 用于校验远程清单的 platform 字段，防止老机刷到新机包（路径 /srv/www vs /webui 不同）。
-# ★ 2026-12-14 修：旧判据 [ -d /srv/www ] && [ ! -d /home/root/fyapp/lib ] 在已适配新机上失效——
-#   适配会在 /home/root/fyapp/lib 建守护文件，导致新机被误判 old、apply 拒绝升级。
-#   改用硬件不可变特征（我方适配改不掉）：cmdline udx710 / aic8800驱动 / thttpd指向/srv/www。
-#   老机三项都不满足 → old；新机任一满足 → new。
+# 平台探测：老机=old，新机(WiFi6)=new。
+# ★ 2026-12-14 二次修：绝不能用硬件特征（cmdline/驱动/thttpd）判平台——
+#   老机(cmdline含udx710、有/srv/www残留、装了aic8800)全命中 → 被误判 new，
+#   读着 old 清单却报"清单=old 本机=new"，两台机都升不了。
+#   最可靠判据 = ota.conf 的 manifest 字段（它决定读哪个清单，绝不会自相矛盾）：
+#   新机 manifest=version-new.json → new；老机默认 version.json → old。
 _local_platform() {
-    grep -q 'udx710_marlin3' /proc/cmdline 2>/dev/null && { echo new; return 0; }
-    lsmod 2>/dev/null | grep -q 'aic8800' && { echo new; return 0; }
-    grep -q '/srv/www' /etc/thttpd.conf 2>/dev/null && { echo new; return 0; }
+    [ "$MANIFEST" = "version-new.json" ] && { echo new; return 0; }
     echo old
 }
 
