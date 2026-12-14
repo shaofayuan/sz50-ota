@@ -592,6 +592,7 @@ api_update_apply() {
     rm -f /mnt/userdata/ota.done /mnt/userdata/ota.rebooted 2>/dev/null
     echo 0 > /mnt/userdata/ota.progress 2>/dev/null
     : > /mnt/userdata/ota.run 2>/dev/null
+    date +%s > /mnt/userdata/ota.start 2>/dev/null
     : > /mnt/userdata/ota.log 2>/dev/null
     setsid /bin/sh -c '"$1" apply "$2" >/dev/null 2>&1; echo $? > /mnt/userdata/ota.done; rm -f /mnt/userdata/ota.run' \
         sh "$OTA_SH" "$_u" >/dev/null 2>&1 </dev/null &
@@ -612,7 +613,8 @@ api_update_status() {
         #   旧逻辑只看 run 存在就判 running → 永远转圈。
         #   加超时：ota.log 最后更新超过 180s 视为残留，清理并判 failed。
         _now=$(date +%s)
-        _lm=$(stat -c %Y /mnt/userdata/ota.log 2>/dev/null)
+        # busybox stat 无 -c %Y，改读 apply 启动时写的纯数字时间戳文件
+        _lm=$(cat /mnt/userdata/ota.start 2>/dev/null)
         case "$_lm" in ''|*[!0-9]*) _lm=0 ;; esac
         if [ "$_lm" -gt 0 ] && [ $(( _now - _lm )) -gt 180 ]; then
             rm -f /mnt/userdata/ota.run 2>/dev/null
