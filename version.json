@@ -1,8 +1,8 @@
 {
-  "version": "1.4.4",
+  "version": "1.4.5",
   "platform": "old",
   "released": "2026-12-14",
-  "note": "下载失败自动重试3次,避免卡10%",
+  "note": "修复老机ota.sh同步遗漏+下载重试",
   "files": [
     {
       "path": "/webui/app.css",
@@ -32,12 +32,12 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "5a34d7be9d7a4122d653b53e24ccc3cdb6c809d99f974a9e000ce67912d60d90"
+      "sha256": "ecf8aed1903df67330a5e45b3ef19000f4d9b9df14af80f873b8c28ca6942673"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files/ota.sh",
-      "sha256": "cc2a09e2183ced55d271477b2fd92bd2d451e713eb1396619755ed178c6a3258"
+      "sha256": "fde36573db3062f448ce61f263d14d45c9d2bacb2fc5bc2792330fa9c3feb537"
     },
     {
       "path": "/webui/sms_pdu.py",
