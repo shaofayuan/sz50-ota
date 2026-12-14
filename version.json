@@ -1,8 +1,8 @@
 {
-  "version": "1.4.1",
+  "version": "1.4.2",
   "platform": "old",
   "released": "2026-12-14",
-  "note": "修复app.js权限403(静态资源644)",
+  "note": "修复WiFi6型号显示:兼容hotspot.wifi_gen",
   "files": [
     {
       "path": "/webui/app.css",
