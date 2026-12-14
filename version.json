@@ -1,13 +1,18 @@
 {
-  "version": "1.3.20",
+  "version": "1.3.21",
   "platform": "old",
   "released": "2026-12-14",
-  "note": "精简系统页三卡说明",
+  "note": "图标重绘为Lucide线性风格",
   "files": [
+    {
+      "path": "/webui/app.css",
+      "url": "files/app.css",
+      "sha256": "ba614e3fcf36beb2a1c62843b110be65f221d253b7e7d8262279c77d69dee026"
+    },
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "f41cba64d3b84b9cc6234b946edad1b5575918f0838b8d4eb82290750fdcd5c0"
+      "sha256": "247187bbbfcf605c8ffeae886fc3ddf0a5bab01c2efd475746c72d7db3ede88c"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -27,7 +32,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "219abf46678b21b75478388740732cb1c465c87e5a60a2b72d1cd2b547b2acf4"
+      "sha256": "ecef23d9b631aa0eb8f4e4293ca1ee40c8e736f4a92d30727a6671939676e669"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
