@@ -1,8 +1,8 @@
 {
-  "version": "1.3.28",
+  "version": "1.3.29",
   "platform": "new",
   "released": "2026-12-14",
-  "note": "新机平台判据修复+codeload反缓存",
+  "note": "修复zip内files/files-new同名文件串台",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "a834a7b19ebe5967b1c7a5fec53befbc793c059a346f3654c0bc61a9ad66ddd3"
+      "sha256": "216e2dd6157606ab2d54039177b572dc9f1f271fc53ee4ae5b7ccc2a29d14e03"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -27,7 +27,7 @@
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files-new/ota.sh",
-      "sha256": "3dbbf8ef74caf0f1b6a449dc6799ca78fb45285aa643e76670302cd03ffe6b6c"
+      "sha256": "cc2a09e2183ced55d271477b2fd92bd2d451e713eb1396619755ed178c6a3258"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
