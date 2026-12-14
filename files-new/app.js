@@ -213,11 +213,16 @@
         });
     }
 
+    /* 2026-12-14: 加代际标记 —— dropCache() 后仍在飞的旧请求落地时不能污染新缓存。
+       旧实现只清 CACHE 不清 INFLIGHT：写操作（如改 WiFi）后旧 GET 可能还在飞，
+       落地时把操作前的旧数据写回，页面闪回旧值。 */
+    var CACHE_GEN = 0;
     function fetchFresh(path) {
         if (!INFLIGHT[path]) {
+            var _gen = CACHE_GEN;
             INFLIGHT[path] = api(path).then(function (d) {
                 delete INFLIGHT[path];
-                CACHE[path] = { t: Date.now(), d: d };
+                if (_gen === CACHE_GEN) CACHE[path] = { t: Date.now(), d: d };
                 return d;
             }, function (e) {
                 delete INFLIGHT[path];
@@ -237,7 +242,11 @@
         return Promise.resolve(c.d);
     }
 
-    function dropCache() { CACHE = {}; }
+    function dropCache() {
+        CACHE = {};
+        CACHE_GEN++;        // 作废所有在飞请求：它们落地时不会写回新缓存
+        INFLIGHT = {};      // 允许新请求立即发起
+    }
 
     /* 写接口一律清缓存：切卡/改串/开关热点/锁频/AT 指令都会改变读接口的结果，
        不清的话切回页面还会看到操作前的旧值 */
