@@ -1,8 +1,8 @@
 {
-  "version": "1.3.24",
+  "version": "1.3.25",
   "platform": "old",
   "released": "2026-12-14",
-  "note": "补c-teal/g-teal底色,修复云端更新图标看不清",
+  "note": "老机同步: 反缓存+zip双清单路径精确匹配",
   "files": [
     {
       "path": "/webui/app.css",
@@ -32,12 +32,12 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "31760b89d0a05ef1cacaaa3ca430253081263e7695f31138ff4c8c746e64a93a"
+      "sha256": "dbbd8f92929b5a4529d3dd697bf3e9e2e9d6df607f5dcab2fe8fc756a3768eda"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files/ota.sh",
-      "sha256": "6c10c79933ac8897ddc83dba9b25d94b58c539b4bc143444c051cd28cfda3f96"
+      "sha256": "cc2a09e2183ced55d271477b2fd92bd2d451e713eb1396619755ed178c6a3258"
     },
     {
       "path": "/webui/sms_pdu.py",
