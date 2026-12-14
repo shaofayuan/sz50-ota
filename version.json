@@ -1,8 +1,8 @@
 {
-  "version": "1.5.3",
+  "version": "1.5.4",
   "platform": "",
-  "released": "2026-12-14",
-  "note": "终极修版本读取:按平台只读对应index,不受残留srv干扰",
+  "released": "2026-12-15",
+  "note": "仅5G搜网修复:补CFUN复位+数据卡纠正",
   "files": [
     {
       "path": "/webui/app.css",
@@ -22,7 +22,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "a13867a583b72d3e9a6f93f4fbf03d983dd3ea77929601e799089433882e845d"
+      "sha256": "92c43e3ef7abc51fdf3dc427d4ac0849be5ce2edf4ddcae16a0b20b00514bf45"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -32,7 +32,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "5cae68eeebfc024fb9d05a20258e64fb1b58d0a4b93658503775f4e8e5f325bf"
+      "sha256": "62071e15682ff5d97e49cea04b050dae6e8eb0bea9ce378d903710e112d99e58"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
