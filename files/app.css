@@ -262,6 +262,7 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 .c-orange { background: linear-gradient(140deg,#fbbf24,#f59e0b); }
 .c-red    { background: linear-gradient(140deg,#fb7185,#e11d48); }
 .c-cyan   { background: linear-gradient(140deg,#22d3ee,#0891b2); }
+.c-teal   { background: linear-gradient(140deg,#2dd4bf,#0d9488); }
 .c-gray   { background: linear-gradient(140deg,#a8b3c4,#6b7280); }
 .t-green  { color: #16a34a; }
 .t-red    { color: #dc2626; }
@@ -298,6 +299,7 @@ button, input, select, textarea { font-family: inherit; font-size: inherit; colo
 .card.g-purple::before { background: linear-gradient(90deg, #c084fc, #818cf8); }
 .card.g-red::before    { background: linear-gradient(90deg, #fb7185, #f87171); }
 .card.g-cyan::before   { background: linear-gradient(90deg, #22d3ee, #38bdf8); }
+.card.g-teal::before   { background: linear-gradient(90deg, #2dd4bf, #0d9488); }
 .card.g-gray::before   { background: linear-gradient(90deg, #cbd5e1, #94a3b8); }
 
 .card > header {
