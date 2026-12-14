@@ -1,8 +1,8 @@
 {
-  "version": "1.3.25",
+  "version": "1.3.26",
   "platform": "new",
   "released": "2026-12-14",
-  "note": "WiFi6新机启用OTA",
+  "note": "WiFi6新机OTA+版本读取修复",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -27,7 +27,7 @@
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files-new/ota.sh",
-      "sha256": "205a46cee99f6262977091bd1cf03c1d81745a33341455e807dc1ce523eb8f95"
+      "sha256": "1682f1b9212f142d9a5403c65e7ddebaaf08b28ed49fc72a96c519596807ef5d"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
