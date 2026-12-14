@@ -601,7 +601,20 @@ api_update_status() {
     [ -f /mnt/userdata/ota.log ] && _log=$(tail -n 12 /mnt/userdata/ota.log 2>/dev/null | tr '\n' '|')
     _done=$(cat /mnt/userdata/ota.done 2>/dev/null)
     if [ -f /mnt/userdata/ota.run ]; then
-        _st=running
+        # ★ 2026-12-14 修：设备重启后 ota.run 会残留（apply 写了 run 但被重启打断），
+        #   旧逻辑只看 run 存在就判 running → 永远转圈。
+        #   加超时：ota.log 最后更新超过 180s 视为残留，清理并判 failed。
+        _now=$(date +%s)
+        _lm=$(stat -c %Y /mnt/userdata/ota.log 2>/dev/null)
+        case "$_lm" in ''|*[!0-9]*) _lm=0 ;; esac
+        if [ "$_lm" -gt 0 ] && [ $(( _now - _lm )) -gt 180 ]; then
+            rm -f /mnt/userdata/ota.run 2>/dev/null
+            echo 1 > /mnt/userdata/ota.done 2>/dev/null
+            _done=1
+            _st=failed
+        else
+            _st=running
+        fi
     else
         case "$_done" in
             0) _st=success ;;
