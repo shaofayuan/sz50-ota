@@ -1924,7 +1924,7 @@
     var OTA_TIMER = null;
     function otaPollOnce() {
         return get('api/update/status').then(function (d) {
-            var st = (d && d.Data) || {}, el = document.getElementById('otaInfo'), lg = document.getElementById('otaLog');
+            var st = d || {}, el = document.getElementById('otaInfo')  // api() 已解包 Data, lg = document.getElementById('otaLog');
             if (el) el.textContent = '状态: ' + (st.state || '--');
             if (lg) lg.textContent = (st.log || '').split('|').join('\n');
             if (st.state === 'running') { if (!OTA_TIMER) OTA_TIMER = setInterval(otaPollOnce, 3000); }
@@ -2550,7 +2550,7 @@
             case 'otaCheck':
                 run(function () {
                     return get('api/update/check').then(function (d) {
-                        var msg = (d && d.Data) || '无返回';
+                        var msg = d || '无返回';   // api() 已解包 Data, 这里 d 就是字符串
                         var el = document.getElementById('otaInfo');
                         if (el) el.textContent = msg;
                     });
