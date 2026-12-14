@@ -555,17 +555,17 @@ api_update_url() {
 '
 }
 api_update_check() {
-    # 返回结构化 JSON: {remote, note, hasUpdate, local}
     _u=$(api_update_url)
     [ -n "$_u" ] || { _err 1001 "未配置更新地址"; return 0; }
     [ -x "$OTA_SH" ] || { _err 1002 "设备缺少 ota.sh"; return 0; }
     _r=$("$OTA_SH" check "$_u" 2>&1)
     _remote=$(printf '%s' "$_r" | grep -m1 '远程版本=' | awk '{print $1}' | cut -d= -f2)
-    _note=$(printf '%s' "$_r" | grep -m1 '说明=' | sed 's/^说明=//' | tr -d '
-')
-    _local=$(printf '%s' "$_r" | grep -m1 '本地版本=' | sed 's/^本地版本=//' | tr -d '
-')
+    _note=$(printf '%s' "$_r" | grep -m1 '说明=' | sed 's/^说明=//' | tr -d '\r')
+    _local=$(printf '%s' "$_r" | grep -m1 '本地版本=' | sed 's/^本地版本=//' | tr -d '\r')
+    _total=$(printf '%s' "$_r" | grep -m1 '远程版本=' | sed 's/.*文件数=//' | awk '{print $1}' | tr -dc '0-9')
     [ -n "$_remote" ] || { _err 1003 "无法解析更新信息"; return 0; }
+    [ -n "$_total" ] || _total=8
+    printf '%s' "$_total" > /mnt/userdata/ota.total 2>/dev/null
     _has=0
     if [ -z "$_local" ] || [ "$_local" = "(未记录)" ] || [ "$_remote" != "$_local" ]; then _has=1; fi
     _ok "{\"remote\":\"$(_jesc "$_remote")\",\"note\":\"$(_jesc "$_note")\",\"hasUpdate\":$_has,\"local\":\"$(_jesc "$_local")\"}"
@@ -574,10 +574,12 @@ api_update_apply() {
     _u=$(api_update_url)
     [ -n "$_u" ] || { _err 1001 "未配置更新地址"; return 0; }
     [ -x "$OTA_SH" ] || { _err 1002 "设备缺少 ota.sh"; return 0; }
-    rm -f /mnt/userdata/ota.done 2>/dev/null
-    : > /mnt/userdata/ota.run 2>/dev/null   # running 标记，status 据此判 idle/running
-    # 后台执行，CGI 立即返回；完成后写 ota.done(0=成功) 并删 ota.run
-    setsid /bin/sh -c '"$1" apply "$2" >/dev/null 2>&1; echo $? > /mnt/userdata/ota.done; rm -f /mnt/userdata/ota.run'         sh "$OTA_SH" "$_u" >/dev/null 2>&1 </dev/null &
+    rm -f /mnt/userdata/ota.done /mnt/userdata/ota.rebooted 2>/dev/null
+    echo 0 > /mnt/userdata/ota.progress 2>/dev/null
+    : > /mnt/userdata/ota.run 2>/dev/null
+    : > /mnt/userdata/ota.log 2>/dev/null
+    setsid /bin/sh -c '"$1" apply "$2" >/dev/null 2>&1; echo $? > /mnt/userdata/ota.done; rm -f /mnt/userdata/ota.run' \
+        sh "$OTA_SH" "$_u" >/dev/null 2>&1 </dev/null &
     _res 0 "已开始更新"
 }
 api_update_rollback() {
@@ -588,8 +590,7 @@ api_update_rollback() {
 }
 api_update_status() {
     _log=""
-    [ -f /mnt/userdata/ota.log ] && _log=$(tail -n 12 /mnt/userdata/ota.log 2>/dev/null | tr '
-' '|')
+    [ -f /mnt/userdata/ota.log ] && _log=$(tail -n 12 /mnt/userdata/ota.log 2>/dev/null | tr '\n' '|')
     _done=$(cat /mnt/userdata/ota.done 2>/dev/null)
     if [ -f /mnt/userdata/ota.run ]; then
         _st=running
@@ -600,7 +601,32 @@ api_update_status() {
             *)  _st=failed ;;
         esac
     fi
-    _ok "{\"state\":\"$_st\",\"log\":\"$(_jesc "$_log")\"}"
+    # 进度百分比：按 ota.log 里的阶段关键词估算（不依赖 ota.sh 改造）
+    _total=$(cat /mnt/userdata/ota.total 2>/dev/null)
+    case "$_total" in ''|*[!0-9]*) _total=8 ;; esac
+    _pct=0
+    if echo "$_log" | grep -q 'OTA 成功'; then
+        _pct=100
+    elif [ "$_st" = success ]; then
+        _pct=100
+    elif echo "$_log" | grep -q '备份 '; then
+        # 进入备份=下载校验完成，按"已更新"条数推进 65→95%
+        _n=$(echo "$_log" | grep -o '已更新 ' | wc -l)
+        _pct=$(( 65 + _n * 30 / _total ))
+        [ "$_pct" -gt 95 ] && _pct=95
+    elif echo "$_log" | grep -q '校验通过'; then
+        _n=$(echo "$_log" | grep -o '校验通过' | wc -l)
+        _pct=$(( 10 + _n * 55 / _total ))
+        [ "$_pct" -gt 64 ] && _pct=64
+    elif echo "$_log" | grep -q 'OTA 开始'; then
+        _pct=5
+    fi
+    # 升级成功后自动重启（延迟 4s 让前端看到"升级完成"，flag 防重复）
+    if [ "$_st" = success ] && [ ! -f /mnt/userdata/ota.rebooted ]; then
+        : > /mnt/userdata/ota.rebooted 2>/dev/null
+        (sleep 4; sync; /sbin/reboot >/dev/null 2>&1) >/dev/null 2>&1 &
+    fi
+    _ok "{\"state\":\"$_st\",\"progress\":$_pct,\"log\":\"$(_jesc "$_log")\"}"
 }
 
 # ---------------- AT 指令 ----------------
