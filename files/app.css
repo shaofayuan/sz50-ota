@@ -1,0 +1,829 @@
+/* app.css —— /webui 单页后台样式
+   风格对齐参考图：左侧可换壁纸深色侧边栏 + 顶部 8 张统计卡 + 圆角白卡网格 */
+
+* { box-sizing: border-box; }
+
+:root {
+    --bg: #eef2f7;
+    /* 内容卡/统计卡的底色：留一点点透明，让全局壁纸透出来一丝，
+       但仍以白色为主，保证卡片里的文字对比度不受壁纸影响。
+       --card 只被 .card 和 .stat 用，改这一处即可。
+       --card-alpha 由「壁纸」页的透明度滑块调节（0=全透明，1=不透明白）。 */
+    --card-alpha: .88;
+    --card: rgba(255, 255, 255, var(--card-alpha));
+    --line: #e6ebf2;
+    --txt: #1f2937;
+    --muted: #8a94a6;
+    --blue: #3b82f6;
+    --green: #22c55e;
+    --purple: #a855f7;
+    --orange: #f59e0b;
+    --red: #ef4444;
+    --cyan: #06b6d4;
+    --side-w: 236px;
+    --radius: 14px;
+
+    /* 字号阶梯：只保留 3 档——正文一律 14px，标题/大字才放大。
+       曾经有 11/11.5/12/12.5/13/13.5/15/15.5/19/21 共 10 种字号，
+       正文里 12/13/14 混着用，同一屏相邻文字差 1px，看着就是「忽大忽小」。
+       md=正文（标签、数值、副标题、徽章、表头、表单、提示，全部统一）
+       lg=小标题（卡片标题、导航项、统计数值）
+       xl=大标题（页标题、品牌名、圆环数值、流量合计） */
+    --fs-md: 14px;
+    --fs-lg: 16px;
+    --fs-xl: 20px;
+
+    /* 主题主色：由「壁纸」页的配色开关切换（见下方 html[data-theme=...]）。
+       :root 里这套就是默认的蓝色，所以蓝主题不需要设 data-theme。
+       --accent-2 是渐变的浅色端，--accent-rgb 供 box-shadow 用，
+       --accent-soft 是主色做底色时的浅底（标签/提示条）。 */
+    --accent: #2f6fe4;
+    --accent-2: #5b9dfb;
+    --accent-rgb: 47, 111, 228;
+    --accent-soft: #eef5ff;
+}
+
+/* 5 套界面配色。键名与后端 /mnt/data/fyapp/wall/theme 里存的值一致。 */
+html[data-theme="green"] {
+    --accent: #15803d; --accent-2: #22c55e; --accent-rgb: 21, 128, 61; --accent-soft: #e9f9ef;
+}
+html[data-theme="pink"] {
+    --accent: #f472b6; --accent-2: #fbcfe8; --accent-rgb: 244, 114, 182; --accent-soft: #fdf2f8;
+}
+html[data-theme="trendy"] {
+    --accent: #7c3aed; --accent-2: #a78bfa; --accent-rgb: 124, 58, 237; --accent-soft: #f1ecfe;
+}
+html[data-theme="geek"] {
+    --accent: #0e7490; --accent-2: #22d3ee; --accent-rgb: 14, 116, 144; --accent-soft: #e6f7fb;
+}
+
+/* 配色选择器（壁纸卡片里） */
+.wt-label { font-size: var(--fs-md); color: var(--muted); margin: 14px 0 8px; }
+.wt-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.wt {
+    display: flex; align-items: center; gap: 6px; cursor: pointer;
+    padding: 6px 12px 6px 8px; border: 1px solid var(--line); border-radius: 999px;
+    background: #fff; color: var(--txt); font-size: var(--fs-md);
+}
+.wt i { width: 14px; height: 14px; border-radius: 50%; display: inline-block; }
+.wt.on { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+
+/* 内容卡透明度滑块（壁纸卡片里） */
+.alpha-row { display: flex; align-items: center; gap: 10px; max-width: 340px; }
+.alpha-row input[type=range] { flex: 1; accent-color: var(--accent); }
+.alpha-row .alpha-val {
+    width: 46px; text-align: right; font-size: var(--fs-md); color: var(--accent);
+    font-weight: 700; font-variant-numeric: tabular-nums;
+}
+
+html, body {
+    margin: 0;
+    padding: 0;
+    color: var(--txt);
+    font: var(--fs-md)/1.55 -apple-system, "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+    -webkit-text-size-adjust: 100%;
+}
+
+/* 全局壁纸层：固定在视口最底（z-index:-1），所有内容都盖在它上面，
+   所以它只当背景，不影响任何内容的显示和可读性。
+   #bg/#bg2 的完整样式在文末「动效」节（那里加了 #bg2 交叉淡入层），
+   此处仅保留说明。body 必须透明，否则会整块挡住这一层；html 保留底色做兜底，
+   没设壁纸（或图片还没加载完）时不会白屏。 */
+html { background: var(--bg); }
+body { background: transparent; }
+
+button, input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
+
+/* ---------------- 侧边栏 ---------------- */
+
+#side {
+    position: fixed;
+    left: 0; top: 0; bottom: 0;
+    width: var(--side-w);
+    padding: 0 0 14px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    border-radius: 0 18px 18px 0;
+    background: linear-gradient(180deg, rgba(12,22,44,.74) 0%, rgba(12,22,44,.88) 100%),
+                linear-gradient(160deg, #24406e 0%, #101b31 100%);
+    background-size: cover;
+    background-position: center;
+    box-shadow: 2px 0 18px rgba(20, 35, 70, .18);
+    z-index: 20;
+    scrollbar-width: none;
+}
+#side::-webkit-scrollbar { width: 0; }
+
+.brand { padding: 26px 0 16px; text-align: center; color: #fff; }
+.brand .logo {
+    width: 46px; height: 46px; margin: 0 auto 10px;
+    border-radius: 12px;
+    background: linear-gradient(140deg, var(--accent-2), var(--accent));
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 6px 16px rgba(var(--accent-rgb), .45);
+}
+.brand .logo svg { width: 24px; height: 24px; fill: none; stroke: #fff; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.brand .bname { font-size: var(--fs-xl); font-weight: 700; letter-spacing: .5px; line-height: 1.25; }
+.brand .bstat { font-size: var(--fs-md); color: #a9bad6; margin-top: 3px; display: flex; align-items: center; justify-content: center; gap: 5px; }
+.brand .dot { width: 6px; height: 6px; border-radius: 50%; background: #4ade80; display: inline-block; }
+.brand .dot.off { background: #f87171; }
+
+/* 版本徽章: 显示 Web 后台版本号, 便于区分不同次更新.
+   字号用 var(--fs-md)=14px —— 顶部字号规范明确「徽章」归 md 档, 不另起小字号.
+   ★ 改版时要同步改三处: ① index.html 里 .bver 的显示文本
+     ② index.html 里 app.css?v=  ③ index.html 里 app.js?v=
+     三者保持同一个版本号, 才能保证"看到的版本号" == "实际加载的代码". */
+.brand .bver {
+    display: inline-block;
+    margin-top: 7px;
+    padding: 1px 9px;
+    font-size: var(--fs-md);
+    font-weight: 600;
+    letter-spacing: .3px;
+    color: #9fd8e8;
+    background: rgba(6, 182, 212, .14);
+    border: 1px solid rgba(6, 182, 212, .3);
+    border-radius: 999px;
+}
+
+#nav { margin-top: 8px; }
+.nav-item {
+    display: flex; align-items: center; gap: 10px;
+    margin: 3px 10px;
+    padding: 11px 13px;
+    border-radius: 9px;
+    color: #c3d0e4;
+    font-size: var(--fs-lg);
+    cursor: pointer;
+    border-left: 3px solid transparent;
+    transition: background .15s, color .15s, transform .15s ease;
+    user-select: none;
+}
+.nav-item:hover { background: rgba(255,255,255,.08); color: #fff; transform: translateX(3px); }
+.nav-item:active { transform: translateX(3px) scale(.99); }
+.nav-item.on {
+    background: rgba(var(--accent-rgb), .30);
+    border-left-color: var(--accent-2);
+    color: #fff;
+    font-weight: 600;
+}
+.nav-item svg { width: 19px; height: 19px; flex: none; opacity: .9; transition: transform .2s ease; }
+.nav-item:hover svg { transform: scale(1.14); }
+
+/* ---------------- 主区 ---------------- */
+
+#main {
+    margin-left: var(--side-w);
+    padding: 16px 20px 40px;
+    min-height: 100vh;
+}
+
+#topbar {
+    display: flex; align-items: center; gap: 12px;
+    padding: 4px 2px 14px;
+    flex-wrap: wrap;
+}
+#topbar h1 {
+    margin: 0; font-size: var(--fs-xl); font-weight: 700; color: var(--accent);
+    letter-spacing: .3px;
+}
+#topbar h1 .sub { font-size: var(--fs-md); color: var(--muted); font-weight: 400; margin-left: 6px; }
+.tb-right { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.chip {
+    background: #fff; border-radius: 999px; padding: 6px 13px;
+    font-size: var(--fs-md); color: #4b5563;
+    box-shadow: 0 1px 3px rgba(30,50,90,.08);
+    display: inline-flex; align-items: center; gap: 6px;
+    white-space: nowrap;
+}
+.chip b { font-weight: 600; }
+.chip.dark { background: #2b3445; color: #e5eaf3; }
+.chip.dark b { color: #fff; }
+
+/* 手机端汉堡按钮 + 抽屉遮罩：桌面端一律不参与布局（display:none），
+   只在 ≤820px 的媒体查询里启用，见下方响应式段。 */
+#menuBtn {
+    display: none;
+    align-items: center; justify-content: center;
+    width: 38px; height: 38px; flex: none;
+    padding: 0; border: 0; border-radius: 10px;
+    background: rgba(47, 111, 228, .10);
+    color: var(--accent);
+    cursor: pointer;
+    transition: background .15s;
+}
+#menuBtn:active { background: rgba(47, 111, 228, .20); }
+#menuBtn svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+
+#scrim {
+    display: none;
+    position: fixed; left: 0; top: 0; right: 0; bottom: 0;
+    z-index: 50;
+    background: rgba(8, 16, 32, .44);
+    opacity: 0; pointer-events: none;
+    transition: opacity .22s ease;
+}
+#scrim.on { opacity: 1; pointer-events: auto; }
+
+/* ---------------- 统计卡 ---------------- */
+
+#stats {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+}
+.stat {
+    background: var(--card);
+    border-radius: 12px;
+    padding: 11px 12px;
+    display: flex; align-items: center; gap: 9px;
+    box-shadow: 0 1px 4px rgba(30,50,90,.07);
+    border: 1px solid transparent;
+    min-width: 0;
+}
+.stat.hl { border-color: var(--accent-2); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .12); }
+.stat .ico {
+    width: 32px; height: 32px; border-radius: 9px; flex: none;
+    display: flex; align-items: center; justify-content: center;
+}
+.stat .ico svg { width: 18px; height: 18px; fill: none; stroke: #fff; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.stat .txt { min-width: 0; }
+.stat .k { font-size: var(--fs-md); color: var(--muted); white-space: nowrap; line-height: 1.35; }
+/* display 恒为 inline-block：数值变化挂 .flash 时若从 block 切到 inline-block 会触发一次
+   重排（宽度收缩），500ms 后摘掉 .flash 又跳回去 —— 每秒刷新的统计卡就表现为持续「抖动」。
+   这里把终态写在基类上，.flash 只负责动画，display 全程不变，抖动消失。
+   max-width 保留基类原有的 ellipsis 截断行为（inline-block 是收缩宽度）。 */
+.stat .v { display: inline-block; max-width: 100%; vertical-align: top; font-size: var(--fs-lg); font-weight: 700; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.35; }
+.stat .v small { font-size: var(--fs-md); font-weight: 500; color: var(--muted); margin-left: 2px; }
+.c-blue   { background: linear-gradient(140deg,var(--accent-2),var(--accent)); }
+.c-green  { background: linear-gradient(140deg,#4ade80,#16a34a); }
+.c-purple { background: linear-gradient(140deg,#c084fc,#9333ea); }
+.c-orange { background: linear-gradient(140deg,#fbbf24,#f59e0b); }
+.c-red    { background: linear-gradient(140deg,#fb7185,#e11d48); }
+.c-cyan   { background: linear-gradient(140deg,#22d3ee,#0891b2); }
+.c-gray   { background: linear-gradient(140deg,#a8b3c4,#6b7280); }
+.t-green  { color: #16a34a; }
+.t-red    { color: #dc2626; }
+.t-orange { color: #d97706; }
+.t-blue   { color: var(--accent); }
+.t-muted  { color: var(--muted); }
+
+/* ---------------- 内容卡 ---------------- */
+
+.grid { display: grid; gap: 14px; }
+.g2 { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.g3 { grid-template-columns: repeat(3, minmax(0,1fr)); }
+.g4 { grid-template-columns: repeat(4, minmax(0,1fr)); }
+
+.card {
+    background: var(--card);
+    border-radius: var(--radius);
+    box-shadow: 0 1px 5px rgba(30,50,90,.07);
+    overflow: hidden;
+    position: relative;
+    transition: transform .18s ease, box-shadow .18s ease;
+}
+/* 卡片悬停轻微上浮（纯 transform/opacity，不触发布局重排）。
+   入场动画用 backwards 填充（见文末动效节），播完后不占着 transform，
+   悬停效果才叠得上去。 */
+.card:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(30,50,90,.12); }
+.card::before {
+    content: '';
+    position: absolute; left: 0; right: 0; top: 0; height: 3px;
+    background: linear-gradient(90deg, var(--accent-2), var(--accent));
+}
+.card.g-green::before  { background: linear-gradient(90deg, #4ade80, #34d399); }
+.card.g-orange::before { background: linear-gradient(90deg, #fbbf24, #fb923c); }
+.card.g-purple::before { background: linear-gradient(90deg, #c084fc, #818cf8); }
+.card.g-red::before    { background: linear-gradient(90deg, #fb7185, #f87171); }
+.card.g-cyan::before   { background: linear-gradient(90deg, #22d3ee, #38bdf8); }
+.card.g-gray::before   { background: linear-gradient(90deg, #cbd5e1, #94a3b8); }
+
+.card > header {
+    display: flex; align-items: center; gap: 11px;
+    padding: 15px 18px 13px;
+}
+.card > header .ico {
+    width: 34px; height: 34px; border-radius: 10px; flex: none;
+    display: flex; align-items: center; justify-content: center;
+}
+.card > header .ico svg { width: 19px; height: 19px; fill: none; stroke: #fff; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.card > header h3 { margin: 0; font-size: var(--fs-lg); font-weight: 700; line-height: 1.35; }
+.card > header p { margin: 1px 0 0; font-size: var(--fs-md); color: var(--muted); }
+.card > header .hright { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.card .body { padding: 0 18px 16px; }
+
+/* 行式信息表 */
+.rows { border-top: 1px solid var(--line); }
+.rows .row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+    min-height: 41px;
+    /* 行内字号统一：标签和数值都用正文档，之前标签单独压到 13px，
+       同一行里左右差 1px，设备信息/网络信息/电池信息 三张卡看着最明显 */
+    font-size: var(--fs-md);
+}
+.rows .row:last-child { border-bottom: 0; }
+.rows .row > .k { color: var(--muted); flex: none; }
+.rows .row > .v { margin-left: auto; font-weight: 600; text-align: right; word-break: break-all; }
+/* .mono 不再换字体，只让数字等宽对齐。
+   等宽字体（Consolas）的字形比中文字体小一圈：同一串 15 位 IMEI 在 14px 下
+   等宽渲染 115px、普通字体 129px，窄 11%，所以「字号一样却看着小一号」。
+   全站统一用正文字体，靠 tabular-nums 保住数字对齐。 */
+.rows .row > .v.mono { font-variant-numeric: tabular-nums; }
+
+/* 行内信号强度条（RSRP/RSRQ/SINR）。随长度变色：≥60% 绿、≥30% 橙、其余红。 */
+.sigbar {
+    flex: 1; min-width: 70px; max-width: 120px;
+    height: 8px; border-radius: 999px;
+    background: #eef2f8; overflow: hidden;
+    margin: 0 6px;
+}
+.sigbar i { display: block; height: 100%; border-radius: 999px; transition: width .45s cubic-bezier(.22,.9,.35,1); }
+.sigbar.g i { background: linear-gradient(90deg, #4ade80, #16a34a); }
+.sigbar.a i { background: linear-gradient(90deg, #fbbf24, #f59e0b); }
+.sigbar.r i { background: linear-gradient(90deg, #fb7185, #e11d48); }
+
+/* 表单 */
+.field { display: flex; align-items: center; gap: 10px; padding: 9px 0; }
+.field > label { width: 92px; flex: none; color: var(--muted); font-size: var(--fs-md); }
+/* .ctl 允许换行：以前是 nowrap，任何塞进 ctl 的第二行内容（说明文字、副提示）
+   都会被挤成逐字竖排的长条，反而比控件本身还高（电池「充电区间」踩过）。
+   wrap 后空间不够就自然换到下一行，不再压缩到不可读。 */
+.field .ctl { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+/* 星期选择器：一排小 chip，选中态用主色，移动端换行也好点 */
+.daypick { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 100%; }
+.daychip {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 30px; height: 30px; padding: 0 8px; cursor: pointer;
+    border: 1px solid #dde4ee; border-radius: 999px;
+    font-size: var(--fs-md); color: var(--muted); background: #fff;
+    user-select: none; transition: all .12s;
+}
+.daychip input { display: none; }
+.daychip.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+input[type=text], input[type=password], input[type=number], select, textarea {
+    width: 100%;
+    padding: 7px 10px;
+    border: 1px solid #dde4ee;
+    border-radius: 8px;
+    background: #fbfcfe;
+    outline: none;
+    min-width: 0;
+}
+input:focus, select:focus, textarea:focus { border-color: var(--accent-2); background: #fff; }
+textarea { resize: vertical; font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+
+.btn {
+    border: 0; border-radius: 8px; padding: 7px 14px;
+    background: #eef2f8; color: #46536a; cursor: pointer;
+    white-space: nowrap;
+    transition: transform .12s ease, filter .15s, box-shadow .15s;
+}
+.btn:hover { filter: brightness(.96); transform: translateY(-1px); }
+.btn:active { transform: translateY(1px) scale(.99); filter: brightness(.94); }
+.btn.primary:hover, .btn.ok:hover, .btn.danger:hover, .btn.warn:hover {
+    box-shadow: 0 4px 12px rgba(30,50,90,.20);
+}
+.btn.primary:active, .btn.ok:active, .btn.danger:active, .btn.warn:active {
+    box-shadow: none;
+}
+.btn.primary { background: linear-gradient(140deg,var(--accent-2),var(--accent)); color: #fff; }
+.btn.ok      { background: linear-gradient(140deg,#4ade80,#16a34a); color: #fff; }
+.btn.danger  { background: linear-gradient(140deg,#fb7185,#e11d48); color: #fff; }
+.btn.warn    { background: linear-gradient(140deg,#fbbf24,#f59e0b); color: #fff; }
+.btn.sm { padding: 4px 10px; font-size: var(--fs-md); }
+.btn[disabled] { opacity: .5; cursor: not-allowed; transform: none; }
+
+/* 开关：拖动改弹性曲线；按住时圆钮横向「拉伸」捏住，松开回弹
+   （.sw.on 状态下左缘往左缩 3px，保持右缘不动，像真开关被捏住） */
+.sw { width: 44px; height: 24px; border-radius: 999px; background: #d7dee9; position: relative; cursor: pointer; flex: none; transition: background .18s ease; }
+.sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left .18s cubic-bezier(.22,.9,.35,1), width .12s ease; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+.sw.on { background: linear-gradient(140deg,#4ade80,#16a34a); }
+.sw.on::after { left: 22px; }
+.sw:active::after { width: 23px; }
+.sw.on:active::after { left: 19px; }
+.sw.dis { opacity: .45; cursor: not-allowed; }
+
+/* 标签 / 徽章 */
+.tag {
+    display: inline-block; padding: 2px 9px; border-radius: 999px;
+    font-size: var(--fs-md); font-weight: 600; white-space: nowrap;
+}
+.tag.green  { background: #e7f9ee; color: #16a34a; }
+.tag.red    { background: #fdecef; color: #dc2626; }
+.tag.gray   { background: #eef1f6; color: #64748b; }
+.tag.blue   { background: var(--accent-soft); color: var(--accent); }
+.tag.orange { background: #fff4e5; color: #d97706; }
+
+/* 频段按钮 */
+.bands { display: flex; flex-wrap: wrap; gap: 8px; }
+.band {
+    min-width: 62px; padding: 7px 10px; border-radius: 8px;
+    background: #eef2f8; color: #46536a; text-align: center;
+    cursor: pointer; font-size: var(--fs-md); font-weight: 600;
+    border: 1px solid transparent; transition: all .15s;
+}
+.band:hover { border-color: var(--accent-2); }
+.band.on { background: linear-gradient(140deg,var(--accent-2),var(--accent)); color: #fff; }
+.band.dis { opacity: .35; cursor: not-allowed; }
+.band.dis:hover { border-color: transparent; }
+
+/* 表格 */
+table.tb { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
+table.tb th {
+    text-align: left; font-weight: 600; color: var(--muted);
+    font-size: var(--fs-md); padding: 8px 6px; border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+}
+table.tb td { padding: 9px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+table.tb tr:last-child td { border-bottom: 0; }
+table.tb td.mono { font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+
+/* 内存圆环 */
+.ring-wrap { display: flex; align-items: center; gap: 26px; }
+/* 内存圆环。
+   --ring-a 是「已用扇区」的角度，用 @property 注册成 <angle> 后才能被 transition
+   平滑插值（普通自定义属性不行，会整段跳变）；老浏览器不认 @property 时
+   var() 仍然照常生效，只是失去平滑过渡，功能不受影响。 */
+@property --ring-a { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+.ring {
+    width: 118px; height: 118px; border-radius: 50%; flex: none;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: conic-gradient(#a855f7 var(--ring-a, 0deg), #e9edf4 var(--ring-a, 0deg));
+    transition: --ring-a .6s cubic-bezier(.22,.9,.35,1);
+    position: relative;
+}
+.ring::before {
+    content: ''; position: absolute; inset: 11px; border-radius: 50%; background: #fff;
+}
+.ring .rv { position: relative; font-size: var(--fs-xl); font-weight: 700; color: #9333ea; line-height: 1.2; }
+.ring .rk { position: relative; font-size: var(--fs-md); color: var(--muted); }
+.ring-wrap .rlist { flex: 1; min-width: 0; }
+.ring-wrap .rlist .row { display: flex; padding: 6px 0; font-size: var(--fs-md); }
+.ring-wrap .rlist .row .v { margin-left: auto; font-weight: 700; }
+
+/* 进度条 */
+.bar { height: 18px; border-radius: 999px; background: #eef2f8; overflow: hidden; position: relative; }
+.bar > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg,#fbbf24,#f59e0b); transition: width .3s; }
+.bar > span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: var(--fs-md); font-weight: 700; color: #7c5a12; }
+
+/* 控制台 */
+.console {
+    background: #1e2635; color: #d5dde9; border-radius: 10px;
+    padding: 10px 12px;
+    font-size: var(--fs-md); font-variant-numeric: tabular-nums;
+    line-height: 1.6; min-height: 96px; max-height: 260px;
+    overflow: auto; white-space: pre-wrap; word-break: break-all;
+}
+.console .ok { color: #6ee7a8; }
+.console .er { color: #fca5a5; }
+
+/* 壁纸 */
+.walls { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px,1fr)); gap: 12px; }
+.wall {
+    border-radius: 10px; overflow: hidden; border: 2px solid transparent;
+    background: #f3f6fa; cursor: pointer; position: relative;
+}
+.wall.on { border-color: var(--accent); }
+.wall img { display: block; width: 100%; height: 92px; object-fit: cover; }
+.wall .wm { display: flex; align-items: center; padding: 6px 8px; font-size: var(--fs-md); color: #64748b; }
+.wall .wm .del { margin-left: auto; color: #dc2626; cursor: pointer; }
+/* 预置壁纸徽标（不可删除） */
+.wall .wm .wp {
+    margin-left: 6px; padding: 0 6px; border-radius: 4px; font-size: var(--fs-sm);
+    background: var(--accent-soft); color: var(--accent); line-height: 18px; flex: none;
+}
+.wall .none { height: 92px; display: flex; align-items: center; justify-content: center; color: #9aa6b8; font-size: var(--fs-md); background: linear-gradient(140deg,#e8eef7,#dde6f2); }
+
+/* 提示条 */
+.alert {
+    border-radius: 10px; padding: 10px 13px; font-size: var(--fs-md);
+    background: var(--accent-soft); color: var(--accent); margin-bottom: 12px;
+}
+.alert.warn { background: #fff7e8; color: #b45309; }
+.alert.err  { background: #fdecef; color: #b91c1c; }
+.alert.ok   { background: #e9f9ef; color: #15803d; }
+
+.empty { text-align: center; color: #9aa6b8; font-size: var(--fs-md); padding: 22px 0; }
+
+/* 浮动提示 */
+/* 浮动提示：隐藏态下沉 10px 并缩到 0.95，配合 opacity 一起过渡，
+   比只淡入淡出更有「弹出来」的感觉 */
+#toast {
+    position: fixed; left: 50%; bottom: 34px;
+    transform: translateX(-50%) translateY(10px) scale(.95);
+    background: #2b3445; color: #fff; border-radius: 10px;
+    padding: 10px 18px; font-size: var(--fs-md); max-width: 76vw;
+    box-shadow: 0 8px 24px rgba(20,30,60,.28);
+    opacity: 0; pointer-events: none;
+    transition: opacity .22s ease, transform .24s cubic-bezier(.22,.9,.35,1), bottom .22s ease;
+    z-index: 99;
+}
+#toast.show { opacity: 1; bottom: 44px; transform: translateX(-50%) translateY(0) scale(1); }
+#toast.err { background: #b91c1c; }
+#toast.ok { background: #15803d; }
+
+/* ---------------- 首页网络信息卡（双连接制式） ---------------- */
+
+.ni { border-top: 1px solid var(--line); }
+.ni .row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--line);
+    min-height: 46px;
+    font-size: var(--fs-md);
+    flex-wrap: wrap;
+}
+.ni .row:last-child { border-bottom: 0; }
+.ni .k { color: var(--muted); flex: none; }
+.ni .rv {
+    margin-left: auto; font-size: var(--fs-lg); font-weight: 700;
+    text-align: right; font-variant-numeric: tabular-nums; word-break: break-all;
+}
+
+/* 4G/5G 小胶囊 */
+.rpill {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 38px; padding: 3px 11px; border-radius: 999px;
+    color: #fff; font-size: var(--fs-md); font-weight: 700; flex: none;
+}
+.rpill.g4 { background: linear-gradient(140deg,var(--accent-2),var(--accent)); }
+.rpill.g5 { background: linear-gradient(140deg,#c084fc,#9333ea); }
+
+/* 4 格信号条：高度递增，激活的腿亮绿色，未激活整组灰 */
+.bars4 { display: inline-flex; align-items: flex-end; gap: 3px; height: 22px; }
+.bars4 i { width: 5px; border-radius: 2px; background: #d7dee9; }
+.bars4 i.on { background: linear-gradient(180deg,#4ade80,#16a34a); }
+
+.legs { display: inline-flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.leg { display: inline-flex; align-items: center; gap: 7px; }
+.leg.off { opacity: .35; }
+
+/* 右侧大制式胶囊 */
+.mode-pill {
+    margin-left: auto;
+    padding: 5px 14px; border-radius: 999px;
+    background: linear-gradient(140deg,#c084fc,#9333ea);
+    color: #fff; font-size: var(--fs-md); font-weight: 700; white-space: nowrap;
+    box-shadow: 0 5px 14px rgba(147,51,234,.32);
+}
+.mode-pill.lte { background: linear-gradient(140deg,var(--accent-2),var(--accent)); box-shadow: 0 5px 14px rgba(var(--accent-rgb),.30); }
+.mode-pill.gray { background: #cbd5e1; box-shadow: none; }
+
+/* RSRP 行两个腿并排 */
+.rsrp-list { margin-left: auto; display: flex; gap: 22px; flex-wrap: wrap; justify-content: flex-end; }
+.rsrp-item {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: var(--fs-lg); font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.rsrp-item.off { color: var(--muted); }
+
+/* SIM 页：卡槽小卡（双槽并排）+ 网络模式档位按钮 */
+.slotcard {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 12px 4px;
+    background: #fbfcfe;
+}
+.slotcard.on { border-color: var(--accent-2); background: var(--accent-soft); }
+.slotcard .sc-head { display: flex; align-items: center; gap: 8px; padding-bottom: 4px; }
+.slotcard .sc-head b { font-weight: 700; }
+.slotcard .sc-no {
+    width: 20px; height: 20px; border-radius: 50%; flex: none;
+    background: linear-gradient(140deg,var(--accent-2),var(--accent)); color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700;
+}
+.slotcard .sc-tag { margin-left: auto; }
+.slotcard .rows { border-top: 0; }
+.slotcard .rows .row { padding: 6px 0; min-height: 0; }
+.slotcard .sc-foot { text-align: right; color: var(--muted); padding: 6px 0 2px; }
+
+/* 响应式：窄屏收起侧栏为顶部横排 */
+@media (max-width: 1180px) {
+    #stats { grid-template-columns: repeat(4, minmax(0,1fr)); }
+    .g4, .g3 { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@media (max-width: 820px) {
+    :root { --side-w: 0px; }
+
+    /* 侧栏 → 抽屉。原先是 position:static 整宽横排：品牌区（大 logo + 设备名 +
+       版本徽章）+ 横滚导航 + 顶栏 + 统计卡，加起来要占近两屏，手机首屏看不到
+       任何功能（用户反馈「顶部很大一块、操作不方便」）。改为离屏抽屉后
+       顶部只剩一条 52px 的吸顶栏，一次性腾出 300px+。 */
+    #side {
+        position: fixed; left: 0; top: 0; bottom: 0;
+        width: 76vw; max-width: 280px; height: 100%;
+        padding-bottom: 20px;
+        border-radius: 0 18px 18px 0;
+        transform: translateX(-104%);
+        transition: transform .26s cubic-bezier(.22,.9,.35,1);
+        box-shadow: 4px 0 26px rgba(8, 16, 32, .38);
+        z-index: 60;
+    }
+    #side.open { transform: translateX(0); }
+    .brand { padding: 22px 0 12px; }
+    /* 抽屉里导航回归竖排（不再横向滚动，11 个菜单项一屏可见） */
+    #nav { display: block; overflow: visible; padding: 0; margin-top: 6px; }
+    .nav-item {
+        margin: 2px 10px; flex: none;
+        border-left: 3px solid transparent;
+        border-bottom: 0;
+    }
+    .nav-item:hover { transform: none; }
+    .nav-item.on { border-left-color: var(--accent-2); border-bottom-color: transparent; }
+
+    #scrim { display: block; }
+    body.menu-open { overflow: hidden; }
+
+    #main { margin-left: 0; padding: 0 10px 34px; }
+
+    /* 顶栏压成单行吸顶：汉堡 + 页标题 + 刷新。时钟/在线时长两个 chip 在手机上
+       收起（同样的信息在「设备信息」页里），给内容让出高度。 */
+    #topbar {
+        position: sticky; top: 0; z-index: 40;
+        flex-wrap: nowrap; gap: 8px;
+        margin: 0 -10px 10px;
+        padding: 7px 10px;
+        background: rgba(246, 248, 252, .93);
+        -webkit-backdrop-filter: blur(10px);
+        backdrop-filter: blur(10px);
+        border-bottom: 1px solid rgba(30, 50, 90, .07);
+    }
+    #menuBtn { display: inline-flex; }
+    #topbar h1 {
+        font-size: var(--fs-lg);
+        min-width: 0;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    #topbar h1 .sub { display: none; }
+    #topbar .chip { display: none; }
+    .tb-right { gap: 6px; flex-wrap: nowrap; }
+    #refreshBtn { padding: 7px 12px; white-space: nowrap; }
+
+    /* 统计卡：2 列 + 压缩纵向留白。原来 8 张卡每张 ~88px 高，整整吃掉 360px。 */
+    #stats { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; margin-bottom: 12px; }
+    .stat { padding: 8px 9px; gap: 7px; border-radius: 10px; }
+    .stat .ico { width: 26px; height: 26px; border-radius: 8px; }
+    .stat .ico svg { width: 14px; height: 14px; }
+
+    .grid { gap: 10px; }
+    .g4, .g3, .g2 { grid-template-columns: minmax(0,1fr); }
+    .card > header { padding: 12px 14px 10px; gap: 9px; }
+    .ring-wrap { flex-direction: column; gap: 14px; }
+}
+
+/* 更窄的机型（≤400px，如 375/360 宽的安卓机）：再收一档，保证不横向溢出 */
+@media (max-width: 400px) {
+    #main { padding: 0 8px 30px; }
+    #topbar { margin: 0 -8px 8px; padding: 6px 8px; }
+    #topbar h1 { font-size: var(--fs-md); }
+    #refreshBtn { padding: 6px 10px; }
+    #stats { gap: 6px; }
+    .stat { padding: 7px 8px; gap: 6px; }
+    .stat .ico { width: 24px; height: 24px; }
+}
+
+/* ================================================================
+   动效（v1.2.4）
+   原则：只动 transform / opacity（合成器属性，不触发重排）；
+        入场一律 backwards 填充——播完即还权于普通样式，
+        悬停上浮、开关位移才叠得上去；
+        每页内容由 JS 拼 innerHTML 生成，元素「插入 DOM」这一下
+        就是天然的重播触发器：换页整块替换 → 播；后台增量刷新
+        只改文本/属性 → 不播（不会每秒闪一遍）。
+   ================================================================ */
+
+@keyframes riseIn {
+    from { opacity: 0; transform: translateY(12px); }
+    to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes fadeIn {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+}
+@keyframes navIn {
+    from { opacity: 0; transform: translateX(-14px); }
+    to   { opacity: 1; transform: translateX(0); }
+}
+@keyframes titleIn {
+    from { opacity: 0; transform: translateX(-10px); }
+    to   { opacity: 1; transform: translateX(0); }
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes vflash {
+    0%   { transform: scale(1.09); }
+    55%  { transform: scale(1); }
+    100% { transform: scale(1); }
+}
+
+/* 首屏外壳：品牌区与顶栏落定 */
+.brand { animation: fadeIn .45s ease backwards; }
+#topbar { animation: fadeIn .4s ease .05s backwards; }
+
+/* 侧栏导航项依次滑入（buildNav 后一次性） */
+#nav .nav-item { animation: navIn .3s ease backwards; }
+#nav .nav-item:nth-child(1)  { animation-delay: .04s; }
+#nav .nav-item:nth-child(2)  { animation-delay: .07s; }
+#nav .nav-item:nth-child(3)  { animation-delay: .10s; }
+#nav .nav-item:nth-child(4)  { animation-delay: .13s; }
+#nav .nav-item:nth-child(5)  { animation-delay: .16s; }
+#nav .nav-item:nth-child(6)  { animation-delay: .19s; }
+#nav .nav-item:nth-child(7)  { animation-delay: .22s; }
+#nav .nav-item:nth-child(8)  { animation-delay: .25s; }
+#nav .nav-item:nth-child(9)  { animation-delay: .28s; }
+#nav .nav-item:nth-child(10) { animation-delay: .31s; }
+#nav .nav-item:nth-child(11) { animation-delay: .34s; }
+
+/* 页标题：go() 里摘类→强制回流→挂类，实现每次切页都重播 */
+#pageTitle.tin { animation: titleIn .3s ease backwards; }
+
+/* #view 直接子节点（grid 容器/提示条/占位）只淡入——
+   不位移，免得和内部卡片的位移叠成「滑两遍」 */
+#view > * { animation: fadeIn .28s ease backwards; }
+#view > *:nth-child(2) { animation-delay: .04s; }
+#view > *:nth-child(3) { animation-delay: .07s; }
+#view > *:nth-child(4) { animation-delay: .10s; }
+#view > *:nth-child(5) { animation-delay: .12s; }
+#view > *:nth-child(6) { animation-delay: .14s; }
+
+/* 叶子块（卡片/网格子项/统计卡）上浮入场，同排错峰 40ms */
+#view .card,
+#view .grid > *,
+#stats > * { animation: riseIn .38s cubic-bezier(.22,.9,.35,1) backwards; }
+#view .grid > *:nth-child(1), #stats > *:nth-child(1) { animation-delay: .05s; }
+#view .grid > *:nth-child(2), #stats > *:nth-child(2) { animation-delay: .09s; }
+#view .grid > *:nth-child(3), #stats > *:nth-child(3) { animation-delay: .13s; }
+#view .grid > *:nth-child(4), #stats > *:nth-child(4) { animation-delay: .17s; }
+#view .grid > *:nth-child(5), #stats > *:nth-child(5) { animation-delay: .21s; }
+#view .grid > *:nth-child(6), #stats > *:nth-child(6) { animation-delay: .25s; }
+#view .grid > *:nth-child(7), #stats > *:nth-child(7) { animation-delay: .29s; }
+#view .grid > *:nth-child(8), #stats > *:nth-child(8) { animation-delay: .33s; }
+
+/* 「正在加载…」占位：前面加一个小转圈 */
+.empty.loading::before {
+    content: '';
+    display: inline-block;
+    width: 13px; height: 13px;
+    margin-right: 8px;
+    vertical-align: -2px;
+    border: 2px solid var(--accent-soft);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin .7s linear infinite;
+}
+
+/* 统计卡数值真变时的一下轻脉冲（JS 在增量刷新命中文本变化时挂 .flash）。
+   注意：不要再在这里写 display —— 会导致挂/摘 class 时两次重排（页面抖动），
+   终态 display 已固定在基类 .stat .v 上，这里只留动画（transform 不触发重排）。 */
+.stat .v.flash { animation: vflash .45s ease; }
+
+/* 锁定页邻区表 2s 一刷，邻区条数变化会让表格高度跳变、把下方内容顶上顶下。
+   给容器留一个最小高度兜底，行数变化不再引起整页跳动。 */
+#cellBox { min-height: 240px; }
+
+/* 壁纸交叉淡入的第二层：新图先画在 #bg2 上淡入，完成后转交 #bg 再淡出，
+   避免 background-image 不能过渡导致的「啪」地切换 */
+#bg, #bg2 {
+    position: fixed;
+    left: 0; top: 0; right: 0; bottom: 0;
+    z-index: -1;
+    background-repeat: no-repeat;
+    background-size: cover;
+    background-position: center center;
+    pointer-events: none;
+}
+#bg2 { opacity: 0; transition: opacity .45s ease; }
+#bg2.on { opacity: 1; }
+
+/* 尊重系统「减弱动态效果」：全部动画/过渡退化到瞬时 */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: .01ms !important;
+        animation-delay: 0ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important;
+    }
+}
+
+/* 锁小区状态回显（配合 app.js 的 paintLockStatus）
+   原来锁完这张卡一片空白，用户无法判断锁上没有。这里把「已锁定」和
+   「是否真驻留」并排画出来，配色沿用 .tag 的绿/红语义。 */
+.lk-box  { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: rgba(255,255,255,.6); }
+.lk-row  { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: var(--fs-md); flex-wrap: wrap; }
+.lk-sp   { flex: 1 1 auto; }
+.lk-foot { margin-top: 6px; font-size: var(--fs-md); color: var(--muted); }
+.lk-idle { font-size: var(--fs-md); color: var(--muted); }
+
+/* 短信板块（配合 app.js 的 paintSms）
+   收件箱 / 已发送列表项 + 发送表单，沿用卡片与 .tag 的语义色。 */
+.tag.cyan { background: #e6f6f9; color: #0e7490; }
+.sms-list { display: flex; flex-direction: column; gap: 10px; }
+.sms-item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: rgba(255,255,255,.6); }
+.sms-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.sms-peer { font-weight: 600; font-size: var(--fs-lg); }
+.sms-time { margin-left: auto; font-size: var(--fs-md); color: var(--muted); }
+.sms-text { font-size: var(--fs-md); line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
