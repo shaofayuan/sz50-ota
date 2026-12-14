@@ -175,6 +175,7 @@ if [ "$1" = "apply" ]; then
         [ "$_got" = "$_sha" ] || die "SHA256 不匹配: $_rel (期望 $_sha 实际 $_got)"
         log "[$_i] 校验通过"
         progress $(( 35 + _i * 20 / _total ))
+        sleep 0.15
     done < "$TMP/files.tsv"
 
     # 阶段3：覆盖（rootfs 默认 ro，必须先 remount rw；busybox 无 chmod --reference）
@@ -194,6 +195,7 @@ if [ "$1" = "apply" ]; then
         mv -f "$_path.ota_new" "$_path" 2>/dev/null || die "替换失败: $_path"
         log "已更新 $_path"
         progress $(( 55 + _i * 40 / _total ))
+        sleep 0.15
     done < "$TMP/files.tsv"
     sync
     mount -o remount,ro / 2>/dev/null
