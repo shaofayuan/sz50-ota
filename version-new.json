@@ -1,8 +1,8 @@
 {
-  "version": "1.4.4",
+  "version": "1.4.5",
   "platform": "new",
   "released": "2026-12-14",
-  "note": "下载失败自动重试3次,避免卡10%",
+  "note": "修复老机ota.sh同步遗漏+下载重试",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "5a34d7be9d7a4122d653b53e24ccc3cdb6c809d99f974a9e000ce67912d60d90"
+      "sha256": "ecf8aed1903df67330a5e45b3ef19000f4d9b9df14af80f873b8c28ca6942673"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
