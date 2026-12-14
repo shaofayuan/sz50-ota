@@ -1,13 +1,13 @@
 {
-  "version": "1.3.23",
+  "version": "1.3.24",
   "platform": "old",
   "released": "2026-12-14",
-  "note": "修复发现新版本却提示已最新:本地版本读面板实际版本",
+  "note": "补c-teal/g-teal底色,修复云端更新图标看不清",
   "files": [
     {
       "path": "/webui/app.css",
       "url": "files/app.css",
-      "sha256": "ba614e3fcf36beb2a1c62843b110be65f221d253b7e7d8262279c77d69dee026"
+      "sha256": "b1b894b37467395a2864e78ae5d79bc23b6820e9041a5dea97e51707b8fbc5ff"
     },
     {
       "path": "/webui/app.js",
@@ -32,7 +32,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "d158674eb48c6cef348cda363da1895786506811d94b8c6e760b1ac7603d8a99"
+      "sha256": "31760b89d0a05ef1cacaaa3ca430253081263e7695f31138ff4c8c746e64a93a"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
