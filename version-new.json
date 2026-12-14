@@ -1,13 +1,13 @@
 {
-  "version": "1.3.29",
+  "version": "1.4.0",
   "platform": "new",
   "released": "2026-12-14",
-  "note": "修复zip内files/files-new同名文件串台",
+  "note": "统一发布:两平台前端同步+CACHE_GEN修复",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "c58514918e462a26374101d2215dd05fe8472fd00fb723f16b764d6d4e9b0275"
+      "sha256": "cde29dba1f808f389c76e9dcc42b8785d8462275a0edc76e7d806a360ad72636"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "216e2dd6157606ab2d54039177b572dc9f1f271fc53ee4ae5b7ccc2a29d14e03"
+      "sha256": "e7fa01bc214fc40a06af3ca1e1ab500ec5c62a11f9212079680619233a33267f"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
