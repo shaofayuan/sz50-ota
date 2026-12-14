@@ -1,0 +1,43 @@
+{
+  "version": "1.3.25",
+  "platform": "new",
+  "released": "2026-12-14",
+  "note": "WiFi6新机启用OTA",
+  "files": [
+    {
+      "path": "/srv/www/app.js",
+      "url": "files-new/app.js",
+      "sha256": "c58514918e462a26374101d2215dd05fe8472fd00fb723f16b764d6d4e9b0275"
+    },
+    {
+      "path": "/srv/www/app.css",
+      "url": "files-new/app.css",
+      "sha256": "b1b894b37467395a2864e78ae5d79bc23b6820e9041a5dea97e51707b8fbc5ff"
+    },
+    {
+      "path": "/srv/www/index.html",
+      "url": "files-new/index.html",
+      "sha256": "31760b89d0a05ef1cacaaa3ca430253081263e7695f31138ff4c8c746e64a93a"
+    },
+    {
+      "path": "/srv/www/cgi-bin/dev.cgi",
+      "url": "files-new/dev.cgi",
+      "sha256": "ea9be34479bd27f2a85c0aad3a0c80e89fd72820f0f4beb904c396a44286a55c"
+    },
+    {
+      "path": "/home/root/fyapp/ota.sh",
+      "url": "files-new/ota.sh",
+      "sha256": "205a46cee99f6262977091bd1cf03c1d81745a33341455e807dc1ce523eb8f95"
+    },
+    {
+      "path": "/home/root/fyapp/lib/state.sh",
+      "url": "files-new/state.sh",
+      "sha256": "df5e3ce969f5057c3bd86a5797d7681ab0670a64a23d65c1f322ba9bd8295141"
+    },
+    {
+      "path": "/home/root/fyapp/lib/hotspot.sh",
+      "url": "files-new/hotspot.sh",
+      "sha256": "c66db18e8c6c5633f8ba1c309a3d47763b5f272433cda7a1b961634ef190af25"
+    }
+  ]
+}
