@@ -1,8 +1,8 @@
 {
-  "version": "1.4.6",
+  "version": "1.4.7",
   "platform": "",
   "released": "2026-12-14",
-  "note": "修复平台误判:老机清单留空platform+manifest判据",
+  "note": "修status残留假running+check版本读取",
   "files": [
     {
       "path": "/webui/app.css",
@@ -32,12 +32,12 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "2032397bfcb75b18b702e281706c185a3100aeb1b925c7fc373e1845675b7513"
+      "sha256": "551718553dcd1f9ff31b8e4b847c806c77d6e9826ba5efc9c3dee05404984678"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files/ota.sh",
-      "sha256": "361a735c310ef8b9d5bcecadb4775c8e1f1cd695d34840d64fa6bdb8b105dbae"
+      "sha256": "cdbd515cc037a19cb095b62c90a05006e57782d251a7fe865d7054d7cecd713e"
     },
     {
       "path": "/webui/sms_pdu.py",
