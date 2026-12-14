@@ -2231,7 +2231,17 @@ _api_netmode_at() {
     #   仅5G SA 时 CEREG 一直 2,0（实测 60s 完全不搜网）。补上复位才能触发 SA 搜网。
     #   全程丢后台，接口立即返回，前端 20s 后回读校正。
     _nmpair="$_n1,$_n2"
+    _tril=$(_ril_of "$_aslot")   # 父shell算好，下面脚本文本里$_tril会展开成具体路径
     setsid sh -c "
+        # ★ 2026-12-15 修「切网模后第二张卡识别不出来」：
+        #   写让位档位(给非数据槽设3/1)会让那个槽的 SIM 去枚举(Present=false)，
+        #   且不自动恢复(实测60s仍false)。必须对该槽单独 CFUN=0/1 才能拉回(3s恢复)。
+        #   现有 CFUN 复位只作用于数据卡(atcmd默认跟随数据卡)，从不碰对面槽 → 丢卡。
+        #   这里在落定前先复位对面槽恢复其 SIM，再走数据槽复位触发搜网。
+        ATCMD_NODE=$(_ril_of $((3 - _aslot))) /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
+        sleep 1
+        ATCMD_NODE=$(_ril_of $((3 - _aslot))) /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+        sleep 2
         # ① 档位落定：读→比→重设，最多 5 次 × 5s
         _i=0
         while [ \$_i -lt 5 ]; do
@@ -2244,17 +2254,19 @@ _api_netmode_at() {
         done
         # ② 协议栈复位触发真正重新选网（等 AT 走完再 CFUN，否则撞 InProgress）
         sleep 8
-        /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
+        # ★ 2026-12-15：显式 ATCMD_NODE=目标槽——裸atcmd(跟随数据卡)的CFUN会让SIM去枚举，
+        #   显式指定节点则不会(实测)。目标槽ril在父shell展开为具体值。
+        ATCMD_NODE=$_tril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
         sleep 1
-        /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+        ATCMD_NODE=$_tril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
         # CFUN=1 可能被 ofono InProgress 拒掉，回读补发（原厂同款）
         _ni=0
         while [ \$_ni -lt 3 ]; do
             sleep 4
-            _nc=\$(/sbin/atcmd 'AT+CFUN?' 2>/dev/null)
+            _nc=\$(ATCMD_NODE=$_tril /sbin/atcmd 'AT+CFUN?' 2>/dev/null)
             case \"\$_nc\" in
                 *': 1'*) break ;;
-                *) /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1 ;;
+                *) ATCMD_NODE=$_tril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1 ;;
             esac
             _ni=\$((_ni + 1))
         done
