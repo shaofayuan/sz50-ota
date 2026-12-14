@@ -574,6 +574,13 @@ api_update_apply() {
     _u=$(api_update_url)
     [ -n "$_u" ] || { _err 1001 "未配置更新地址"; return 0; }
     [ -x "$OTA_SH" ] || { _err 1002 "设备缺少 ota.sh"; return 0; }
+    # ★ 2026-12-14 修：防重复——ota.run 存在说明已有升级在跑，拒绝再启动第二个，
+    #   避免多进程同时下载/覆盖导致状态错乱、反复重启。
+    #   （残留的假 run 由 status 的 180s 超时检测清理）
+    if [ -f /mnt/userdata/ota.run ]; then
+        _st=$(cat /mnt/userdata/ota.done 2>/dev/null)
+        [ "$_st" = "0" ] || { _ok '{"ok":false,"msg":"升级已在进行中，请勿重复点击"}'; return 0; }
+    fi
     # ★ 自举引导：旧版 ota.sh 禁止更新自身(*/ota.sh)，会导致清单含 ota.sh 时升级中断。
     #   dev.cgi 本身可 OTA 更新，由它负责在升级前就地解除该禁令——
     #   这样无论设备上是哪版 ota.sh，都不再需要手动 push 引导。
@@ -585,6 +592,7 @@ api_update_apply() {
     rm -f /mnt/userdata/ota.done /mnt/userdata/ota.rebooted 2>/dev/null
     echo 0 > /mnt/userdata/ota.progress 2>/dev/null
     : > /mnt/userdata/ota.run 2>/dev/null
+    date +%s > /mnt/userdata/ota.start 2>/dev/null
     : > /mnt/userdata/ota.log 2>/dev/null
     setsid /bin/sh -c '"$1" apply "$2" >/dev/null 2>&1; echo $? > /mnt/userdata/ota.done; rm -f /mnt/userdata/ota.run' \
         sh "$OTA_SH" "$_u" >/dev/null 2>&1 </dev/null &
@@ -601,7 +609,21 @@ api_update_status() {
     [ -f /mnt/userdata/ota.log ] && _log=$(tail -n 12 /mnt/userdata/ota.log 2>/dev/null | tr '\n' '|')
     _done=$(cat /mnt/userdata/ota.done 2>/dev/null)
     if [ -f /mnt/userdata/ota.run ]; then
-        _st=running
+        # ★ 2026-12-14 修：设备重启后 ota.run 会残留（apply 写了 run 但被重启打断），
+        #   旧逻辑只看 run 存在就判 running → 永远转圈。
+        #   加超时：ota.log 最后更新超过 180s 视为残留，清理并判 failed。
+        _now=$(date +%s)
+        # busybox stat 无 -c %Y，改读 apply 启动时写的纯数字时间戳文件
+        _lm=$(cat /mnt/userdata/ota.start 2>/dev/null)
+        case "$_lm" in ''|*[!0-9]*) _lm=0 ;; esac
+        if [ "$_lm" -gt 0 ] && [ $(( _now - _lm )) -gt 180 ]; then
+            rm -f /mnt/userdata/ota.run 2>/dev/null
+            echo 1 > /mnt/userdata/ota.done 2>/dev/null
+            _done=1
+            _st=failed
+        else
+            _st=running
+        fi
     else
         case "$_done" in
             0) _st=success ;;
