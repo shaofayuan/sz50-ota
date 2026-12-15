@@ -193,6 +193,23 @@ _has_true() {
 
 # ---------------- 温度 / 电池 ----------------
 
+# ★ 2026-12-15：CPU 实时曲线专用接口。
+#   独立于 api/get/sys（后者有 15s 快照缓存，做不了秒级曲线）。
+#   用独立状态文件 /tmp/.devcg_cpu_live，避免干扰 sys 接口的 EMA 采样节奏。
+api_get_cpu() {
+    _cs=$(awk '/^cpu /{t=0; for(i=2;i<=NF;i++) t+=$i; printf "%s %s", t, $5+$6; exit}' /proc/stat 2>/dev/null)
+    [ -n "$_cs" ] || { _ok '{"Cpu":0}'; return 0; }
+    _tt=${_cs%% *}; _ii=${_cs##* }
+    _pt=0; _pi=0
+    [ -f /tmp/.devcg_cpu_live ] && read -r _pt _pi < /tmp/.devcg_cpu_live
+    _val=0
+    if [ "$_tt" -gt "$_pt" ] 2>/dev/null; then
+        _val=$(awk -v d="$((_tt-_pt))" -v i="$((_ii-_pi))" 'BEGIN{p=(d-i)*100/d; if(p<0)p=0; if(p>100)p=100; printf "%.1f",p}')
+    fi
+    printf '%s %s' "$_tt" "$_ii" > /tmp/.devcg_cpu_live
+    _ok "{\"Cpu\":$_val}"
+}
+
 api_sysinfo() {
     # CPU_TEMP：11 个 thermal zone 的毫摄氏度，顺序与 zone0..zone10 一致
     # THERMAL：同一批数据带 zone 名称，供「温度」页展示（CPU_TEMP 保持 8080 的数组契约）
@@ -4096,6 +4113,7 @@ case "$QUERY_STRING" in
     *p=api/set/mem/clean*)       api_mem_clean ;;
     *p=api/get/siminfo*)         api_siminfo ;;
     *p=api/get/state*)           api_get_state ;;
+    *p=api/get/cpu*)             api_get_cpu ;;
     *p=api/get/sys*)             api_get_sys ;;
     *p=api/get/sim*)             api_get_sim ;;
     *p=api/set/sim/switch*)      api_set_sim_switch ;;
