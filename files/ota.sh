@@ -39,11 +39,13 @@ progress() { printf '%s' "$1" > "$PROGRESS" 2>/dev/null; }
 # 没有 curl 才退回 wget。两个工具设备都有，但 curl 对 HTTPS 重定向兼容更好。
 _dl() {
     _dst=$1; _url=$2; _timeout=$3
-    # ★ 2026-12-14 修：单凭 curl --retry 1 遇到临时网络抖动仍会失败，
-    #   失败后进度卡在10%、用户以为死机。改为显式多次重试 + 每次校验文件非空。
-    # 单次超时封顶25s（即使传入60s），3次重试共约75s，避免卡两分钟
-    _per=25
-    case "$_timeout" in ''|*[!0-9]*) _per=25 ;; *) [ "$_timeout" -lt 25 ] && _per=$_timeout ;; esac
+    # ★ 2026-12-15 修「云端更新提示连接不到服务器」：
+    #   OTA包从几十KB涨到~900KB(42文件,含adblock名单)，设备移动网络25s下不完，
+    #   curl被 -m 25 掐断→3次重试全超时→面板报"连接不到服务器"。
+    #   实测设备20s只下319KB。单次上限提到120s，zip下载传90s，逐文件仍30s。
+    #   多次重试+非空校验保留，失败仍会退出，不会无限卡。
+    _per=120
+    case "$_timeout" in ''|*[!0-9]*) _per=120 ;; *) [ "$_timeout" -lt 120 ] && _per=$_timeout ;; esac
     _try=0
     while [ "$_try" -lt 3 ]; do
         _try=$((_try+1))
@@ -94,7 +96,7 @@ _get_manifest() {
                 *\?*) _dl_url="$_dl_url&_t=$(date +%s)" ;;
                 *)    _dl_url="$_dl_url?_t=$(date +%s)" ;;
             esac
-            _dl "$TMP/pkg.zip" "$_dl_url" 60 || return 1
+            _dl "$TMP/pkg.zip" "$_dl_url" 90 || return 1
             progress 35
             [ -s "$TMP/pkg.zip" ] || return 1
             mkdir -p "$TMP/pkg" 2>/dev/null
@@ -194,7 +196,7 @@ if [ "$1" = "apply" ]; then
         if [ ! -f "$TMP/pkg.zip" ]; then
             case "$_pkg" in http://*|https://*) ;; *) die "非法 package URL: $_pkg" ;; esac
             log "zip包模式: $_pkg"
-            _dl "$TMP/pkg.zip" "$_pkg" 60 || die "下载 zip 包失败"
+            _dl "$TMP/pkg.zip" "$_pkg" 90 || die "下载 zip 包失败"
         fi
         [ -s "$TMP/pkg.zip" ] || die "zip 包为空"
         [ -d "$TMP/pkg" ] || mkdir -p "$TMP/pkg" 2>/dev/null || die "无法建解压目录"
