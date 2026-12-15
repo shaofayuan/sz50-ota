@@ -1,13 +1,13 @@
 {
-  "version": "1.5.7",
+  "version": "1.5.8",
   "platform": "new",
   "released": "2026-12-15",
-  "note": "WiFi6 PDP data guard",
+  "note": "新增性能模式:CPU调频+WiFi功率表三档(新机)",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "0d325eab54d960cc6e12be9e1bc40fc0c41699e19a7cafd9085f2a3067c050b9"
+      "sha256": "f96c2f37dfa9847acacdc9e391fc037d8201742035043b1f064714fed9f201cd"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "09b1a5f1e5df95a2db1e16b4d377b408f027dae1a1808003c246b9f84970717a"
+      "sha256": "293a695e710034434c8812ccfec9f97f4ca9d73474df3b98dbdb204f41b7dd1a"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "9160100ad95c217a426b8075e028c7ce8284d50824c6b4b837f3229a3182ec0a"
+      "sha256": "b167f3375db09abb794e7737564c9a9d7dcb623338070231415334c6fad0c320"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
@@ -47,7 +47,17 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "4c65c366b4980e3f05479d8b2345e54f0b5d6746b16a32c8963f65d019d58d78"
+      "sha256": "425859b587e9d0268422f814e00bd9f027529a2195771b355b3f89ab4861e3cb"
+    },
+    {
+      "path": "/home/root/fyapp/lib/perfmode.sh",
+      "url": "files-new/perfmode.sh",
+      "sha256": "540d6de4a0a4da9053017830419331e65f71461d166a29a2eb1a42df20680571"
+    },
+    {
+      "path": "/srv/www/cgi-bin/perfmode_api.inc",
+      "url": "files-new/perfmode_api.inc",
+      "sha256": "efd3a70927d0ca35ca99766cade4ba49dfe08586995aa327267cf58bbecc908d"
     }
   ]
 }
