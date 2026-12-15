@@ -46,6 +46,11 @@ pdp_ensure() {
             string:AccessPointName variant:string:"$_apn" >/dev/null 2>&1
         logi "PDP: 设置 APN=$_apn ($_ctx)"
     fi
+    # 恢复认证字段(2026-12-15 APN设置)：刷机后ofono持久化丢失时从apn.conf回填
+    [ -f "$FYAPP_LIB/apnctl.sh" ] && {
+        . "$FYAPP_LIB/apnctl.sh" 2>/dev/null
+        apn_restore_auth >/dev/null 2>&1
+    }
 
     # ★ 重建承载：走到这里说明"无默认路由"，即使 Active=true 也是假活
     #   (PDP属性异步，IP/路由已丢)。必须先 deactivate 再 activate 才重新分配IP。
@@ -210,21 +215,30 @@ batt_ensure() {
     batt_range_ensure
 }
 
-# 充电区间：低于 batt_chg_start% 恢复充电，充到 batt_chg_stop% 停止。
-# 本机内核没有 charge_control_end_threshold 之类的停充节点，只能软件做——
-# 实测 constant_charge_current 写 0 能真正停充（状态变 Not charging、电流转负），
-# 写回设定值即恢复充电。start/stop 任一为 0 表示关闭该功能。
-# 电量落在 start%~stop% 之间时保持当前状态不动（滞回），避免在阈值附近反复开关。
+# 充电上限（2026-12-15 简化）：用户只设一个"最高充电电量"(batt_chg_max, 默认100)。
+# 达到上限 → 写 constant_charge_current=0 停止充电（USB 仍供电给系统 = 直供电）；
+# 电量跌到上限-5% → 恢复充电（滞回，避免阈值附近反复开关）。
+# 上限=100 或未设 → 不启用限制，沿用正常充电电流。
+# 电量计必须用 sc27xx-fgu（battery/capacity 是冻结死值）。
+BATT_MAX_HYST=5
 batt_range_ensure() {
     _node="$BATT_CHG_DIR/constant_charge_current"
-    _start=$(conf_get batt_chg_start)
-    _stop=$(conf_get batt_chg_stop)
-    case "$_start" in ''|*[!0-9]*) _start=0 ;; esac
-    case "$_stop" in ''|*[!0-9]*) _stop=0 ;; esac
+    _max=$(conf_get batt_chg_max)
+    case "$_max" in ''|*[!0-9]*) _max=100 ;; esac
+    [ "$_max" -ge 20 ] 2>/dev/null && [ "$_max" -le 100 ] 2>/dev/null || _max=100
 
-    # 未启用充电区间：沿用原来的「重放用户设定的充电电流」
-    if [ "$_start" -eq 0 ] || [ "$_stop" -eq 0 ]; then
-        batt_apply_one batt_ichg "$_node" 100 960
+    # 上限100 = 不限制，重放用户设定的充电电流
+    if [ "$_max" -ge 100 ]; then
+        # ★ 从"停充态(电流0)"恢复时，batt_apply_one 因无 batt_ichg 配置会跳过 →
+        #   必须显式写回驱动默认 960mA，否则永远停在0（直供电不充电）
+        _cur0=$(cat "$_node" 2>/dev/null | tr -d '
+')
+        if [ "$_cur0" = "0" ]; then
+            printf '960000' > "$_node" 2>/dev/null
+            logi "充电上限：已恢复默认充电电流 960mA"
+        else
+            batt_apply_one batt_ichg "$_node" 100 960
+        fi
         return 0
     fi
 
@@ -234,19 +248,22 @@ batt_range_ensure() {
     _cur=$(cat "$_node" 2>/dev/null | tr -d '\r\n')
     case "$_cur" in ''|*[!0-9]*) return 0 ;; esac
 
-    if [ "$_cap" -ge "$_stop" ]; then
+    _resume=$((_max - BATT_MAX_HYST)); [ "$_resume" -lt 5 ] && _resume=5
+
+    if [ "$_cap" -ge "$_max" ]; then
         [ "$_cur" -eq 0 ] && return 0
         printf '0' > "$_node" 2>/dev/null
-        logi "充电区间：电量 ${_cap}% 已达 ${_stop}%，停止充电"
-    elif [ "$_cap" -le "$_start" ]; then
+        logi "充电上限：电量 ${_cap}% 已达上限 ${_max}%，停止充电(直供电)"
+    elif [ "$_cap" -le "$_resume" ]; then
         _w=$(conf_get batt_ichg)
-        case "$_w" in ''|*[!0-9]*) _w=480 ;; esac
-        { [ "$_w" -ge 100 ] && [ "$_w" -le 960 ]; } || _w=480
+        case "$_w" in ''|*[!0-9]*) _w=960 ;; esac   # 未设充电电流→保持驱动默认960mA,不降速
+        { [ "$_w" -ge 100 ] && [ "$_w" -le 960 ]; } || _w=960
         _want=$((_w * 1000))
         [ "$_cur" -eq "$_want" ] && return 0
         printf '%s' "$_want" > "$_node" 2>/dev/null
-        logi "充电区间：电量 ${_cap}% 已降到 ${_start}%，恢复充电 ${_w}mA"
+        logi "充电上限：电量 ${_cap}% 已降到 ${_resume}%，恢复充电 ${_w}mA"
     fi
+    # 电量在 resume~max 之间：保持当前状态不动（滞回）
     return 0
 }
 
