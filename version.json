@@ -1,8 +1,8 @@
 {
-  "version": "1.5.17",
+  "version": "1.5.18",
   "platform": "",
   "released": "2026-12-15",
-  "note": "CPU占用改实时曲线图:新增api/get/cpu秒级采样+SVG折线",
+  "note": "修CPU曲线不更新:定时器判据从sys页改为DOM容器存在",
   "files": [
     {
       "path": "/webui/app.css",
@@ -12,7 +12,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "dc31c0d3517e464342455d3985dd8766343b472d3934555e8605de356feb9b70"
+      "sha256": "793da851dee13ba3717533f4b4b8fabe4d87ec9dd24020776932560ad9307904"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -32,7 +32,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "f1456b92e4234cef0266f324706e3672224fee3bb7d9f122299c14a391881693"
+      "sha256": "d09d725ba099a964b9d8bb12ed696261223d5053d07a23e3522b06d452596427"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
