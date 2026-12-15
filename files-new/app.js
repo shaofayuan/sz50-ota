@@ -1889,11 +1889,30 @@
         });
     }
 
+    /* 性能模式内联段：嵌在电池管理卡片内（同为功耗主题）。
+       仅新机有 perfMode 数据时渲染；即时层不断网，深度层重载功率表断网10s。 */
+    function perfModeInline(pm) {
+        if (!pm || !pm.Mode) return '';
+        var MODE_LABEL = { performance: '性能', balanced: '均衡', powersave: '省电' };
+        var btns = ['performance', 'balanced', 'powersave'].map(function (m) {
+            return '<button class="band' + (pm.Mode === m ? ' on' : '') +
+                '" data-act="perfmode" data-mode="' + m + '">' + MODE_LABEL[m] + '</button>';
+        }).join('');
+        var deepBtn = '<button class="btn sm" style="margin-top:8px" data-act="perfmode" data-mode="' +
+            esc(pm.Mode) + '" data-deep="1" title="写入逐速率功率表并重载WiFi驱动，热点中断约10秒">深度应用功率表</button>';
+        return '<div style="height:1px;background:#e6ebf2;margin:12px 0"></div>' +
+            field('性能模式', '<div style="display:flex;gap:8px;flex-wrap:wrap">' + btns + '</div>') +
+            '<div style="color:#8a94a6;font-size:12px;line-height:1.6;margin:2px 0 0">' +
+            '当前：' + esc(MODE_LABEL[pm.Mode] || pm.Mode) + ' · CPU ' + esc(pm.Governor || '--') +
+            '<br>切换即时生效、不断网；「深度应用功率表」会重载驱动、中断约 10 秒。' +
+            '</div>' + deepBtn;
+    }
+
     /* 电池管理卡片。数据取自 api/get/sys 的 Battery 段（dev.cgi 实时读 sysfs）。
        充电判据以后端的 Status 为准——它取的是充电 IC sgm4154x-charger/status，
        内核 battery/status 在本机不可信（插着快充仍报 "Not charging"）。
        电流后端已按「充电为负、放电为正」统一过符号，这里直接显示。 */
-    function battCard(bt) {
+    function battCard(bt, pm) {
         if (!bt) return '';
         var cap = Number(bt.Capacity) || 0;
         var st = String(bt.Status || '');
@@ -1925,7 +1944,8 @@
                 '<span style="margin:0 4px;color:#8a94a6">~</span>' +
                 '<input type="number" id="battStop" min="1" max="100" step="1" placeholder="0" style="flex:1 1 52px" title="充到该值时停止充电；左右都填 0 表示不限制" value="' +
                 (Number(bt.ChgStop) || 0) + '">' +
-                '<button class="btn primary sm" data-act="battRange">保存</button>')
+                '<button class="btn primary sm" data-act="battRange">保存</button>') +
+            perfModeInline(pm)
         }) + '</div>';
     }
 
@@ -2055,30 +2075,8 @@
             title: '云端更新', sub: '在线升级固件', icon: 'cloud', color: 'c-teal', grad: 'g-teal',
             body: '<button class="btn primary sm" data-act="otaCheck">检查更新</button>'
         });
-        var battCardHTML = battCard(sys.Battery);
-        /* 性能模式卡片：仅新机(有 perfmode API)显示。
-           即时层(CPU+WiFi功率+蜂窝策略)切换不断网；深度层(功率表重载)才断网10s。 */
-        var perfCardHTML = '';
-        if (S.perfMode && S.perfMode.Mode) {
-            var pm = S.perfMode;
-            var MODE_LABEL = { performance: '性能', balanced: '均衡', powersave: '省电' };
-            var pmBtns = ['performance', 'balanced', 'powersave'].map(function (m) {
-                return '<button class="band' + (pm.Mode === m ? ' on' : '') +
-                    '" data-act="perfmode" data-mode="' + m + '">' + MODE_LABEL[m] + '</button>';
-            }).join('');
-            var deepBtn = '<button class="btn sm" style="margin-top:8px" data-act="perfmode" data-mode="' +
-                esc(pm.Mode) + '" data-deep="1" title="写入逐速率功率表并重载WiFi驱动，热点中断约10秒">深度应用功率表</button>';
-            perfCardHTML = '<div style="margin-top:14px">' + card({
-                title: '性能模式', sub: 'CPU / WiFi 功率 / 蜂窝策略', icon: 'wifi', color: 'c-blue', grad: 'g-blue',
-                body: '<div style="display:flex;gap:8px;flex-wrap:wrap">' + pmBtns + '</div>' +
-                    '<div style="color:#8a94a6;font-size:12px;margin-top:8px;line-height:1.6">' +
-                    '当前：' + esc(MODE_LABEL[pm.Mode] || pm.Mode) +
-                    ' · CPU ' + esc(pm.Governor || '--') +
-                    '<br>切换即时生效、不断网（CPU 调频 + WiFi 运行时功率 + 蜂窝功率策略）。' +
-                    '<br>「深度应用功率表」会重载驱动、中断约 10 秒，仅在需要极限功率时使用。' +
-                    '</div>' + deepBtn
-            }) + '</div>';
-        }
+        /* 性能模式已并入电池管理卡片（同为功耗主题），见 battCard(bt, pm) */
+        var battCardHTML = battCard(sys.Battery, S.perfMode);
         $('#view').innerHTML =
             '<div class="grid g3">' +
             card({
@@ -2096,7 +2094,6 @@
             '</div>' +
             otaCardHTML +
             battCardHTML +
-            perfCardHTML +
             '<div style="margin-top:14px">' + card({
                 title: '设备信息', sub: '系统与固件版本', icon: 'chip', color: 'c-purple', grad: 'g-purple',
                 body: rows([
