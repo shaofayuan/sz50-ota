@@ -282,6 +282,9 @@ while true; do
         command -v pdp_ensure >/dev/null 2>&1 && pdp_ensure
     fi
 
+    # 网络档位0自愈（60s冷却，读到非法0自动写回131/3，防OTA/复位后卡搜不到网）
+    command -v netmode_zero_heal >/dev/null 2>&1 && netmode_zero_heal
+
     # 状态采集 + LED（我方全权控制）
     # ★ 2026-12-15 回滚：撤销 fast 优化，恢复每拍完整采集。
     #   fast 模式信号段从旧快照搬运，导致顶部信号不刷新/对不上；
