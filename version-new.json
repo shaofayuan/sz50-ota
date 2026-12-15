@@ -1,28 +1,28 @@
 {
-  "version": "1.5.19",
+  "version": "1.5.35",
   "platform": "new",
   "released": "2026-12-15",
-  "note": "CPU曲线平滑:EMA消尖刺+Catmull-Rom贝塞尔+DOM复用动画",
+  "note": "APN多接入点/充电上限/信号源统一/网络缓存修复/内存CPU优化/壁纸与流体云UI/文字简化/侧边栏重排",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "ff86f5bd6a6eb6c04d0f2235cb4f6f7a5290e558b65d94e14fd0272c2b15b47e"
+      "sha256": "04745dc3f9b5cc19fce537f2646874e4393b596bb7dc1349af4592b9dc64f97c"
     },
     {
       "path": "/srv/www/app.css",
       "url": "files-new/app.css",
-      "sha256": "fd5d08c6a89cac0b2e13d47bf3d3929c988a7d889296edb8f8e5b50f02c0af87"
+      "sha256": "05b5876b1006d9a4e2e0f900bf4f47eb38853701b3afc1a74632f03397d82783"
     },
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "b12b73c539ab635b612d6ecbf55a71096d729dd59d6a37b5c29fe6b4709ce8a1"
+      "sha256": "0491a151f6535facb58b72952970a95a994f9508956d4d9738c6297997747eaa"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "3db6e63ff0fd01cb4f5177230d24555cf70c28bad1453538c237b34aa69a99f6"
+      "sha256": "98389ce0dda2c7e3e00abb4ee8e04a28272a2bb184262bfe2fea8f4cadce0add"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
@@ -32,7 +32,7 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files-new/state.sh",
-      "sha256": "1518c04764a6a375f5e83e5f3942dfd31a68d4c5021033f44e894baabd10cac3"
+      "sha256": "a0611d00e58ccda7ed1c798d12f1b5e3e8852776d4313374ec81c4795be272dd"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -42,12 +42,62 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files-new/net.sh",
-      "sha256": "ba6277e3ca7636b45e8df63899c85661258de924f074cf4fdb0803c3c4a5fbee"
+      "sha256": "263f45784e0b84a7c0bff552847d11e92cb95d3fbe30c8a242aab046868bc11f"
+    },
+    {
+      "path": "/home/root/fyapp/lib/netenhance.sh",
+      "url": "files-new/netenhance.sh",
+      "sha256": "a8d5b87fd9fb41838a5272b6fbfb8ce9b7a64b1cae95d6dc15af3726b64c3b18"
+    },
+    {
+      "path": "/home/root/fyapp/lib/apnctl.sh",
+      "url": "files-new/apnctl.sh",
+      "sha256": "ca700b078114c86b46a549d0f961b9e91ebaebb2e9e73e759378a85a17cd0cea"
     },
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "c3610c689b05f6cc637691061d5f689ed52de56e8c29be1eb774486b58a554b4"
+      "sha256": "f17f369110939882783e9bb44fe640b6662f13386502af4f9c2d33ea520b32cb"
+    },
+    {
+      "path": "/mnt/data/netenhance/bin/dnsmasq",
+      "url": "files-new/dnsmasq",
+      "sha256": "fb1ac235f7ff24f79edee77c87534d30e7c2c99051e892a86a9192236418b3b4"
+    },
+    {
+      "path": "/mnt/data/netenhance/bin/dnsmasq.sh",
+      "url": "files-new/dnsmasq.sh",
+      "sha256": "a26e5582bb7958447b234f831acfb22726d27967f45ec5b83971de26dc8bdfd6"
+    },
+    {
+      "path": "/mnt/data/netenhance/bin/adupdate_bg.sh",
+      "url": "files-new/adupdate_bg.sh",
+      "sha256": "34773250f2fe690c51299a9bd9d640c9f17950b5b594a76d15584ae3d49c7e77"
+    },
+    {
+      "path": "/mnt/data/netenhance/adblock.conf",
+      "url": "files-new/adblock.conf",
+      "sha256": "e4baaadff73bcb81b2283a3681bf3550373b7b762df1beaf1b0746c362a3f22a"
+    },
+    {
+      "path": "/mnt/data/netenhance/adblock.rules",
+      "url": "files-new/adblock.rules",
+      "sha256": "626b026e0e0ce70be3288d0b4f211303ca2524a9930090cf2d427839e575b509"
+    },
+    {
+      "path": "/mnt/data/netenhance/lib/libidn.so.11.6.16",
+      "url": "files-new/libidn.so.11.6.16",
+      "sha256": "d76e874111ffafbdc9bcc19aa7be3a49a4d0d545ca1882e271fb1262ccfed402"
+    },
+    {
+      "path": "/mnt/data/netenhance/lib/libnetfilter_conntrack.so.3.7.0",
+      "url": "files-new/libnetfilter_conntrack.so.3.7.0",
+      "sha256": "70c9cc8e1b2041804df5e9c2ef4a534481da3273b72815d2ca423c47b2f4f0e8"
+    },
+    {
+      "path": "/mnt/data/netenhance/lib/libnfnetlink.so.0.2.0",
+      "url": "files-new/libnfnetlink.so.0.2.0",
+      "sha256": "872eaa3a864f0148a9074c4cf9000a4911ae99938e2dd8d621fc54d69f8a4b4e"
     }
   ]
 }
