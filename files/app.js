@@ -1903,7 +1903,7 @@
         if (!avail) {
             $('#view').innerHTML = '<div class="grid g2">' + card({
                 title: '网络增强', sub: 'DNS 转发 / 广告拦截 / IPv6 端口转发', icon: 'globe', color: 'c-blue', grad: 'g-blue',
-                body: alertBox('当前设备（WiFi5）不支持网络增强，仅 WiFi6 新机可用。', 'warn')
+                body: alertBox('网络增强模块未就绪（缺少 netenhance.sh），请重新刷机。', 'warn')
             }) + '</div>';
             return;
         }
