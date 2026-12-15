@@ -23,7 +23,7 @@ export FYAPP_HOME
 . "$FYAPP_HOME/lib/common.sh"
 
 # 加载我方模块函数（hotspot_ensure 绝不调用，只取查询函数）
-for m in hotspot state led clients web net; do
+for m in hotspot state led clients web net netenhance; do
     [ -f "$FYAPP_LIB/$m.sh" ] && . "$FYAPP_LIB/$m.sh"
 done
 
@@ -271,6 +271,8 @@ while true; do
         fi
         _web_ensure
         command -v net_ensure >/dev/null 2>&1 && net_ensure
+        # 网络增强巡检：DNS转发/广告拦截/IPv6端口转发规则（10s一次足够）
+        command -v ne_keep >/dev/null 2>&1 && ne_keep
         _clear_dnat
         _clear_qos
     fi
@@ -281,6 +283,9 @@ while true; do
     fi
 
     # 状态采集 + LED（我方全权控制）
+    # ★ 2026-12-15 回滚：撤销 fast 优化，恢复每拍完整采集。
+    #   fast 模式信号段从旧快照搬运，导致顶部信号不刷新/对不上；
+    #   面板很少打开，CPU 不是瓶颈，以数据准确为优先。
     command -v state_collect >/dev/null 2>&1 && state_collect
     command -v led_update >/dev/null 2>&1 && led_update
     [ $((_tick % 3)) -eq 0 ] && command -v clients_update >/dev/null 2>&1 && clients_update
