@@ -97,6 +97,7 @@ _ap_start() {
     [ -f "$AP_CONF" ] || { loge "AP 配置不存在: $AP_CONF"; return 1; }
     # 若 hostapd 已真正 ENABLED，直接复用，避免无谓 down/up 导致 WiFi 抖动
     if _ap_alive && hostapd_cli -p /mnt/data -i "$IFACE" status 2>/dev/null | grep -q '^state=ENABLED'; then
+        : > "$BEACON_MISS"
         return 0
     fi
     _wifi_ko_ensure
@@ -126,8 +127,30 @@ _ap_start() {
     return 0
 }
 
+# ★ 2026-12-15 修「hostapd 假活」：进程在、state=ENABLED，但 beacon 不发(tx_packets=0)。
+#   根因：反复重载驱动后 hostapd 卡在半死态；原 _ap_alive 只看进程存在，永不重启。
+#   对策：用 tx_packets 增量判活。beacon 约 2 个/秒，连续 2 次巡检(20s)无增长才判假活，
+#   避免刚启动时短暂 0 的误判。用文件记录上次计数 + 失败次数。
+BEACON_LAST=/tmp/.ap_beacon_last
+BEACON_MISS=/tmp/.ap_beacon_miss
+_ap_beacon_ok() {
+    [ -d /sys/class/net/"$IFACE" ] || return 1
+    _tx=$(cat /sys/class/net/"$IFACE"/statistics/tx_packets 2>/dev/null)
+    [ -n "$_tx" ] || return 1
+    _last=$(cat "$BEACON_LAST" 2>/dev/null)
+    if [ -n "$_last" ] && [ "$_tx" -gt "$_last" ] 2>/dev/null; then
+        : > "$BEACON_MISS"; printf '%s' "$_tx" > "$BEACON_LAST"
+        return 0
+    fi
+    printf '%s' "$_tx" > "$BEACON_LAST"
+    _miss=$(cat "$BEACON_MISS" 2>/dev/null); case "$_miss" in ''|*[!0-9]*) _miss=0 ;; esac
+    _miss=$((_miss + 1)); printf '%s' "$_miss" > "$BEACON_MISS"
+    [ "$_miss" -lt 2 ] && return 0   # 首次无增长宽容，第二次才判死
+    return 1
+}
 _ap_alive() {
-    [ -f "$AP_PID" ] && kill -0 "$(cat "$AP_PID" 2>/dev/null)" 2>/dev/null
+    [ -f "$AP_PID" ] && kill -0 "$(cat "$AP_PID" 2>/dev/null)" 2>/dev/null || return 1
+    _ap_beacon_ok
 }
 
 # WiFi 总开关：hotspot_autostart=0 时守护不拉起 AP（面板开关用）
