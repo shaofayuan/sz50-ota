@@ -241,6 +241,13 @@ state_signal() {
     esac
     # 无卡时把 act/reg/LAC/CI 等残值一并归零，state.json 与面板/云上报同源一致，
     # 不留任何"没插卡却显示 5G/已注册/有运营商"的口子（2026-09-23 用户要求全部修）。
+    # ★ 2026-12-16：未注册(有卡无服务,CEREG stat=2/0)时 CESQ/CSQ 同样是残值，
+    #   实测没网仍报 dbm=-113/percent=17。不仅前端要遮，快照本身也别留残值
+    #   （云上报/其他读 state 的地方都干净）。有卡无服务时清空信号，运营商保留。
+    case "$S_REG" in
+        1|5) ;;
+        *) S_CSQ=""; S_DBM=""; S_SIG_PCT="" ;;
+    esac
     if [ "$S_SIM" = 0 ]; then
         S_ACT=""; S_REG=0; S_LAC=""; S_CI=""
         S_NR=0; S_DBM=""; S_SIG_PCT=""; S_OPERATOR=""; S_CONN=0
