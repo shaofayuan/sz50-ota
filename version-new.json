@@ -1,8 +1,8 @@
 {
-  "version": "1.5.15",
+  "version": "1.5.16",
   "platform": "new",
   "released": "2026-12-15",
-  "note": "移除三模式功能:蜂窝功率不可调,清除perfmode与iw工具",
+  "note": "修运营商显示CMCC:补46013号段+SPN中文映射+state顶部",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "e2dda543d797a8470723faa2808052311bce8c1a4dde0b6fbe3a3095fd4dc471"
+      "sha256": "c98191526a6799ba02d752d9d92d38a592a357e09f3252dffe38e7ac0476c06b"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "cec5bb64448e2866037cdc536f9724916488d19f2e0f2f9c2c9b0bd099f0677d"
+      "sha256": "6885ba4451bdc97a848cd4eb8db0af457f4400bf0fa89b8be0c58da403a745ff"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
@@ -32,7 +32,7 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files-new/state.sh",
-      "sha256": "df5e3ce969f5057c3bd86a5797d7681ab0670a64a23d65c1f322ba9bd8295141"
+      "sha256": "1518c04764a6a375f5e83e5f3942dfd31a68d4c5021033f44e894baabd10cac3"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
