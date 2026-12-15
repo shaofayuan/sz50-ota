@@ -2519,9 +2519,10 @@
                 });
                 break;
             case 'perfmode':
-                var pmMode = ev.target.getAttribute('data-mode');
+                // ★ 事件分发变量是 t（closest 找到的按钮），不是 ev.target（可能是子元素）
+                var pmMode = t.getAttribute('data-mode');
                 if (!pmMode) break;
-                var pmDeep = ev.target.getAttribute('data-deep') === '1';
+                var pmDeep = t.getAttribute('data-deep') === '1';
                 run(function () {
                     var payload = { mode: pmMode };
                     if (pmDeep) payload.deep = true;
