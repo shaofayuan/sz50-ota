@@ -7,8 +7,8 @@
 #   2. WiFi 运行时功率: iw dev wlan0 set txpower fixed <mBm>
 #      性能 2100(21dBm) / 均衡 auto / 省电 1300(13dBm)
 #      iw 工具固化在 /mnt/data/iwtool/iw.sh（OpenWrt iw 5.16 + 加载器）
-#   3. 蜂窝功率策略: AT+SPPWS（四参数 0-2，实测可读写、modem 会钳制）
-#      性能/省电档位写入，均衡恢复 0,0,0,0
+#   3. 蜂窝功耗策略: AT+SPPWS（实测仅第1位二态有效，0=省电态/1=常规态）
+#      注意：它不改变 RSRP/信号强度（面板信号是下行接收值，设备发射功率管不着）
 #   【深度层——重载驱动，断网 10s，可选】
 #   4. WiFi 功率表 aic_userconfig_8800d80.txt 逐速率值
 #      性能 +2dBm(上限21) / 均衡原厂 / 省电 -4dBm(下限10)
@@ -65,12 +65,17 @@ _pm_iw_power() {
     esac
 }
 
-# ---- 即时层：蜂窝功率策略 SPPWS（不断网）----
+# ---- 即时层：蜂窝功耗策略 SPPWS（不断网）----
+# ★ 2026-12-15 实测澄清：SPPWS 不是"四参数功率策略"，而是第1位的二态开关：
+#   写 2,2,2,2→回读1,1,1,1；写0,2,0,0→回读0,0,0,0（后3位无效，第1位2被钳制为1）
+#   电流实测：SPPWS=1 平均 -16700，SPPWS=0 平均 -18900（充电态，1比0耗电略高）
+#   → 性能模式用 =1（功耗略高），省电/均衡用 =0
+#   ★ 重要：SPPWS 不改变 RSRP/CSQ（实测切换前后 RSRP idx 恒 76），
+#     它调的是功耗状态，不是信号强度。面板信号=下行RSRP，设备发射功率无法改变自己收到的信号。
 _pm_sppws() {
     _mode=$1
     case "$_mode" in
-        performance) /sbin/atcmd 'AT+SPPWS=2,2,1,2' >/dev/null 2>&1 ;;
-        powersave)   /sbin/atcmd 'AT+SPPWS=1,1,2,1' >/dev/null 2>&1 ;;
+        performance) /sbin/atcmd 'AT+SPPWS=1,0,0,0' >/dev/null 2>&1 ;;
         *)           /sbin/atcmd 'AT+SPPWS=0,0,0,0' >/dev/null 2>&1 ;;
     esac
 }
