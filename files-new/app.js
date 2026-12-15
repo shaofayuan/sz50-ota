@@ -2056,7 +2056,8 @@
             body: '<button class="btn primary sm" data-act="otaCheck">检查更新</button>'
         });
         var battCardHTML = battCard(sys.Battery);
-        /* 性能模式卡片：仅新机(有 perfmode API)显示。切换会重载 WiFi 驱动、断网约 10s。 */
+        /* 性能模式卡片：仅新机(有 perfmode API)显示。
+           即时层(CPU+WiFi功率+蜂窝策略)切换不断网；深度层(功率表重载)才断网10s。 */
         var perfCardHTML = '';
         if (S.perfMode && S.perfMode.Mode) {
             var pm = S.perfMode;
@@ -2065,14 +2066,17 @@
                 return '<button class="band' + (pm.Mode === m ? ' on' : '') +
                     '" data-act="perfmode" data-mode="' + m + '">' + MODE_LABEL[m] + '</button>';
             }).join('');
+            var deepBtn = '<button class="btn sm" style="margin-top:8px" data-act="perfmode" data-mode="' +
+                esc(pm.Mode) + '" data-deep="1" title="写入逐速率功率表并重载WiFi驱动，热点中断约10秒">深度应用功率表</button>';
             perfCardHTML = '<div style="margin-top:14px">' + card({
-                title: '性能模式', sub: 'CPU 频率与 WiFi 发射功率', icon: 'wifi', color: 'c-blue', grad: 'g-blue',
+                title: '性能模式', sub: 'CPU / WiFi 功率 / 蜂窝策略', icon: 'wifi', color: 'c-blue', grad: 'g-blue',
                 body: '<div style="display:flex;gap:8px;flex-wrap:wrap">' + pmBtns + '</div>' +
                     '<div style="color:#8a94a6;font-size:12px;margin-top:8px;line-height:1.6">' +
                     '当前：' + esc(MODE_LABEL[pm.Mode] || pm.Mode) +
                     ' · CPU ' + esc(pm.Governor || '--') +
-                    '<br>性能/省电模式会重载 WiFi 驱动，热点短暂中断约 10 秒；手机卡信号功率硬件锁定，不受影响。' +
-                    '</div>'
+                    '<br>切换即时生效、不断网（CPU 调频 + WiFi 运行时功率 + 蜂窝功率策略）。' +
+                    '<br>「深度应用功率表」会重载驱动、中断约 10 秒，仅在需要极限功率时使用。' +
+                    '</div>' + deepBtn
             }) + '</div>';
         }
         $('#view').innerHTML =
@@ -2519,13 +2523,17 @@
             case 'perfmode':
                 var pmMode = ev.target.getAttribute('data-mode');
                 if (!pmMode) break;
+                var pmDeep = ev.target.getAttribute('data-deep') === '1';
                 run(function () {
-                    return act('api/set/perfmode', { mode: pmMode }).then(function () {
-                        toast('已切换为' + (pmMode === 'performance' ? '性能' : pmMode === 'powersave' ? '省电' : '均衡') + '模式，WiFi 重连中', 'ok');
-                        /* 驱动重载需约 12s，延迟刷新状态 */
+                    var payload = { mode: pmMode };
+                    if (pmDeep) payload.deep = true;
+                    return act('api/set/perfmode', payload).then(function () {
+                        var label = pmMode === 'performance' ? '性能' : pmMode === 'powersave' ? '省电' : '均衡';
+                        toast('已切换为' + label + '模式' + (pmDeep ? '，WiFi 重连中' : '（即时生效）'), 'ok');
+                        /* 深度层重载需约 12s；即时层 1s 刷新即可 */
                         setTimeout(function () {
                             loadSys().then(function () { paintIf('sys', paintSys); });
-                        }, 14000);
+                        }, pmDeep ? 14000 : 1000);
                     });
                 });
                 break;
