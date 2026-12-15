@@ -2,7 +2,7 @@
   "version": "1.5.36",
   "platform": "new",
   "released": "2026-12-15",
-  "note": "网络增强适配WiFi5老机(DNS转发/广告拦截/IPv6端口转发)",
+  "note": "全功能适配：APN多接入点/充电上限/网络缓存修复/信号源统一/壁纸页重构/流体云提示/侧边栏重排/内存CPU优化",
   "files": [
     {
       "path": "/srv/www/app.js",
