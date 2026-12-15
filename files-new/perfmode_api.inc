@@ -18,6 +18,11 @@ api_set_perfmode() {
         *powersave*)   _m=powersave ;;
         *) _err 1001 "invalid mode"; return 0 ;;
     esac
-    FYAPP_HOME=/home/root/fyapp /bin/sh -c '. /home/root/fyapp/lib/common.sh; . /home/root/fyapp/lib/perfmode.sh; perf_mode_apply "$1"' sh "$_m" >/dev/null 2>&1
-    _ok "{\"ok\":true,\"Mode\":\"$_m\",\"msg\":\"mode switched, WiFi reconnects\"}"
+    # deep=true 走深度层(功率表重载断网10s)，否则只即时层(CPU+iw+SPPWS，不断网)
+    case "$_body" in
+        *'"deep"'*:*true*) _fn=perf_mode_apply_deep; _msg="mode switched (deep), WiFi reconnects" ;;
+        *)                _fn=perf_mode_apply;     _msg="mode switched instantly" ;;
+    esac
+    FYAPP_HOME=/home/root/fyapp /bin/sh -c '. /home/root/fyapp/lib/common.sh; . /home/root/fyapp/lib/perfmode.sh; "$1" "$2"' sh "$_fn" "$_m" >/dev/null 2>&1
+    _ok "{\"ok\":true,\"Mode\":\"$_m\",\"msg\":\"$_msg\"}"
 }
