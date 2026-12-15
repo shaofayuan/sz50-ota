@@ -1,13 +1,13 @@
 {
-  "version": "1.5.13",
+  "version": "1.5.14",
   "platform": "new",
   "released": "2026-12-15",
-  "note": "修性能模式点击无效:事件变量ev.target应为t",
+  "note": "修正SPPWS映射为二态开关+信号强度说明",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "dea03a2bab04392c00f6a3b9d99254c0d4b99f89f5e7efabe2fa3c2a60e502e1"
+      "sha256": "9474a007339f260ec2b8bd03501acdec5e64fcdfff91cceacbad75a3ecca6b0f"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "f85f410117f70cd78934f3fd2e3a59a77aa13c299058748c70fef92134a4a19a"
+      "sha256": "d4c02423d489fdc3a71e2260e0b80435199aea2d4e3df1c1f01f56527c5fce3d"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/fyapp/lib/perfmode.sh",
       "url": "files-new/perfmode.sh",
-      "sha256": "3d0114f00685bf7a7fc28da159672481932c34667efe0d8ffb76d1158fea892a"
+      "sha256": "9c4f58f8a213fb299e51286d9f38ab0890cfb3bceb0ddfb9b6e427989897b1d0"
     },
     {
       "path": "/srv/www/cgi-bin/perfmode_api.inc",
