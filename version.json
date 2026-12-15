@@ -1,8 +1,8 @@
 {
-  "version": "1.5.7",
+  "version": "1.5.8",
   "platform": "",
   "released": "2026-12-15",
-  "note": "WiFi6 PDP data guard",
+  "note": "新增性能模式:CPU调频+WiFi功率表三档(新机)",
   "files": [
     {
       "path": "/webui/app.css",
@@ -12,7 +12,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "0d325eab54d960cc6e12be9e1bc40fc0c41699e19a7cafd9085f2a3067c050b9"
+      "sha256": "f96c2f37dfa9847acacdc9e391fc037d8201742035043b1f064714fed9f201cd"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -32,7 +32,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "09b1a5f1e5df95a2db1e16b4d377b408f027dae1a1808003c246b9f84970717a"
+      "sha256": "293a695e710034434c8812ccfec9f97f4ca9d73474df3b98dbdb204f41b7dd1a"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
