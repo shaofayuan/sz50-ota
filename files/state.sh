@@ -160,17 +160,34 @@ state_signal() {
     case "$_c" in ''|99|[3-9][2-9]|[1-9][0-9][0-9]*) _c="" ;; esac   # 只留 0~31
     [ -n "$_c" ] && S_CSQ=$_c
 
-    # CESQ 真 RSRP：+CESQ: rxlev,ber,rscp,ecno,rsrq,rsrp[,NR...]
+    # CESQ 真 RSRP：+CESQ: rxlev,ber,rscp,ecno,rsrq,rsrp,nr_rsrq,nr_rsrp,nr_sinr
+    # ★ 2026-12-15 修「顶部信号又显示不准」：
+    #   旧代码只取第6字段(LTE RSRP, -140+idx)。但 5G SA 时 LTE 腿无值(255)，
+    #   AT 偶发残留一个旧 LTE 值 → 顶部显示 -97(57%)，而真正在用的是 NR -79(100%)，
+    #   与网络卡的 NrRsrp 对不上，用户看到「顶部信号偏弱/不准」。
+    #   修法：优先取第7字段 NR RSRP（算法 -156+idx，与 dev.cgi _cesq_vals 同源），
+    #   NR 无效(255/空)才退回第6字段 LTE RSRP，都没有再用 CSQ。
     _cr=$(_at_node "$_atril" 'AT+CESQ')
     _cl=$(printf '%s' "$_cr" | grep -m1 '+CESQ:' | sed 's/.*+CESQ:[[:space:]]*//')
-    _ri=$(printf '%s' "$_cl" | cut -d, -f6 | tr -dc '0-9')
-    if [ -n "$_ri" ] && [ "$_ri" -le 97 ] 2>/dev/null; then
-        S_DBM=$(awk -v i="$_ri" 'BEGIN{printf "%d", -140 + i}')
+    _nf=$(printf '%s' "$_cl" | awk -F, '{print NF}')
+    _lte_i=$(printf '%s' "$_cl" | cut -d, -f6 | tr -dc '0-9')
+    _nr_i=''
+    [ "$_nf" -ge 9 ] 2>/dev/null && _nr_i=$(printf '%s' "$_cl" | cut -d, -f7 | tr -dc '0-9')
+    _chosen=''
+    if [ -n "$_nr_i" ] && [ "$_nr_i" -le 97 ] 2>/dev/null; then
+        S_DBM=$(awk -v i="$_nr_i" 'BEGIN{printf "%d", -156 + i}')
+        _chosen=NR
+    elif [ -n "$_lte_i" ] && [ "$_lte_i" -le 97 ] 2>/dev/null; then
+        S_DBM=$(awk -v i="$_lte_i" 'BEGIN{printf "%d", -140 + i}')
+        _chosen=LTE
+    elif [ -n "$_c" ]; then
+        S_DBM=$(awk -v r="$_c" 'BEGIN{printf "%d", -113 + r * 2}')
+        _chosen=CSQ
+    fi
+    if [ -n "$S_DBM" ]; then
         # 用真 RSRP 反推百分比（-120→0%，-80→100%），与前端 sigBarPct 同口径
         S_SIG_PCT=$(awk -v d="$S_DBM" 'BEGIN{p=(d+120)*100/40; if(p<0)p=0; if(p>100)p=100; printf "%d",p}')
     elif [ -n "$_c" ]; then
-        # CESQ 不可测才退回 CSQ（此时值已确认合法 0~31）
-        S_DBM=$(awk -v r="$_c" 'BEGIN{printf "%d", -113 + r * 2}')
         [ -n "$S_SIG_PCT" ] || S_SIG_PCT=$(awk -v r="$_c" 'BEGIN{ p = r * 100 / 31; if (p > 100) p = 100; if (p < 0) p = 0; printf "%d", p }')
     fi
 
