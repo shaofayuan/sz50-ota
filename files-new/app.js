@@ -606,9 +606,10 @@
     function loadSys() {
         return get('api/get/sys').then(function (d) {
             S.sys = d;
-            // 性能模式仅新机支持；老机无此接口，失败则卡片隐藏
+            // 性能模式仅新机支持；老机无此接口，失败则卡片隐藏。
+            // ★ api() 已 return j.Data，这里 pm 就是 Data 本身，勿再取 pm.Data（2026-12-15 bug）。
             return get('api/get/perfmode').then(function (pm) {
-                if (pm && pm.Data && pm.Data.Mode) S.perfMode = pm.Data;
+                if (pm && pm.Mode) S.perfMode = pm;
             }).catch(function () {});
         });
     }
