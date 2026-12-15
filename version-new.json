@@ -1,8 +1,8 @@
 {
-  "version": "1.5.9",
+  "version": "1.5.10",
   "platform": "new",
   "released": "2026-12-15",
-  "note": "三模式升级:即时层iw功率+SPPWS不断网,深度层功率表可选",
+  "note": "修WiFi假活:守护加beacon活性检测,20s无增长自动重启hostapd",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "833c56d234fa9c49777c88a4f22eee4f7e823e87116e7d0e286858f2107d32cb"
+      "sha256": "9a46645b43c01fc448f743d83252ff7f0b75c3081ce0cf3ac50f20f1405a30cd"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -47,7 +47,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "425859b587e9d0268422f814e00bd9f027529a2195771b355b3f89ab4861e3cb"
+      "sha256": "60d5d7c899fd584e6c320f9c37b70e495153a835f0088eff43097c86e2546e0c"
     },
     {
       "path": "/home/root/fyapp/lib/perfmode.sh",
