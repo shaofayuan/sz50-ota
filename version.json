@@ -1,8 +1,8 @@
 {
-  "version": "1.5.8",
+  "version": "1.5.9",
   "platform": "",
   "released": "2026-12-15",
-  "note": "新增性能模式:CPU调频+WiFi功率表三档(新机)",
+  "note": "三模式升级:即时层iw功率+SPPWS不断网,深度层功率表可选",
   "files": [
     {
       "path": "/webui/app.css",
@@ -12,7 +12,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "f96c2f37dfa9847acacdc9e391fc037d8201742035043b1f064714fed9f201cd"
+      "sha256": "d8f92893643c18dd5903d0c06dfaff996c4be2065a382516e2506647bf794df8"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -32,7 +32,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "293a695e710034434c8812ccfec9f97f4ca9d73474df3b98dbdb204f41b7dd1a"
+      "sha256": "833c56d234fa9c49777c88a4f22eee4f7e823e87116e7d0e286858f2107d32cb"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
