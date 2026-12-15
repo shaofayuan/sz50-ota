@@ -1,18 +1,21 @@
 #!/bin/sh
 # perfmode.sh —— WiFi6 新机三模式：性能 / 均衡 / 省电
 #
-# 可调旋钮（实测 2026-12-15）：
-#   1. CPU governor: performance(1.35GHz) / interactive(默认) / powersave
-#      sysfs 可直接写，即时生效
-#   2. WiFi 功率表 /lib/firmware/aic8800D80/aic_userconfig_8800d80.txt
-#      逐速率功率值，驱动加载时读取。改表后必须重载驱动才生效。
+# 可调旋钮（实测 2026-12-15 深度逆向后更新）：
+#   【即时层——切换不断网，默认使用】
+#   1. CPU governor: performance(1.35GHz) / interactive(默认) / powersave(256MHz)
+#   2. WiFi 运行时功率: iw dev wlan0 set txpower fixed <mBm>
+#      性能 2100(21dBm) / 均衡 auto / 省电 1300(13dBm)
+#      iw 工具固化在 /mnt/data/iwtool/iw.sh（OpenWrt iw 5.16 + 加载器）
+#   3. 蜂窝功率策略: AT+SPPWS（四参数 0-2，实测可读写、modem 会钳制）
+#      性能/省电档位写入，均衡恢复 0,0,0,0
+#   【深度层——重载驱动，断网 10s，可选】
+#   4. WiFi 功率表 aic_userconfig_8800d80.txt 逐速率值
 #      性能 +2dBm(上限21) / 均衡原厂 / 省电 -4dBm(下限10)
-#   3. 蜂窝射频功率：实测无 AT 接口(CPOW/SPPOWER/CPSMS 全 error)，不碰
-#   4. LED：用户明确不动
+#      改表必须重载驱动才生效；重载三步恢复见 _pm_deep_reload()
+#   LED：用户明确不动。
 #
-# 驱动重载代价：WiFi 断 5-15s、客户端重连、BSSID 变化（MAC 随机化）。
-# 重载后必须三步恢复：rfkill unblock wlan + ip link set wlan0 up + 重启 hostapd。
-# 否则 wlan0 停在 DOWN / RF-kill 软锁（实测踩过）。
+# 重载代价：WiFi 断 5-15s、客户端重连、BSSID 变化（MAC 随机化），故默认只走即时层。
 
 PERF_CONF=/home/root/fyapp/fyapp.conf
 FW_CFG=/lib/firmware/aic8800D80/aic_userconfig_8800d80.txt
@@ -51,18 +54,30 @@ _pm_gen_tables() {
         > "$USER_CFG_DIR/powersave.txt" 2>/dev/null
 }
 
-# 应用模式：$1 = performance|balanced|powersave
-perf_mode_apply() {
+# ---- 即时层：WiFi 运行时功率（iw，不断网）----
+_pm_iw_power() {
+    _mode=$1
+    [ -x /mnt/data/iwtool/iw.sh ] || return 0
+    case "$_mode" in
+        performance) /mnt/data/iwtool/iw.sh dev wlan0 set txpower fixed 2100 >/dev/null 2>&1 ;;
+        powersave)   /mnt/data/iwtool/iw.sh dev wlan0 set txpower fixed 1300 >/dev/null 2>&1 ;;
+        *)           /mnt/data/iwtool/iw.sh dev wlan0 set txpower auto   >/dev/null 2>&1 ;;
+    esac
+}
+
+# ---- 即时层：蜂窝功率策略 SPPWS（不断网）----
+_pm_sppws() {
     _mode=$1
     case "$_mode" in
-        performance|balanced|powersave) ;;
-        *) echo "模式非法: $_mode"; return 1 ;;
+        performance) /sbin/atcmd 'AT+SPPWS=2,2,1,2' >/dev/null 2>&1 ;;
+        powersave)   /sbin/atcmd 'AT+SPPWS=1,1,2,1' >/dev/null 2>&1 ;;
+        *)           /sbin/atcmd 'AT+SPPWS=0,0,0,0' >/dev/null 2>&1 ;;
     esac
+}
 
-    _pm_gen_tables || return 1
-    [ -f "$USER_CFG_DIR/$_mode.txt" ] || return 1
-
-    # 1) CPU governor（即时生效，双核）
+# ---- 即时层：CPU governor（不断网）----
+_pm_cpu() {
+    _mode=$1
     case "$_mode" in
         performance) _gov=performance ;;
         powersave)   _gov=powersave ;;
@@ -71,12 +86,17 @@ perf_mode_apply() {
     for _c in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
         [ -w "$_c" ] && echo "$_gov" > "$_c" 2>/dev/null
     done
+}
 
-    # 2) 功率表：替换后重载驱动
+# ---- 深度层：功率表 + 驱动重载（断网 10s）----
+_pm_deep_reload() {
+    _mode=$1
+    _pm_gen_tables || return 1
+    [ -f "$USER_CFG_DIR/$_mode.txt" ] || return 1
     cp "$USER_CFG_DIR/$_mode.txt" "$FW_CFG" 2>/dev/null || return 1
-
-    # 3) 重载驱动 + 三步恢复（丢后台，接口不阻塞；前台只落 conf）
-    #    注意：不能只 rmmod/modprobe——实测会 rfkill 软锁 + wlan0 DOWN + hostapd 假活。
+    # 父shell算好 mBm 值，拼进下面脚本文本（setsid 子shell不继承变量）
+    _m_fixed=""
+    case "$_mode" in performance) _m_fixed=2100 ;; powersave) _m_fixed=1300 ;; esac
     (
         /sbin/rmmod aic8800D80_fdrv >/dev/null 2>&1
         sleep 3
@@ -86,14 +106,38 @@ perf_mode_apply() {
         rfkill unblock wlan >/dev/null 2>&1
         ip link set wlan0 up >/dev/null 2>&1
         sleep 1
-        # hostapd 由守护 _ap_alive 重启；这里补一刀确保
+        # 重载后重新应用 iw 功率（驱动重载后可能丢失）；$_m_fixed 由父shell拼具体mBm
+        [ -n "$_m_fixed" ] && /mnt/data/iwtool/iw.sh dev wlan0 set txpower fixed $_m_fixed >/dev/null 2>&1
         if ! hostapd_cli -p /mnt/data -i wlan0 ping 2>/dev/null | grep -q PONG; then
             _hp=$(ps | grep '[h]ostapd' | awk '{print $1}' | head -n1)
             [ -n "$_hp" ] && kill "$_hp" 2>/dev/null
         fi
     ) >/dev/null 2>&1 &
+}
 
+# 应用模式（即时层，不断网）：$1 = performance|balanced|powersave
+perf_mode_apply() {
+    _mode=$1
+    case "$_mode" in
+        performance|balanced|powersave) ;;
+        *) echo "模式非法: $_mode"; return 1 ;;
+    esac
+    _pm_cpu "$_mode"
+    _pm_iw_power "$_mode"
+    _pm_sppws "$_mode"
     _pm_conf_set perf_mode "$_mode"
+    return 0
+}
+
+# 应用模式（深度层，含功率表重载断网）：前端可选用
+perf_mode_apply_deep() {
+    _mode=$1
+    case "$_mode" in
+        performance|balanced|powersave) ;;
+        *) echo "模式非法: $_mode"; return 1 ;;
+    esac
+    perf_mode_apply "$_mode"
+    _pm_deep_reload "$_mode"
     return 0
 }
 
