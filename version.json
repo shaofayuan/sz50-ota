@@ -1,18 +1,18 @@
 {
-  "version": "1.5.16",
+  "version": "1.5.17",
   "platform": "",
   "released": "2026-12-15",
-  "note": "修运营商显示CMCC:补46013号段+SPN中文映射+state顶部",
+  "note": "CPU占用改实时曲线图:新增api/get/cpu秒级采样+SVG折线",
   "files": [
     {
       "path": "/webui/app.css",
       "url": "files/app.css",
-      "sha256": "b1b894b37467395a2864e78ae5d79bc23b6820e9041a5dea97e51707b8fbc5ff"
+      "sha256": "a1d24200ed6815972ad693d2ed06dba5e595ebeb75bede830a5de58c28c5f861"
     },
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "755025e37a2e7b94f4b4ad2ef68a100ae417922f5ce9fbba84764c094a3e2b2a"
+      "sha256": "dc31c0d3517e464342455d3985dd8766343b472d3934555e8605de356feb9b70"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -22,7 +22,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "a8f27eff6bf7b3c39ffe24aff782b6cd56159f0252a59aa82e55dbf5b70031e2"
+      "sha256": "8829bfbc1d849457ec8ee561677ade8f1fb0e347ac1e1c98e1e06a7dd3b5e136"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -32,7 +32,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "c98191526a6799ba02d752d9d92d38a592a357e09f3252dffe38e7ac0476c06b"
+      "sha256": "f1456b92e4234cef0266f324706e3672224fee3bb7d9f122299c14a391881693"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
