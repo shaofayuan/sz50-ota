@@ -248,13 +248,23 @@ _reg_text() {
 }
 
 # MCCMNC -> 运营商名
+# ★ 2026-12-15：补 46013（新机移动物联网卡实测PLMN，旧表没有→回退SPN显示"CMCC"）
 _op_name() {
     case "$1" in
-        46000|46002|46004|46007|46008) echo "中国移动" ;;
+        46000|46002|46004|46007|46008|46013|46014) echo "中国移动" ;;
         46001|46006|46009) echo "中国联通" ;;
         46003|46005|46011) echo "中国电信" ;;
         46015) echo "中国广电" ;;
         "") echo "--" ;;
+        *) echo "$1" ;;
+    esac
+}
+# SPN英文名 -> 中文（PLMN未收录时的兜底，双保险）
+_op_spn_cn() {
+    case "$1" in
+        CMCC|"CHINA MOBILE"|"China Mobile"|"中国移动") echo "中国移动" ;;
+        "CHINA UNICOM"|"China Unicom"|"中国联通") echo "中国联通" ;;
+        "CHINA TELECOM"|"China Telecom"|"中国电信") echo "中国电信" ;;
         *) echo "$1" ;;
     esac
 }
@@ -434,7 +444,7 @@ api_network() {
     fi
     # PLMN 优先映射成中文名（46000 → 中国移动）；未收录的 PLMN 用 ofono 报的网络名兜底
     _opname=$(_op_name "$_op")
-    [ "$_opname" = "$_op" ] && [ -n "$_opofono" ] && _opname=$_opofono
+    [ "$_opname" = "$_op" ] && [ -n "$_opofono" ] && _opname=$(_op_spn_cn "$_opofono")
 
     # ★ 2026-12-14 修「顶部与网络卡信号偶尔不同步」：
     #   本机 AT+CSQ 会返回非法值（实测 50~60，合法 0~31），旧代码只排 99，
@@ -1879,7 +1889,7 @@ api_get_sim() {
             fi
             # PLMN 优先映射中文名；未收录的 PLMN 用卡里写的运营商名兜底
             _opn=$(_op_name "$_plmn")
-            [ "$_opn" = "$_plmn" ] && _opn=$(_prop_of "$_simd" ServiceProviderName)
+            [ "$_opn" = "$_plmn" ] && _opn=$(_op_spn_cn "$(_prop_of "$_simd" ServiceProviderName)")
             [ -n "$_opn" ] || _opn=--
             _creg=$(_atval_slot "$_s" 'AT+CREG?' '+CREG')
             _rstat=$(printf '%s' "$_creg" | cut -d, -f2 | tr -dc '0-9')
@@ -2267,7 +2277,8 @@ _api_netmode_at() {
         #   造成 20s 断网 + SIM 瞬态丢失。等 12s，已注册(stat=1)就跳过复位；
         #   没注册才做 CFUN 触发重新选网（照搬原厂序列）。
         sleep 12
-        _reg=\$(/sbin/atcmd 'AT+CEREG?' 2>/dev/null | sed -n 's/^+CEREG: *//p' | tr -d '')
+        _reg=\$(/sbin/atcmd 'AT+CEREG?' 2>/dev/null | sed -n 's/^+CEREG: *//p' | tr -d '
+')
         case \"\$_reg\" in
             *,1,*) ;;
             *)
