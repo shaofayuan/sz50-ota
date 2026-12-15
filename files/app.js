@@ -117,6 +117,11 @@
         cpuDraw();
     }
     function cpuSvg() {
+        // 首次渲染时若还没采样，用 sys 缓存值垫一个点，避免空图
+        if (!CPU_HISTORY.length) {
+            var _c0 = Number(((S.sys || {}).CpuPercent));
+            if (isFinite(_c0)) CPU_HISTORY.push(Math.max(0, Math.min(100, _c0)));
+        }
         var W = 600, H = 92, pad = 4;
         var n = CPU_HISTORY.length;
         var pts = [];
@@ -1925,10 +1930,7 @@
 
     function pageSys() {
         return run(function () {
-            return loadSys().catch(function () {}).then(function () {
-                if (!CPU_HISTORY.length) cpuPush(Number((S.sys || {}).CpuPercent) || 0);
-                paintIf('sys', paintSys);
-            });
+            return loadSys().catch(function () {}).then(paintIf('sys', paintSys));
         });
     }
 
@@ -3008,7 +3010,9 @@
            回前台立刻补一次——面板多数时间是丢在后台没人看，那些请求纯属白烧电。 */
         setInterval(function () {
             tickPage(); statsTick();
-            if (current === 'sys' && !document.hidden) {
+            // ★ 2026-12-15 修「曲线不更新」：CPU曲线卡在首页(paintHome)，不是sys页。
+            //   判据改为「曲线容器在不在DOM里」，与页面归属解耦，最可靠。
+            if (!document.hidden && document.getElementById('cpuChart')) {
                 api('api/get/cpu').then(function (d) { cpuPush(d && d.Cpu); }, function () {});
             }
         }, 1000);
