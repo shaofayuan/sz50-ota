@@ -566,6 +566,15 @@ api_network() {
     _data="$_data\"Signal\":{\"Csq\":${_csq:-0},\"Dbm\":$_dbm,\"Percent\":$_pct,\"Rsrp\":$_cesq_r,\"Rsrq\":$_cesq_q,\"NrRsrp\":$_cesq_nr,\"NrRsrq\":$_cesq_nq,\"NrSinr\":$_cesq_ns},"
     _data="$_data\"Operator\":{\"Name\":\"$(_jesc "$_opname")\",\"Plmn\":\"$(_jesc "$_op")\",\"Status\":${_opstat:-0}}}"
 
+    # ★ 空频段不落缓存：采到 null 说明本次 AT 失败，写缓存会让接下来 8s 都空。
+    #   若缓存里有上一次有效快照，直接沿用（保留显示，不等空白）；否则才出空包但不缓存。
+    case "$_data" in
+        *'"ServingCell":null'*)
+            [ -f "$NET_CACHE" ] && { _oldbody=$(cat "$NET_CACHE" 2>/dev/null); [ -n "$_oldbody" ] && { _out "$_oldbody"; return 0; } }
+            _out "$_body"
+            return 0
+            ;;
+    esac
     _body="{\"Code\":0,\"Error\":\"\",\"Data\":$_data}"
     printf '%s' "$_body" > "$NET_CACHE"
     printf '%s' "$_now" > "$NET_STAMP"
@@ -1643,9 +1652,10 @@ _bat_json() {
     _t=$(_bat_rdn "$BATT_DIR/temp" 0)
     _present=0
     [ -f "$BATT_DIR/present" ] && _present=$(_bat_rdn "$BATT_DIR/present" 0)
-    # 充电区间（用户设定，存 fyapp.conf）：低于 Start% 恢复充电，充到 Stop% 停止；0=未启用
-    _cs=$(_conf_get batt_chg_start); case "$_cs" in ''|*[!0-9]*) _cs=0 ;; esac
-    _ce=$(_conf_get batt_chg_stop);  case "$_ce" in ''|*[!0-9]*) _ce=0 ;; esac
+    # 充电上限（用户设定，存 fyapp.conf）：默认100=不限制
+    _cs=$(_conf_get batt_chg_max); case "$_cs" in ''|*[!0-9]*) _cs=100 ;; esac
+    [ "$_cs" -ge 20 ] 2>/dev/null && [ "$_cs" -le 100 ] 2>/dev/null || _cs=100
+    _ce=$_cs
     # ★ 2026-12-12: 原厂 charge_type 实测报 Fast 但 input_current_limit 仅 500mA
     #   （USB SDP 标准电流），盲信会显示"快充"误导。按实际电流限制修正。
     _ct=$(_bat_rd "$CHG_DIR/charge_type")
@@ -1751,42 +1761,26 @@ api_mem_clean() {
     _ok "{\"ok\":true,\"msg\":\"$(_jesc "$_msg")\",\"Freed\":$(( _fk * 1024 )),\"MemTotal\":$_mt,\"MemAvail\":$_ma,\"MemFree\":$_mf,\"MemCached\":$_mc}"
 }
 
-# 设置充电参数。
-# 只保留充电区间（item=chgrange）：面板「输入电流限制」设置项已于 2026-10-24
-# 删除（输入电流由驱动默认值决定，我方不设限流），任何其它 item 一律拒绝。
-#
-# 充电区间：本机内核没有 charge_control_end_threshold 之类的停充节点，只能
-# 软件做——constant_charge_current 写 0 实测能真正停充（状态变 Not charging、
-# 电流转负），写回原值即恢复。阈值存 fyapp.conf，由 batt_ensure 每 60s 按
-# 当前电量滞回控制。start=0 表示关闭该功能。
+# 设置充电参数：只设一个最高充电电量（默认100=不限制）。
+# 达到上限 → 停充并直供电；跌到上限-5%恢复（滞回由 net.sh 处理）。
+# 兼容旧 item=chgrange：忽略 start，取 stop 当上限。
 api_set_batt() {
     _body=$(_read_body)
-    _item=$(_jstr "$_body" item)
-
-    if [ "$_item" != "chgrange" ]; then
-        _err 1001 "item 必须是 chgrange"; return 0
+    _m=$(printf '%s' "$_body" | sed -n 's/.*"max"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p')
+    # 旧前端兼容：item=chgrange 时用 stop 字段
+    [ -n "$_m" ] || _m=$(printf '%s' "$_body" | sed -n 's/.*"stop"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p')
+    case "$_m" in ''|*[!0-9]*) _err 1001 "电量无效"; return 0 ;; esac
+    if [ "$_m" -lt 20 ] || [ "$_m" -gt 100 ]; then
+        _err 1001 "充电上限范围 20~100"; return 0
     fi
-
-    _cs=$(_jnum "$_body" start)
-    _ce=$(_jnum "$_body" stop)
-    case "$_cs" in ''|*[!0-9]*) _err 1001 "start 必须是整数（电量百分比）"; return 0 ;; esac
-    case "$_ce" in ''|*[!0-9]*) _err 1001 "stop 必须是整数（电量百分比）"; return 0 ;; esac
-    # 0/0 是「关闭充电区间」的约定值，单独放行
-    if [ "$_cs" != 0 ] || [ "$_ce" != 0 ]; then
-        { [ "$_cs" -le 99 ] && [ "$_ce" -ge 1 ] && [ "$_ce" -le 100 ]; } \
-            || { _err 1002 "电量范围：恢复 0~99%、停止 1~100%"; return 0; }
-        if [ "$_cs" -gt 0 ] && [ "$_ce" -le "$_cs" ]; then
-            _err 1002 "停止电量必须大于恢复电量"; return 0
-        fi
-    fi
-    _conf_set batt_chg_start "$_cs"
-    _conf_set batt_chg_stop "$_ce"
-    if [ "$_cs" = 0 ] || [ "$_ce" = 0 ]; then
-        _res 0 "已关闭充电区间（插电即充满）"
+    _conf_set batt_chg_max "$_m"
+    # 立刻应用，无需等守护下一拍
+    FYAPP_HOME=/home/root/fyapp sh -c '. /home/root/fyapp/lib/common.sh; . /home/root/fyapp/lib/net.sh; batt_range_ensure' >/dev/null 2>&1
+    if [ "$_m" -ge 100 ]; then
+        _res 0 "充电上限已关闭（充满为止）"
     else
-        _res 0 "充电区间已设为：低于 ${_cs}% 恢复，充到 ${_ce}% 停止"
+        _res 0 "充电上限已设为 ${_m}%（达到后直供电）"
     fi
-    return 0
 }
 
 # ---------------- 状态快照 ----------------
@@ -2314,7 +2308,7 @@ _api_netmode_at() {
             ;;
         esac
         # ③ CFUN 复位会让数据卡跳槽——纠正回目标槽，否则SA档位在目标槽、数据卡却跑到对面槽
-        _dc=\$(dbus-send --system --print-reply --reply-timeout=8000 --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null | sed -n 's/^[[:space:]]*object path \"\(.*\)\"\$//p' | sed -n '1p')
+        _dc=\$(dbus-send --system --print-reply --reply-timeout=8000 --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null | sed -n 's/^[[:space:]]*object path \"\(.*\)\"\$/\1/p' | sed -n '1p')
         [ -n \"\$_dc\" ] && [ \"\$_dc\" != '$(_ril_of "$_aslot")' ] && dbus-send --system --print-reply --reply-timeout=8000 --dest=org.ofono / org.ofono.Manager.SetDataCard objpath:$(_ril_of "$_aslot") >/dev/null 2>&1
         # ④ 复位把档位冲回默认，复位后再写一次目标档位并落定
         _j=0
@@ -2537,6 +2531,14 @@ _cells_json() {
         _o='[]'
     fi
 
+    # ★ 2026-12-15 修「频段经常更新不出来」：AT 偶发失败会采到空 []，
+    #   旧逻辑把空结果写缓存并刷新时间戳 → 接下来 TTL 内(5s)全是空，
+    #   叠加 net 缓存 8s，用户感知连续 8 秒频段为空。改为：
+    #   空结果不写缓存、不更新时间戳，保留上一次有效值；下次请求立刻重采。
+    if [ "$_o" = "[]" ]; then
+        [ -f "$_cc" ] && cat "$_cc" || printf '[]'
+        return 0
+    fi
     printf '%s' "$_o" > "$_cc"
     printf '%s' "$_now" > "$_csf"
     printf '%s' "$_o"
@@ -3469,6 +3471,129 @@ api_task_del() {
 
 # ---------------- DHCP / 后台地址 ----------------
 
+# ---- 网络增强：DNS转发/广告拦截/IPv6端口转发 ----
+_ne_lib=/home/root/fyapp/lib/netenhance.sh
+_ne_call() {
+    FYAPP_HOME=/home/root/fyapp /bin/sh -c '. /home/root/fyapp/lib/common.sh; . /home/root/fyapp/lib/netenhance.sh; '"$1" 2>/dev/null
+}
+api_netenhance_get() {
+    [ -f "$_ne_lib" ] || { _ok '{"Available":0,"Dns":{"Mode":"direct","Running":0},"Ipv6":{"Enable":0,"Available":0}}'; return 0; }
+    _dns=$(_ne_call 'ne_dns_status')
+    _v6=$(_ne_call 'ne_ip6_status')
+    _ok "{\"Available\":1,\"Dns\":$_dns,\"Ipv6\":$_v6}"
+}
+api_netenhance_dns() {
+    _body=$(_read_body)
+    _m=$(printf '%s' "$_body" | sed -n 's/.*"mode"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    case "$_m" in direct|relay|adblock) ;; *) _err 1001 "invalid dns mode"; return 0 ;; esac
+    # 可选上游DNS
+    _up=$(printf '%s' "$_body" | sed -n 's/.*"upstream"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    [ -n "$_up" ] && _ne_call "_ne_set dns_upstream '$_up'" >/dev/null 2>&1
+    _ne_call "ne_dns_apply '$_m'" >/dev/null 2>&1
+    _ok "{\"ok\":true,\"Mode\":\"$_m\"}"
+}
+api_netenhance_v6() {
+    _body=$(_read_body)
+    _en=$(printf '%s' "$_body" | sed -n 's/.*"enable"[[:space:]]*:[[:space:]]*\([01]\).*/\1/p')
+    case "$_en" in 0|1) ;; *) _err 1001 "invalid enable"; return 0 ;; esac
+    _rules=$(printf '%s' "$_body" | sed -n 's/.*"rules"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    _ne_call "_ne_set ipv6_fwd_enable '$_en'" >/dev/null 2>&1
+    [ -n "$_rules" ] && _ne_call "_ne_set ipv6_fwd_rules '$_rules'" >/dev/null 2>&1
+    _ne_call 'ne_ip6_apply' >/dev/null 2>&1
+    _ok "{\"ok\":true,\"Enable\":$_en}"
+}
+api_netenhance_ad() {
+    _body=$(_read_body)
+    _en=$(printf '%s' "$_body" | sed -n 's/.*"enable"[[:space:]]*:[[:space:]]*\([01]\).*/\1/p')
+    case "$_en" in 0|1) ;; *) _err 1001 "invalid enable"; return 0 ;; esac
+    _ne_call "_ne_set adblock_enable '$_en'" >/dev/null 2>&1
+    # 若当前是adblock模式，重新应用让黑名单生效
+    [ "$(_ne_call 'ne_dns_mode')" = "adblock" ] && _ne_call 'ne_dns_apply adblock' >/dev/null 2>&1
+    _ok "{\"ok\":true,\"Adblock\":$_en}"
+}
+
+api_netenhance_adupdate() {
+    # 异步触发：后台下载+写进度，前端轮询 adprogress 显示进度条
+    _ne_call 'ne_adlist_update_async' >/dev/null 2>&1
+    _ok '{"ok":true}'
+}
+api_netenhance_adprogress() {
+    # 先算一次实时进度，再返回（不依赖守护10s节拍）
+    _p=$(_ne_call 'ne_adprog_tick; ne_adprogress' 2>/dev/null | tail -n1)
+    case "$_p" in
+        \{*) _ok "$_p" ;;
+        *)   _ok '{"state":"idle","pct":0,"bytes":0,"total":0,"msg":""}' ;;
+    esac
+}
+api_netenhance_adreset() {
+    _ne_call 'ne_count_reset' >/dev/null 2>&1
+    _ok '{"ok":true}'
+}
+
+# ---- APN 设置 ----
+_apn_lib=/home/root/fyapp/lib/apnctl.sh
+_apn_call() {
+    FYAPP_HOME=/home/root/fyapp /bin/sh -c '. /home/root/fyapp/lib/common.sh; . /home/root/fyapp/lib/apnctl.sh; '"$1" 2>/dev/null
+}
+api_apn_list() {
+    [ -f "$_apn_lib" ] || { _ok '[]'; return 0; }
+    _r=$(_apn_call 'apn_list' 2>/dev/null | tail -n1)
+    case "$_r" in \[*) _ok "$_r" ;; *) _ok '[]' ;; esac
+}
+api_apn_select() {
+    [ -f "$_apn_lib" ] || { _err 2001 "not supported"; return 0; }
+    _body=$(_read_body)
+    _id=$(printf '%s' "$_body" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*\([0-9]\).*/\1/p')
+    case "$_id" in 1|2|3|4|5) ;; *) _err 1001 "invalid id"; return 0 ;; esac
+    _apn_call "apn_select '$_id'" >/dev/null 2>&1 && _ok '{"ok":true}' || _err 1002 "切换失败"
+}
+api_apn_create() {
+    [ -f "$_apn_lib" ] || { _err 2001 "not supported"; return 0; }
+    _body=$(_read_body)
+    _id=$(printf '%s' "$_body" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*\([0-9]\).*/\1/p')
+    _n=$(printf '%s' "$_body" | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    _apn=$(printf '%s' "$_body" | sed -n 's/.*"apn"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    _u=$(printf '%s' "$_body" | sed -n 's/.*"user"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    _pw=$(printf '%s' "$_body" | sed -n 's/.*"pass"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    _a=$(printf '%s' "$_body" | sed -n 's/.*"auth"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    _pr=$(printf '%s' "$_body" | sed -n 's/.*"proto"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    case "$_id" in 1|2|3|4|5) ;; *) _err 1001 "invalid id"; return 0 ;; esac
+    [ -n "$_apn" ] || { _err 1001 "APN不能为空"; return 0; }
+    [ -n "$_n" ] || _n="$_apn"
+    _apn_call "apn_create '$_id' '$_n' '$_apn' '$_u' '$_pw' '$_a' '$_pr' internet" >/dev/null 2>&1 \
+        && _ok '{"ok":true}' || _err 1002 "创建失败"
+}
+api_apn_delete() {
+    [ -f "$_apn_lib" ] || { _err 2001 "not supported"; return 0; }
+    _body=$(_read_body)
+    _id=$(printf '%s' "$_body" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*\([0-9]\).*/\1/p')
+    case "$_id" in 1|2|3|4|5) ;; *) _err 1001 "invalid id"; return 0 ;; esac
+    _apn_call "apn_delete '$_id'" >/dev/null 2>&1 && _ok '{"ok":true}' || _err 1002 "删除失败"
+}
+
+api_apn_get() {
+    [ -f "$_apn_lib" ] || { _ok '{"Name":"cmnet","User":"","Pass":"","Auth":"none","Type":"internet","Active":true}'; return 0; }
+    _r=$(_apn_call 'apn_get' | tail -n1)
+    case "$_r" in \{*) _ok "$_r" ;; *) _err 1001 "读取APN失败" ;; esac
+}
+api_apn_set() {
+    [ -f "$_apn_lib" ] || { _err 2001 "not supported"; return 0; }
+    _body=$(_read_body)
+    _n=$(printf '%s' "$_body" | sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    _u=$(printf '%s' "$_body" | sed -n 's/.*"user"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    _p=$(printf '%s' "$_body" | sed -n 's/.*"pass"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    _a=$(printf '%s' "$_body" | sed -n 's/.*"auth"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    [ -n "$_n" ] || { _err 1001 "APN名称不能为空"; return 0; }
+    case "$_a" in none|pap|chap) ;; *) _a=none ;; esac
+    _apn_call "apn_set '$_n' '$_u' '$_p' '$_a'" >/dev/null 2>&1
+    _ok '{"ok":true}'
+}
+api_apn_reset() {
+    [ -f "$_apn_lib" ] || { _err 2001 "not supported"; return 0; }
+    _apn_call 'apn_reset' >/dev/null 2>&1
+    _ok '{"ok":true}'
+}
+
 api_dhcp_get() {
     # 以 fyapp.conf 的 dhcp_pool 为准（AP/DHCP 已由 fyapp 自管），回退 connman 旧值
     _d=$(_conf_get dhcp_pool)
@@ -4138,6 +4263,20 @@ case "$QUERY_STRING" in
     *p=api/task/list*)           api_task_list ;;
     *p=api/task/set*)            api_task_save ;;
     *p=api/task/del*)            api_task_del ;;
+    *p=api/netenhance/get*)      api_netenhance_get ;;
+    *p=api/netenhance/dns*)      api_netenhance_dns ;;
+    *p=api/netenhance/v6*)       api_netenhance_v6 ;;
+    *p=api/netenhance/adupdate*) api_netenhance_adupdate ;;
+    *p=api/netenhance/adprogress*) api_netenhance_adprogress ;;
+    *p=api/netenhance/adreset*)  api_netenhance_adreset ;;
+    *p=api/netenhance/ad*)       api_netenhance_ad ;;
+    *p=api/apn/list*)            api_apn_list ;;
+    *p=api/apn/select*)          api_apn_select ;;
+    *p=api/apn/create*)          api_apn_create ;;
+    *p=api/apn/delete*)          api_apn_delete ;;
+    *p=api/apn/get*)             api_apn_get ;;
+    *p=api/apn/set*)             api_apn_set ;;
+    *p=api/apn/reset*)           api_apn_reset ;;
     *p=api/dhcp/get*)            api_dhcp_get ;;
     *p=api/dhcp/set*)            api_dhcp_set ;;
     *p=api/wall/img*)            api_wall_img ;;
