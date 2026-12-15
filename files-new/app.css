@@ -472,6 +472,18 @@ table.tb td.mono { font-size: var(--fs-md); font-variant-numeric: tabular-nums; 
 .bar > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg,#fbbf24,#f59e0b); transition: width .3s; }
 .bar > span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: var(--fs-md); font-weight: 700; color: #7c5a12; }
 
+/* CPU 实时曲线（SVG，秒级刷新） */
+.cpu-chart { width: 100%; height: 92px; display: block; border-radius: 8px;
+    background: linear-gradient(180deg,#fffaf0,#f7f9fc); border: 1px solid #e6ebf2; }
+.cpu-chart .grid { stroke: #e6ebf2; stroke-width: 1; }
+.cpu-chart .area { fill: url(#cpuGrad); }
+.cpu-chart .line { fill: none; stroke: #f59e0b; stroke-width: 2;
+    stroke-linejoin: round; stroke-linecap: round; }
+.cpu-chart .dot { fill: #f59e0b; }
+.cpu-chart .lbl { fill: #94a3b8; font-size: 9px; }
+.cpu-legend { display: flex; justify-content: space-between; font-size: var(--fs-sm,11px);
+    color: var(--muted); margin-top: 4px; }
+
 /* 控制台 */
 .console {
     background: #1e2635; color: #d5dde9; border-radius: 10px;
