@@ -216,7 +216,19 @@ _ne_dns_start() {
     [ -x "$NE_BIN" ] || return 1
     _ne_gen_dnsmasq_conf || return 1
     _ne_dns_stop
-    "$NE_BIN" --conf-file="$NE_CONF" >/dev/null 2>&1
+    # ★ 2026-12-16 修「网络增强不可用」：
+    #   ① dnsmasq 依赖 libnetfilter_conntrack.so.3 / libnfnetlink.so.0 / libidn.so.11，
+    #      包内只有带小版本的文件(.so.3.7.0/.so.0.2.0/.so.11.6.16)，缺 SONAME 软链
+    #      → 动态链接器找不到 → 启动失败 → 模式退回 direct。
+    #   ② 启动没设 LD_LIBRARY_PATH，连库目录都不会搜。
+    #   启动时动态建软链 + 设路径（OTA 只推文件不推软链，必须代码自愈）。
+    _nelib="$NE_ROOT/lib"
+    [ -d "$_nelib" ] || return 1
+    ln -sf libnetfilter_conntrack.so.3.7.0 "$_nelib/libnetfilter_conntrack.so.3" 2>/dev/null
+    ln -sf libnfnetlink.so.0.2.0        "$_nelib/libnfnetlink.so.0"        2>/dev/null
+    ln -sf libidn.so.11.6.16            "$_nelib/libidn.so.11"             2>/dev/null
+    LD_LIBRARY_PATH="$_nelib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+        "$NE_BIN" --conf-file="$NE_CONF" >/dev/null 2>&1
     sleep 1
     [ -f "$NE_PID" ] && kill -0 "$(cat "$NE_PID" 2>/dev/null)" 2>/dev/null
 }
@@ -238,9 +250,13 @@ ne_dns_apply() {
         _ne_set dns_mode direct
     else
         [ "$_m" = "adblock" ] && { _ne_ensure_adlist; _ne_set adblock_enable 1; }
+        # ★ 2026-12-16 修「拦截名单没生效」：必须先落 dns_mode 再 start。
+        #   _ne_dns_start 内 _ne_gen_dnsmasq_conf 用 ne_dns_mode 判断是否写
+        #   conf-file=<adlist>，旧顺序 dns_mode 还是 direct → 名单没加载 → 不拦截。
+        #   先设目标模式，start 失败再回退 direct（下面 else 分支已处理）。
+        _ne_set dns_mode "$_m"
         if _ne_dns_start; then
             _ne_redirect_add
-            _ne_set dns_mode "$_m"
         else
             # dnsmasq 起不来 → 回退 direct，清理规则
             _ne_redirect_del
