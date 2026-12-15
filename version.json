@@ -1,8 +1,8 @@
 {
-  "version": "1.5.9",
+  "version": "1.5.10",
   "platform": "",
   "released": "2026-12-15",
-  "note": "三模式升级:即时层iw功率+SPPWS不断网,深度层功率表可选",
+  "note": "修WiFi假活:守护加beacon活性检测,20s无增长自动重启hostapd",
   "files": [
     {
       "path": "/webui/app.css",
@@ -32,7 +32,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "833c56d234fa9c49777c88a4f22eee4f7e823e87116e7d0e286858f2107d32cb"
+      "sha256": "9a46645b43c01fc448f743d83252ff7f0b75c3081ce0cf3ac50f20f1405a30cd"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
