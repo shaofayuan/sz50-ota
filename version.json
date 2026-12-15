@@ -1,8 +1,8 @@
 {
-  "version": "1.5.14",
+  "version": "1.5.15",
   "platform": "",
   "released": "2026-12-15",
-  "note": "修正SPPWS映射为二态开关+信号强度说明",
+  "note": "移除三模式功能:蜂窝功率不可调,清除perfmode与iw工具",
   "files": [
     {
       "path": "/webui/app.css",
@@ -12,7 +12,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "9474a007339f260ec2b8bd03501acdec5e64fcdfff91cceacbad75a3ecca6b0f"
+      "sha256": "755025e37a2e7b94f4b4ad2ef68a100ae417922f5ce9fbba84764c094a3e2b2a"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -32,7 +32,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "d4c02423d489fdc3a71e2260e0b80435199aea2d4e3df1c1f01f56527c5fce3d"
+      "sha256": "e2dda543d797a8470723faa2808052311bce8c1a4dde0b6fbe3a3095fd4dc471"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
