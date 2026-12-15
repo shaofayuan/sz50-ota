@@ -1,18 +1,23 @@
 {
-  "version": "1.5.19",
+  "version": "1.5.35",
   "platform": "",
   "released": "2026-12-15",
-  "note": "CPU曲线平滑:EMA消尖刺+Catmull-Rom贝塞尔+DOM复用动画",
+  "note": "APN多接入点/充电上限/信号源统一/网络缓存修复/内存CPU优化/壁纸与流体云UI/文字简化/侧边栏重排",
   "files": [
+    {
+      "path": "/home/root/fyapp/lib/apnctl.sh",
+      "url": "files/apnctl.sh",
+      "sha256": "ca700b078114c86b46a549d0f961b9e91ebaebb2e9e73e759378a85a17cd0cea"
+    },
     {
       "path": "/webui/app.css",
       "url": "files/app.css",
-      "sha256": "fd5d08c6a89cac0b2e13d47bf3d3929c988a7d889296edb8f8e5b50f02c0af87"
+      "sha256": "05b5876b1006d9a4e2e0f900bf4f47eb38853701b3afc1a74632f03397d82783"
     },
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "ff86f5bd6a6eb6c04d0f2235cb4f6f7a5290e558b65d94e14fd0272c2b15b47e"
+      "sha256": "8dc481740ec87d9c6c562ef85e6cc5b6aa4739aeff4ce20ade63d616356aa286"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -22,7 +27,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "8829bfbc1d849457ec8ee561677ade8f1fb0e347ac1e1c98e1e06a7dd3b5e136"
+      "sha256": "c46094b62e352d8943ccf46ce618159f674c413864d0ae2aa6a3f76651ffc31e"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -32,7 +37,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "b12b73c539ab635b612d6ecbf55a71096d729dd59d6a37b5c29fe6b4709ce8a1"
+      "sha256": "0491a151f6535facb58b72952970a95a994f9508956d4d9738c6297997747eaa"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
@@ -52,7 +57,7 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files/state.sh",
-      "sha256": "1518c04764a6a375f5e83e5f3942dfd31a68d4c5021033f44e894baabd10cac3"
+      "sha256": "a0611d00e58ccda7ed1c798d12f1b5e3e8852776d4313374ec81c4795be272dd"
     }
   ]
 }
