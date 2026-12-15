@@ -1,13 +1,13 @@
 {
-  "version": "1.5.11",
+  "version": "1.5.12",
   "platform": "new",
   "released": "2026-12-15",
-  "note": "性能模式并入电池管理板块",
+  "note": "修性能模式不显示:loadSys解包层级bug,pm即Data",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "61006fe5b66058bcd464ac65d484bfa762943ae1b369666fc53304d09e3f25fd"
+      "sha256": "0f22ea015dff5a8cbed378aca2fca0086f5adae6d7fb72b9b1a3050c3ea72ee0"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "5141730eea50cee5454a1a778d27612b737c229429e8b26fa6c69543cd0459ee"
+      "sha256": "0e76a654893acea3173ee7f3ae1d0f7d829b42a73d4724a3bcb98349cc25c331"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
