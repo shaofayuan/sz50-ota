@@ -1,13 +1,13 @@
 {
-  "version": "1.5.10",
+  "version": "1.5.11",
   "platform": "new",
   "released": "2026-12-15",
-  "note": "修WiFi假活:守护加beacon活性检测,20s无增长自动重启hostapd",
+  "note": "性能模式并入电池管理板块",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "d8f92893643c18dd5903d0c06dfaff996c4be2065a382516e2506647bf794df8"
+      "sha256": "61006fe5b66058bcd464ac65d484bfa762943ae1b369666fc53304d09e3f25fd"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "9a46645b43c01fc448f743d83252ff7f0b75c3081ce0cf3ac50f20f1405a30cd"
+      "sha256": "5141730eea50cee5454a1a778d27612b737c229429e8b26fa6c69543cd0459ee"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
