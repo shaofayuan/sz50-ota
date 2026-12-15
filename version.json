@@ -1,8 +1,8 @@
 {
   "version": "1.5.36",
   "platform": "",
-  "released": "2026-12-15",
-  "note": "全功能适配：APN多接入点/充电上限/网络缓存修复/信号源统一/壁纸页重构/流体云提示/侧边栏重排/内存CPU优化",
+  "released": "2026-12-16",
+  "note": "最终同步:全部修复",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -17,7 +17,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "bbb6264805704edff8b7a53e5828618a7faf4bf32236ab71e9916ba4d0838d62"
+      "sha256": "934d809728c7a76f15ac6ce1717c85b4d870dc5a10d6e1106bbdf9608ed44af5"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -27,7 +27,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "c174cdfbab85ce97288a37562530f153d1553736c66f73791de30f39ed0a49af"
+      "sha256": "698dc2f2cbf13cdd267c4ea751061a1a95a002dc83d75420fa3dc108584f28e0"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -82,17 +82,12 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files/net.sh",
-      "sha256": "269c6847ce676f34bd53881f73025ecdf1d640aeb9a2fc35496d912d83600d8a"
+      "sha256": "409c8401b650847a6a97c2a05ab52fff1b068824746b56d0dec8fee0557049e6"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
       "url": "files/netenhance.sh",
-      "sha256": "a8d5b87fd9fb41838a5272b6fbfb8ce9b7a64b1cae95d6dc15af3726b64c3b18"
-    },
-    {
-      "path": "/home/root/fyapp/ota.sh",
-      "url": "files/ota.sh",
-      "sha256": "2ebecb974eff72ae3e8cd1d95695e586d52cf944af1b8f79af472b6182c0ab67"
+      "sha256": "319e4508851d944621aca48fa4cc9b7538750efb17bc28efa469d5bd21846a94"
     },
     {
       "path": "/webui/sms_pdu.py",
@@ -107,7 +102,12 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files/state.sh",
-      "sha256": "a0611d00e58ccda7ed1c798d12f1b5e3e8852776d4313374ec81c4795be272dd"
+      "sha256": "e14341c485b61fb04c84edc5b8427e7fc1ad9e08631c61d0917263871bf84f16"
+    },
+    {
+      "path": "/home/root/fyapp/ota.sh",
+      "url": "files/ota.sh",
+      "sha256": "d0041aaeb8b44b0dca7ac20a0f86d5e8bfb3f057ab3220304369e9cfdd721c3e"
     }
   ]
 }
