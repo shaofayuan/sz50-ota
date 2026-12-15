@@ -39,12 +39,24 @@
     }
 
     var toastT = null;
+    /* 流体云风格提示：顶部胶囊 + 毛玻璃 + 状态图标，去掉刺眼色块。
+       kind: ok / err / warn / 空(信息) */
+    var TOAST_ICON = {
+        ok:   '<svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>',
+        err:  '<svg viewBox="0 0 24 24"><path d="M12 8v5M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg>',
+        warn: '<svg viewBox="0 0 24 24"><path d="M12 8v5M12 17h.01"/><path d="M10.3 3.9L2.6 17a2 2 0 001.7 3h15.4a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg>',
+        info: '<svg viewBox="0 0 24 24"><path d="M12 11v5M12 8h.01"/><circle cx="12" cy="12" r="9"/></svg>'
+    };
     function toast(msg, kind) {
         var t = $('#toast');
-        t.textContent = msg;
-        t.className = 'show' + (kind ? ' ' + kind : '');
+        if (!t) return;
+        var k = kind || 'info';
+        t.innerHTML = '<span class="ti">' + (TOAST_ICON[k] || TOAST_ICON.info) + '</span>' +
+                      '<span class="tm"></span>';
+        t.querySelector('.tm').textContent = msg;   // 文本节点赋值，避免 HTML 注入
+        t.className = 'show toast-' + k;
         clearTimeout(toastT);
-        toastT = setTimeout(function () { t.className = ''; }, kind === 'err' ? 6000 : 3000);
+        toastT = setTimeout(function () { t.className = ''; }, k === 'err' ? 5000 : 2800);
     }
 
     /* 统计卡数值「真的变了」时的一下轻脉冲（CSS .stat .v.flash，0.45s 缩放回弹）。
@@ -717,10 +729,14 @@
         var connTxt = conn === 2 ? '已联网' : (conn === 1 ? '已连接' : '未联网');
         var connCls = conn > 0 ? 't-green' : 't-red';
 
-        var dbm = sig.dbm !== '' && sig.dbm != null ? sig.dbm : (net.Signal && net.Signal.Dbm);
-        var pct = sig.percent !== '' && sig.percent != null ? sig.percent : (net.Signal && net.Signal.Percent);
-        // 无卡时 AT+CSQ 恒为 99，退回服务小区的 RSRP
+        /* ★ 2026-12-15：顶部信号强度改用「网络信息卡」的准源，两处必须一致。
+           用户对过：服务小区扫描 sc.Rsrp(约 -113) 才是真实信号；
+           CESQ NR RSRP(约 -73) 换算虚高，不能用。5G 取 sc.Rsrp，4G 取 Signal.Rsrp。 */
         var scR = (net.ServingCell || {}).Rsrp;
+        var r4Net = (net.Signal && net.Signal.Rsrp != null && net.Signal.Rsrp !== 'null') ? numOr(net.Signal.Rsrp) : null;
+        var dbm = (scR != null && scR !== undefined) ? numOr(scR) : r4Net;
+        if (dbm == null || dbm === '') dbm = sig.dbm !== '' && sig.dbm != null ? sig.dbm : (net.Signal && net.Signal.Dbm);
+        var pct = sig.percent !== '' && sig.percent != null ? sig.percent : (net.Signal && net.Signal.Percent);
 
         var hsUp = !!hs.ap_up;
         var cap = Number(pw.capacity) || 0;
@@ -763,16 +779,21 @@
 
     /* ==================== 路由 / 外壳 ==================== */
 
+    /* 侧边栏按使用频率/重要性排序（2026-12-15）：
+       状态类(设备信息/SIM/WiFi) → 日常功能(短信/流量/锁频) → 配置类(MAC/DHCP/定时任务)
+       → 高级项(APN/网络增强) → 个性化(壁纸) → 危险操作(改串) → 系统管理(末位) */
     var PAGES = [
         { id: 'home', name: '设备信息', icon: 'device', title: '设备监控', render: pageHome },
         { id: 'sim', name: 'sim•网络', icon: 'sim', title: 'SIM 与网络', render: pageSim },
-        { id: 'sms', name: '短信', icon: 'sms', title: '短信', render: pageSms },
-        { id: 'lock', name: '锁定网络', icon: 'lock', title: '网络锁定', render: pageLock },
         { id: 'wifi', name: 'WiFi管理', icon: 'wifi', title: 'WiFi 管理', render: pageWifi },
-        { id: 'mac', name: 'MAC过滤', icon: 'shield', title: 'MAC 地址过滤', render: pageMac },
+        { id: 'sms', name: '短信', icon: 'sms', title: '短信', render: pageSms },
         { id: 'flow', name: '流量管理', icon: 'flow', title: '流量管理', render: pageFlow },
-        { id: 'task', name: '定时任务', icon: 'clock', title: '定时任务', render: pageTask },
+        { id: 'lock', name: '锁定网络', icon: 'lock', title: '网络锁定', render: pageLock },
+        { id: 'mac', name: 'MAC过滤', icon: 'shield', title: 'MAC 地址过滤', render: pageMac },
         { id: 'dhcp', name: 'DHCP设置', icon: 'router', title: 'DHCP 设置', render: pageDhcp },
+        { id: 'task', name: '定时任务', icon: 'clock', title: '定时任务', render: pageTask },
+        { id: 'apn', name: 'APN设置', icon: 'sim', title: 'APN 设置', render: pageApn },
+        { id: 'netenh', name: '网络增强', icon: 'globe', title: '网络增强', render: pageNetenh },
         { id: 'wall', name: '壁纸', icon: 'image', title: '壁纸', render: pageWall },
         { id: 'debug', name: '改串•调试', icon: 'code', title: '改串与调试', render: pageDebug },
         { id: 'sys', name: '系统•管理', icon: 'power', title: '系统管理', render: pageSys }
@@ -1027,7 +1048,7 @@
             if (x.Phone) {
                 phoneTxt = '<span class="mono">' + esc(fmtPhone(x.Phone)) + '</span>';
             } else if (cardIn) {
-                phoneTxt = '<span class="tag orange" title="仅当读不到本机号码(AT+CNUM 空)时显示，不表示一定是物联卡">数据卡</span>';
+                phoneTxt = '<span class="tag orange" title="未读到本机号码">数据卡</span>';
             } else {
                 phoneTxt = '--';
             }
@@ -1187,7 +1208,7 @@
                     field('转发到', '<label style="display:inline-flex;align-items:center;gap:4px;margin-right:10px"><input type="radio" name="smsfwdTt" value="sms"' + (fwtt === 'sms' ? ' checked' : '') + '> 手机号</label>' +
                         '<label style="display:inline-flex;align-items:center;gap:4px"><input type="radio" name="smsfwdTt" value="http"' + (fwtt === 'http' ? ' checked' : '') + '> HTTP 接口</label>') +
                     field('目标', '<input type="text" id="smsfwdTarget" style="flex:1 1 200px" placeholder="手机号 或 http(s)://..." value="' + esc(fwtg) + '">') +
-                    '<div style="font-size:12px;color:#8a94a6;margin:-2px 0 8px">转发后原短信仍保留在设备；后台守护每 20 秒扫描一次，每条短信只转发一次。</div>' +
+                    '<div style="font-size:12px;color:#8a94a6;margin:-2px 0 8px">原短信保留，每条只转发一次。</div>' +
                     '<div style="text-align:right"><button class="btn primary" data-act="smsfwdSave">保存</button></div>'
             });
     }
@@ -1574,7 +1595,7 @@
             card({
                 title: 'WiFi 开关', sub: '热点总开关', icon: 'wifi', color: 'c-green', grad: 'g-green',
                 right: sw('hs', up),
-                body: '<div style="font-size:var(--fs-md);color:#8a94a6">关闭后所有无线客户端会断开；修改频段 / 信道即时生效（不重启设备）；名称 / 密码即时生效。</div>'
+                body: '<div style="font-size:var(--fs-md);color:#8a94a6">关闭会断开所有客户端；设置即时生效。</div>'
             }) +
             '<div class="grid g2" style="margin-top:14px">' +
             card({
@@ -1659,8 +1680,8 @@
                     '<button class="btn ' + (mode === 'whitelist' ? 'primary' : '') + '" data-act="acl" data-mode="whitelist">白名单模式</button>' +
                     '</div>' +
                     (mode === 'whitelist'
-                        ? alertBox('白名单模式下，<b>只有名单内的设备</b>能接入本热点。', 'warn')
-                        : alertBox('黑名单模式下，<b>名单内的设备</b>会被拒绝接入并踢下线。', '') ) +
+                        ? alertBox('<b>仅名单内设备</b>可接入。', 'warn')
+                        : alertBox('<b>名单内设备</b>将被拒绝并踢下线。', '') ) +
                     quick
             }) +
             card({
@@ -1718,7 +1739,7 @@
         var usedPct = limit > 0 ? ((rxM + txM) / (limit * 1073741824) * 100) : 0;
 
         $('#view').innerHTML =
-            (ng ? alertBox('⚠ 当月流量已达限额，<b>客户端转发已被切断</b>（后台仍可访问）。调大限额或点「恢复连接」即可恢复。', 'err') : '') +
+            (ng ? alertBox('⚠ 本月流量超限，<b>客户端已断网</b>（后台可访问）。调大限额或「恢复连接」。', 'err') : '') +
             '<div class="grid g2">' +
             card({
                 title: '今日流量', sub: '实时监控今日数据使用情况', icon: 'flow', color: 'c-green', grad: 'g-green',
@@ -1743,7 +1764,7 @@
                         usedPct >= 100 ? 'err' : '') +
                     field('限制值 (GB)', '<input type="number" id="tfLimit" min="0" step="0.1" value="' + limit + '">' +
                         '<button class="btn primary sm" data-act="trafficSet">保存设置</button>') +
-                    '<div style="font-size:var(--fs-md);color:#8a94a6">0 表示不限量。达到上限后只切断热点客户端的转发，' +
+                    '<div style="font-size:var(--fs-md);color:#8a94a6">0 为不限量；达上限只切断客户端转发，' +
                     '本后台仍可访问，方便你调大限额自救。</div>' +
                     (ng ? '<div style="margin-top:10px"><button class="btn ok" data-act="trafficUnblock">恢复连接</button></div>' : '')
             }) +
@@ -1765,7 +1786,7 @@
                     (cl.Configured ? tag('已配置', 'green') + ' <span class="mono" style="font-size:12px">' + esc(cl.Url || '') + '</span>' : tag('未配置', 'gray')) +
                     field('云控地址', '<input type="text" id="cloudUrl" style="flex:1 1 200px" placeholder="http://host:port" value="' + esc(cl.Url || '') + '">') +
                     field('设备令牌', '<input type="text" id="cloudToken" style="flex:1 1 200px" placeholder="' + (cl.HasToken ? '（已设置，留空不改）' : '设备令牌') + '">') +
-                    '<div style="font-size:12px;color:#8a94a6;margin:-2px 0 8px">配置后到「定时任务」加一条 report 类型任务即可按星期定时上报。</div>' +
+                    '<div style="font-size:12px;color:#8a94a6;margin:-2px 0 8px">再到「定时任务」加 report 任务即可定时上报。</div>' +
                     '<div style="text-align:right"><button class="btn primary" data-act="cloudSave">保存</button></div>'
             }) +
             '</div>';
@@ -1837,6 +1858,104 @@
 
     /* ==================== 页 8：DHCP 设置 ==================== */
 
+    /* ==================== APN 设置 ==================== */
+    function pageApn() {
+        return run(function () {
+            return get('api/apn/get').then(paintIf('apn', paintApn));
+        });
+    }
+    function paintApn(d) {
+        d = d || {};
+        var AUTH = [['none','无认证'],['pap','PAP'],['chap','CHAP']];
+        var authOpts = AUTH.map(function (x) {
+            return '<option value="' + x[0] + '"' + (d.Auth === x[0] ? ' selected' : '') + '>' + x[1] + '</option>';
+        }).join('');
+        $('#view').innerHTML = '<div class="grid g2">' + card({
+            title: 'APN 接入点设置', sub: '修改数据卡的 APN 与认证信息', icon: 'sim', color: 'c-blue', grad: 'g-blue',
+            body:
+                field('当前接入的默认 APN',
+                    '<b class="mono t-green" style="font-size:15px">' + esc(d.Name || '--') + '</b> ' +
+                    (d.Active ? '<span class="tag green">已接入</span>' : '<span class="tag">未激活</span>') +
+                    '<span style="color:#8a94a6;font-size:12px;margin-left:8px">认证 ' + esc(d.Auth || 'none') + '</span>') +
+                field('APN 名称', '<input type="text" id="apnName" value="' + esc(d.Name || '') + '" placeholder="cmnet" style="flex:1">') +
+                field('用户名', '<input type="text" id="apnUser" value="' + esc(d.User || '') + '" placeholder="可留空" style="flex:1">') +
+                field('密码', '<input type="password" id="apnPass" value="' + esc(d.Pass || '') + '" placeholder="可留空" style="flex:1">') +
+                field('认证方式', '<select id="apnAuth" style="flex:1">' + authOpts + '</select>') +
+                '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
+                '<button class="btn primary sm" data-act="apnSave">保存并应用</button>' +
+                '<button class="btn sm" data-act="apnReset">恢复默认 (cmnet)</button>' +
+                '</div>' +
+                alertBox('修改 APN 会触发模块重新注册，网络可能短暂中断（约 10-30 秒）。国内手机卡一般用 cmnet / cmiot，物联卡请用卡商提供的专用 APN。密码仅保存在设备本地。', 'warn')
+        }) + '</div>';
+    }
+
+    /* ==================== 网络增强：DNS转发 / 广告拦截 / IPv6端口转发 ==================== */
+    function pageNetenh() {
+        return run(function () {
+            return get('api/netenhance/get').then(paintIf('netenh', paintNetenh));
+        });
+    }
+
+    function paintNetenh(d) {
+        d = d || {};
+        var dns = d.Dns || {}, v6 = d.Ipv6 || {};
+        var avail = d.Available === 1;
+        if (!avail) {
+            $('#view').innerHTML = '<div class="grid g2">' + card({
+                title: '网络增强', sub: 'DNS 转发 / 广告拦截 / IPv6 端口转发', icon: 'globe', color: 'c-blue', grad: 'g-blue',
+                body: alertBox('当前设备（WiFi5）不支持网络增强，仅 WiFi6 新机可用。', 'warn')
+            }) + '</div>';
+            return;
+        }
+        var mode = dns.Mode || 'direct';
+        var MODE_BTN = [['direct','直连'],['relay','DNS转发'],['adblock','广告拦截']].map(function (x) {
+            return '<button class="band' + (mode === x[0] ? ' on' : '') +
+                '" data-act="neDns" data-mode="' + x[0] + '">' + x[1] + '</button>';
+        }).join('');
+        var v6on = String(v6.Enable) === '1';
+        var v6btn = '<button class="band' + (v6on ? ' on' : '') +
+            '" data-act="neV6" data-enable="' + (v6on ? '0' : '1') + '">' +
+            (v6on ? '已开启' : '已关闭') + '</button>';
+
+        $('#view').innerHTML =
+            '<div class="grid g2">' +
+            card({
+                title: 'DNS 转发与广告拦截', sub: '自定义上游 DNS，拦截广告域名', icon: 'globe', color: 'c-blue', grad: 'g-blue',
+                body:
+                    '<div style="display:flex;gap:8px;flex-wrap:wrap">' + MODE_BTN + '</div>' +
+                    '<div style="color:#8a94a6;font-size:12px;margin:8px 0;line-height:1.6">' +
+                    '当前：' + esc(mode === 'adblock' ? '广告拦截' : mode === 'relay' ? 'DNS转发' : '系统直连') +
+                    ' · dnsmasq ' + (dns.Running ? '<span class="t-green">运行中</span>' : '<span class="t-muted">未运行</span>') +
+                    '<br>已拦截 <b class="t-red">' + (dns.Blocked || 0) + '</b> 次 · 规则库 <b>' + (dns.Rules || 0) + '</b> 条' +
+                    '</div>' +
+                    field('上游 DNS', '<input type="text" id="neUpstream" value="' + esc(dns.Upstream || '') +
+                        '" placeholder="223.5.5.5,114.114.114.114" style="flex:1">') +
+                    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">' +
+                    '<button class="btn primary sm" data-act="neDnsSave">保存上游 DNS</button>' +
+                    '<button class="btn sm" data-act="neAdUpdate" title="从 anti-AD 官方源(anti-ad.net)更新广告域名库，约2.9MB">更新拦截名单</button>' +
+                    '<button class="btn sm" data-act="neAdReset" title="清零拦截次数统计">清零计数</button>' +
+                    '</div>' +
+                    alertBox('切换后需重连 WiFi 生效。拦截域名解析，不拦 App 内置 IP。名单来自 anti-AD，可在线更新。', 'warn')
+            }) +
+            card({
+                title: 'IPv6 端口转发', sub: '将外网 IPv6 端口映射到内网设备', icon: 'router', color: 'c-purple', grad: 'g-purple',
+                body:
+                    '<div style="color:#8a94a6;font-size:12px;margin-bottom:8px;line-height:1.6">' +
+                    'ip6tables：' + (v6.Available === 1 ? '<span class="t-green">可用</span>' : '<span class="t-red">不可用</span>') +
+                    ' · 当前规则数：' + (v6.RuleCount || 0) +
+                    '</div>' +
+                    field('总开关', v6btn) +
+                    field('转发规则', '<textarea id="neV6Rules" rows="4" style="flex:1;font-family:monospace;font-size:12px" placeholder="tcp,8080,192.168.0.50,80">' +
+                        esc(v6.Rules || '') + '</textarea>') +
+                    '<div style="color:#8a94a6;font-size:12px;margin:4px 0;line-height:1.6">' +
+                    '格式：协议,外网端口,内网IP,内网端口；多条用分号分隔。<br>' +
+                    '例：tcp,8080,192.168.0.50,80;udp,5353,192.168.0.50,53</div>' +
+                    '<div style="text-align:right;margin-top:6px"><button class="btn primary sm" data-act="neV6Save">保存并应用</button></div>' +
+                    ((v6.Available !== 1) ? alertBox('内核不支持 ip6tables NAT，规则无法下发。', 'warn') : '')
+            }) +
+            '</div>';
+    }
+
     function pageDhcp() {
         return run(function () {
             return get('api/dhcp/get').then(paintIf('dhcp', paintDhcp));
@@ -1850,7 +1969,7 @@
             card({
                 title: 'DHCP / 后台地址', sub: '修改本机热点网段的地址分配', icon: 'router', color: 'c-blue',
                 body:
-                    alertBox('修改后台地址后，<b>当前页面会立即失效</b>，需要用新地址重新打开面板。', 'warn') +
+                    alertBox('修改后<b>当前页面会失效</b>，请用新地址重开。', 'warn') +
                     field('后台地址', '<input type="text" id="dhIp" value="' + esc(d.Ip || '') + '" placeholder="192.168.0.1">') +
                     field('子网掩码', '<input type="text" id="dhMask" value="' + esc(d.Mask || '255.255.255.0') + '">') +
                     field('起始地址', '<input type="text" id="dhStart" value="' + esc(d.Start || '') + '" placeholder="192.168.0.100">') +
@@ -1884,21 +2003,58 @@
         wl = wl || {};
         var items = wl.Items || [], cur = String(wl.Current || '');
 
+        /* 当前壁纸预览：找到选中项的图片地址 */
+        var curItem = null;
+        for (var i = 0; i < items.length; i++) { if (String(items[i].id) === cur) { curItem = items[i]; break; } }
+        var previewUrl = curItem ? (BASE + 'api/wall/img&i=' + esc(curItem.id)) : '';
+        var previewName = curItem ? (curItem.name || esc(curItem.id)) : '默认背景';
+        var preview = '<div class="wall-preview">' +
+            (previewUrl
+                ? '<div class="wp-bg" style="background-image:url(' + previewUrl + ')"></div>' +
+                  '<div class="wp-fg" style="background-image:url(' + previewUrl + ')"></div>'
+                : '') +
+            '<div class="wp-veil"></div>' +
+            '<div class="wp-cap"><b>当前背景</b>' +
+            '<span class="wp-badge">' + previewName + '</span>' +
+            '<span class="wp-badge">' + (curItem ? '已应用壁纸' : '系统默认') + '</span>' +
+            '</div></div>';
+
+        var check = '<span class="wp-check"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg></span>';
         var walls = '<div class="wall' + (cur === '' ? ' on' : '') + '" data-wall="">' +
-            '<div class="none">默认背景</div><div class="wm">默认</div></div>' +
+            '<div class="none">默认背景</div>' + check +
+            '<div class="wm"><span>系统默认</span></div></div>' +
             items.map(function (w) {
+                var on = String(w.id) === cur;
                 var pre = w.preset ? '<span class="wp">预置</span>' : '';
                 var del = w.preset ? '' :
                     '<span class="del" data-act="wallDel" data-id="' + esc(w.id) + '">删除</span>';
-                return '<div class="wall' + (String(w.id) === cur ? ' on' : '') + '" data-wall="' + esc(w.id) + '">' +
-                    '<img src="' + BASE + 'api/wall/img&i=' + esc(w.id) + '" alt="">' +
+                return '<div class="wall' + (on ? ' on' : '') + '" data-wall="' + esc(w.id) + '">' +
+                    '<img src="' + BASE + 'api/wall/img&i=' + esc(w.id) + '" alt="">' + check +
                     '<div class="wm"><span>' + fmtBytes(w.size) + '</span>' + pre + del + '</div></div>';
             }).join('');
 
+        /* 主题做成双色渐变小圆球，选中带光环 */
         var themes = '<div class="wt-row">' + THEMES.map(function (th) {
+            var grad = 'linear-gradient(135deg,' + th[2] + ',' + (th[3] || th[2]) + ')';
             return '<button class="wt' + (themeNow === th[0] ? ' on' : '') + '" data-act="wallTheme" data-theme="' + th[0] + '">' +
-                '<i style="background:' + th[2] + '"></i><span>' + esc(th[1]) + '</span></button>';
+                '<i style="background:' + grad + '"></i><span>' + esc(th[1]) + '</span></button>';
         }).join('') + '</div>';
+
+        /* 透明度快捷档：范围滑块取值与芯片一一对应 */
+        var QUICK = [[30,'通透'],[50,'清爽'],[70,'均衡'],[88,'柔和'],[100,'纯净']];
+        var chips = QUICK.map(function (q) {
+            return '<button class="alpha-chip' + (alphaNow === q[0] ? ' on' : '') +
+                '" data-alpha="' + q[0] + '">' + q[1] + '</button>';
+        }).join('');
+
+        function secTitle(icon, text, hint) {
+            return '<div class="wsec-title">' +
+                '<svg viewBox="0 0 24 24">' + icon + '</svg>' + text +
+                (hint ? '<span class="wsec-hint">' + hint + '</span>' : '') + '</div>';
+        }
+        var ICON_IMG = '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>';
+        var ICON_PAL = '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/>';
+        var ICON_ALPHA = '<circle cx="12" cy="12" r="9"/><path d="M5 12h14"/>';
 
         $('#view').innerHTML =
             '<div class="grid">' +
@@ -1906,14 +2062,17 @@
                 title: '壁纸', sub: '上传图片作为全局背景（固定在最底层，不影响内容显示）', icon: 'image', color: 'c-blue',
                 right: '<button class="btn sm primary" data-act="wallUploadBtn">上传图片</button>' +
                     '<input type="file" id="wallFile" accept="image/*" style="display:none">',
-                body: '<div class="walls">' + walls + '</div>' +
-                    '<div style="margin-top:10px;font-size:var(--fs-md);color:#8a94a6">支持 jpg / png / gif / webp，单张不超过 3MB。点击图片即可应用；带「预置」标的是内置壁纸，不可删除。</div>' +
-                    '<div class="wt-label">界面配色（作用于整个界面的主色）</div>' + themes +
-                    '<div class="wt-label">内容卡透明度（数值越小越透，壁纸越明显）</div>' +
+                body: preview +
+                    secTitle(ICON_IMG, '背景图片', '点击应用') +
+                    '<div class="walls">' + walls + '</div>' +
+                    '<div style="margin-top:10px;font-size:var(--fs-md);color:#8a94a6">支持 jpg/png/gif/webp，≤3MB。预置壁纸不可删。</div>' +
+                    secTitle(ICON_PAL, '界面配色', '作用于整个界面的主色') + themes +
+                    secTitle(ICON_ALPHA, '内容卡透明度', '数值越小越透，壁纸越明显') +
                     '<div class="alpha-row">' +
                         '<input type="range" id="wallAlpha" min="0" max="100" step="1" value="' + alphaNow + '">' +
                         '<span class="alpha-val" id="wallAlphaVal">' + alphaNow + '%</span>' +
-                    '</div>'
+                    '</div>' +
+                    '<div class="alpha-quick">' + chips + '</div>'
             }) +
             '</div>';
     }
@@ -1999,16 +2158,10 @@
                 ['充电类型', esc(bt.ChargeType || '--')]
             ]) +
             '<div style="height:1px;background:#e6ebf2;margin:12px 0"></div>' +
-            /* 这里原来有一行灰色说明「电量降到左值恢复充电，充到右值停止；左右都填 0 表示不限制」。
-               它被塞进 .ctl 这个 flex 行里，被输入框和按钮挤到只剩几十像素宽 → 每行两个字的
-               竖排长条，反而比整个控件还高（手机实测占 ~330px）。说明文字改挂 input 的 title，
-               鼠标/长按能看到，平时不占高度。 */
-            field('充电区间 (%)', '<input type="number" id="battStart" min="0" max="99" step="1" placeholder="0" style="flex:1 1 52px" title="电量降到该值时恢复充电；填 0 表示不限制" value="' +
-                (Number(bt.ChgStart) || 0) + '">' +
-                '<span style="margin:0 4px;color:#8a94a6">~</span>' +
-                '<input type="number" id="battStop" min="1" max="100" step="1" placeholder="0" style="flex:1 1 52px" title="充到该值时停止充电；左右都填 0 表示不限制" value="' +
-                (Number(bt.ChgStop) || 0) + '">' +
-                '<button class="btn primary sm" data-act="battRange">保存</button>')
+            field('充电上限 (%)', '<input type="number" id="battMax" min="20" max="100" step="1" placeholder="100" style="flex:1 1 80px" title="充到该电量即停止充电、由 USB 直供电；跌到上限-5%恢复充电。100=不限制" value="' +
+                (Number(bt.ChgStop) || 100) + '">' +
+                '<button class="btn primary sm" data-act="battRange">保存</button>') +
+            '<div style="font-size:var(--fs-md);color:#8a94a6;margin-top:6px">默认 100（充满为止）；设为 80 则充到 80% 停充直供。</div>' 
         }) + '</div>';
     }
 
@@ -2125,6 +2278,66 @@
         }, function () {});
     }
 
+    /* ===== 广告名单更新进度对话框（复用 otaModal 的DOM/样式）===== */
+    var AD_TIMER = null;
+    function adProgressShow(pct, msg) {
+        var m = otaModal();
+        document.getElementById('otaModalTitle').textContent = '更新拦截名单';
+        var pg = document.getElementById('otaModalProgress');
+        pg.style.display = 'block';
+        var bar = document.getElementById('otaPctBar'), txt = document.getElementById('otaPctText');
+        if (!bar) {
+            pg.innerHTML = '<div style="display:flex;justify-content:space-between;margin-bottom:5px">' +
+                '<span id="adProgMsg">准备中…</span><span id="otaPctText">0%</span></div>' +
+                '<div style="height:8px;background:rgba(128,140,160,.25);border-radius:4px;overflow:hidden">' +
+                '<div id="otaPctBar" style="height:100%;width:0%;background:linear-gradient(90deg,var(--accent-2,#06b6d4),var(--accent,#3b82f6));' +
+                'border-radius:4px;transition:width .35s ease"></div></div>' +
+                '<div style="font-size:11px;color:#8a94a6;margin-top:6px">来源：anti-AD 公开名单</div>';
+        }
+        var bar2 = document.getElementById('otaPctBar'), txt2 = document.getElementById('otaPctText');
+        if (bar2) bar2.style.width = pct + '%';
+        if (txt2) txt2.textContent = pct + '%';
+        var msgEl = document.getElementById('adProgMsg');
+        if (msgEl) msgEl.textContent = msg || '';
+        document.getElementById('otaModalBtns').innerHTML = '';
+        document.getElementById('otaModal').style.display = 'flex';
+    }
+    function adProgressPoll() {
+        return get('api/netenhance/adprogress').then(function (st) {
+            st = st || {};
+            var pct = Number(st.pct) || 0;
+            adProgressShow(pct, st.msg || '');
+            if (st.state === 'running') {
+                if (!AD_TIMER) AD_TIMER = setInterval(adProgressPoll, 600);
+            } else {
+                if (AD_TIMER) { clearInterval(AD_TIMER); AD_TIMER = null; }
+                adProgressShow(100, st.msg || '');
+                var ok = st.state === 'success';
+                var box = document.getElementById('otaModalBtns');
+                box.innerHTML = '';
+                var btn = document.createElement('button');
+                btn.className = 'btn primary sm';
+                btn.textContent = '关闭';
+                btn.onclick = function () {
+                    otaCloseDialog();
+                    if (ok) { pageNetenh(); toast('拦截名单已更新', 'ok'); }
+                };
+                box.appendChild(btn);
+                if (!ok) toast('名单更新失败，已保留原名单', 'warn');
+            }
+        }, function () {
+            if (AD_TIMER) { clearInterval(AD_TIMER); AD_TIMER = null; }
+            otaCloseDialog();
+            toast('无法获取更新进度', 'warn');
+        });
+    }
+    function adProgressStart() {
+        if (AD_TIMER) { clearInterval(AD_TIMER); AD_TIMER = null; }
+        adProgressShow(0, '正在连接 anti-AD 源站…');
+        if (!AD_TIMER) AD_TIMER = setInterval(adProgressPoll, 600);
+        adProgressPoll();
+    }
+
     function otaPollStart() {
         OTA_SHOWN = 0; OTA_TARGET = 0;
         if (OTA_ANIM) { clearInterval(OTA_ANIM); OTA_ANIM = null; }
@@ -2217,11 +2430,11 @@
        键名与后端 /mnt/data/fyapp/wall/theme 里存的值、app.css 的 html[data-theme=...] 一一对应；
        blue 是默认，不设 data-theme（:root 里就是它）。 */
     var THEMES = [
-        ['blue',   '蓝色', '#2f6fe4'],
-        ['green',  '绿色', '#15803d'],
-        ['pink',   '粉色', '#f472b6'],
-        ['trendy', '新潮', '#7c3aed'],
-        ['geek',   '极客', '#0e7490']
+        ['blue',   '蓝色', '#2f6fe4', '#5b9dfb'],
+        ['green',  '绿色', '#15803d', '#22c55e'],
+        ['pink',   '粉色', '#ec4899', '#f9a8d4'],
+        ['trendy', '新潮', '#7c3aed', '#a78bfa'],
+        ['geek',   '极客', '#0e7490', '#22d3ee']
     ];
     var themeNow = 'blue';
     var alphaNow = 88;
@@ -2581,14 +2794,9 @@
                 break;
             case 'battRange':
                 run(function () {
-                    var a = Number($('#battStart').value);
-                    var b = Number($('#battStop').value);
-                    if (!(a >= 0 && a <= 99)) throw new Error('恢复充电电量范围 0~99%');
-                    if (!(b >= 0 && b <= 100)) throw new Error('停止充电电量范围 0~100%');
-                    /* 任一边填 0 视为关闭充电区间 */
-                    if (a === 0 || b === 0) { a = 0; b = 0; }
-                    else if (b <= a) throw new Error('停止电量必须大于恢复电量');
-                    return act('api/set/batt', { item: 'chgrange', start: a, stop: b }).then(function () {
+                    var m = Number($('#battMax').value);
+                    if (!(m >= 20 && m <= 100)) throw new Error('充电上限范围 20~100%');
+                    return act('api/set/batt', { item: 'chgmax', max: m }).then(function () {
                         return loadSys().then(paintSys);
                     });
                 });
@@ -2693,6 +2901,93 @@
                 break;
             case 'taskReload':
                 run(pageTask);
+                break;
+            case 'neDns':
+                var neMode = t.getAttribute('data-mode');
+                if (!neMode) break;
+                run(function () {
+                    return act('api/netenhance/dns', { mode: neMode }).then(function () {
+                        toast('DNS 模式已切换为' + (neMode === 'adblock' ? '广告拦截' : neMode === 'relay' ? 'DNS转发' : '系统直连'), 'ok');
+                        pageNetenh();
+                    });
+                });
+                break;
+            case 'neAdUpdate':
+                run(function () {
+                    return act('api/netenhance/adupdate', {}, true).then(function () {
+                        adProgressStart();
+                    });
+                });
+                break;
+            case 'neAdReset':
+                run(function () {
+                    return act('api/netenhance/adreset', {}, true).then(function () {
+                        toast('拦截计数已清零', 'ok'); pageNetenh();
+                    });
+                });
+                break;
+            case 'neDnsSave':
+                run(function () {
+                    var up = ($('#neUpstream') || {}).value || '';
+                    return get('api/netenhance/get').then(function (d) {
+                        return act('api/netenhance/dns', { mode: (d && d.Dns && d.Dns.Mode) || 'direct', upstream: up });
+                    }).then(function () { toast('上游 DNS 已保存', 'ok'); pageNetenh(); });
+                });
+                break;
+            case 'neV6':
+                var neEn = t.getAttribute('data-enable');
+                if (!neEn) break;
+                run(function () {
+                    return act('api/netenhance/v6', { enable: Number(neEn) }).then(function () {
+                        toast('IPv6 端口转发已' + (neEn === '1' ? '开启' : '关闭'), 'ok');
+                        pageNetenh();
+                    });
+                });
+                break;
+            case 'neV6Save':
+                run(function () {
+                    var rules = ($('#neV6Rules') || {}).value || '';
+                    return act('api/netenhance/v6', { enable: 1, rules: rules }).then(function () {
+                        toast('IPv6 转发规则已保存', 'ok'); pageNetenh();
+                    });
+                });
+                break;
+            case 'apnSelect':
+                var selId = t.getAttribute('data-id');
+                if (!selId) break;
+                run(function () {
+                    return act('api/apn/select', { id: Number(selId) }).then(function () {
+                        toast('已切换接入点，正在重新注册网络…', 'ok');
+                        setTimeout(function () { pageApn(); }, 2500);
+                    });
+                });
+                break;
+            case 'apnDelete':
+                var delId = t.getAttribute('data-id');
+                if (!delId) break;
+                run(function () {
+                    return act('api/apn/delete', { id: Number(delId) }).then(function () {
+                        toast('已删除接入点', 'ok'); pageApn();
+                    });
+                });
+                break;
+            case 'apnCreate':
+                run(function () {
+                    var slot = Number(($('#apnNewSlot') || {}).value || 2);
+                    var name = ($('#apnNewName') || {}).value || '';
+                    var apn = ($('#apnNewApn') || {}).value || '';
+                    var user = ($('#apnNewUser') || {}).value || '';
+                    var pass = ($('#apnNewPass') || {}).value || '';
+                    var auth = ($('#apnNewAuth') || {}).value || 'none';
+                    var proto = ($('#apnNewProto') || {}).value || 'IP';
+                    if (!apn.trim()) { toast('APN 不能为空', 'warn'); return; }
+                    return act('api/apn/create', {
+                        id: slot, name: name.trim() || apn.trim(), apn: apn.trim(),
+                        user: user, pass: pass, auth: auth, proto: proto
+                    }).then(function () {
+                        toast('接入点已创建，请在左侧选用', 'ok'); pageApn();
+                    });
+                });
                 break;
             case 'dhcpSave':
                 run(function () {
@@ -2899,6 +3194,24 @@
                 });
             });
         });
+ 
+
+        /* 透明度快捷档位芯片：点一下即应用并落盘 */
+        document.addEventListener('click', function (e) {
+            var chip = e.target.closest ? e.target.closest('.alpha-chip') : null;
+            if (!chip) return;
+            var pct = Math.round(Number(chip.getAttribute('data-alpha')));
+            if (!(pct >= 0 && pct <= 100)) return;
+            applyCardAlpha(pct);
+            var all = document.querySelectorAll('.alpha-chip');
+            for (var i = 0; i < all.length; i++) all[i].classList.remove('on');
+            chip.classList.add('on');
+            run(function () {
+                return act('api/wall/alpha', { alpha: pct }, true).then(function (d) {
+                    toast((d && d.msg) || ('内容卡透明度已设为 ' + pct + '%'), 'ok');
+                });
+            });
+        });
     }
 
     /* ==================== 时钟 / 轮询 ==================== */
@@ -2923,12 +3236,14 @@
     var PAGE_SRC = {
         home:  ['api/get/state', 'api/get/sys', 'api/wifi/info', 'api/get/network'],
         sim:   ['api/get/state', 'api/get/sim', 'api/get/network'],
+        apn:  ['api/apn/get'],
         lock:  ['api/get/state', 'api/get/network'],
         wifi:  ['api/get/state', 'api/wifi/info'],
         mac:   ['api/get/state'],
         flow:  ['api/get/state', 'api/get/sys'],
         task:  ['api/get/state'],
         dhcp:  ['api/get/state'],
+        netenh: ['api/netenhance/get'],
         wall:  ['api/get/state'],
         debug: ['api/get/state', 'api/get/sim'],
         sys:   ['api/get/state', 'api/get/sys']
