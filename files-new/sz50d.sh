@@ -23,7 +23,7 @@ export FYAPP_HOME
 . "$FYAPP_HOME/lib/common.sh"
 
 # 加载我方模块函数（hotspot_ensure 绝不调用，只取查询函数）
-for m in hotspot state led clients web net; do
+for m in hotspot state led clients web net perfmode; do
     [ -f "$FYAPP_LIB/$m.sh" ] && . "$FYAPP_LIB/$m.sh"
 done
 
@@ -230,6 +230,12 @@ _clear_qos
 _tick=0
 while true; do
     _tick=$((_tick + 1))
+
+    # 性能模式开机回放：驱动/hostapd 稳定后(30s)才应用，避免重载与开机加载竞态。
+    #   perf_mode_boot_restore 内部有 /tmp 标记，每次开机只执行一次。
+    if [ $((_tick % 6)) -eq 0 ]; then
+        command -v perf_mode_boot_restore >/dev/null 2>&1 && perf_mode_boot_restore
+    fi
 
     # 网模回放：开机早期 ofono 未就绪会失败，每 30s 重试直到成功（成功后不再动，
     # 不干扰用户手动切换——用户切换会更新 conf，值一致时 _netmode_restore 直接返回 0）
