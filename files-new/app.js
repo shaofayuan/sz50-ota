@@ -1906,6 +1906,7 @@
             '<div style="color:#8a94a6;font-size:12px;line-height:1.6;margin:2px 0 0">' +
             '当前：' + esc(MODE_LABEL[pm.Mode] || pm.Mode) + ' · CPU ' + esc(pm.Governor || '--') +
             '<br>切换即时生效、不断网；「深度应用功率表」会重载驱动、中断约 10 秒。' +
+            '<br>注：面板信号强度是下行接收值，由基站与环境决定，不随本机模式变化。' +
             '</div>' + deepBtn;
     }
 
