@@ -1,8 +1,8 @@
 {
-  "version": "1.5.35",
+  "version": "1.5.36",
   "platform": "new",
   "released": "2026-12-15",
-  "note": "APN多接入点/充电上限/信号源统一/网络缓存修复/内存CPU优化/壁纸与流体云UI/文字简化/侧边栏重排",
+  "note": "网络增强适配WiFi5老机(DNS转发/广告拦截/IPv6端口转发)",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "0491a151f6535facb58b72952970a95a994f9508956d4d9738c6297997747eaa"
+      "sha256": "8a2e8a1af623dcb90ef17ace6835d3171ba80cbd7fe9b28827c666bbf0611d31"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
