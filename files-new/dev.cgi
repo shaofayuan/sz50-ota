@@ -4066,7 +4066,12 @@ if [ "$CGI_MODE" = 1 ]; then
     date +%s > "$REQ_STAMP" 2>/dev/null
 fi
 
+# 性能模式 API（独立片段，避免主文件转义问题）
+[ -f "$(dirname "$0")/perfmode_api.inc" ] && . "$(dirname "$0")/perfmode_api.inc"
+
 case "$QUERY_STRING" in
+    *p=api/get/perfmode*)        api_get_perfmode ;;
+    *p=api/set/perfmode*)        api_set_perfmode ;;
     *p=api/get/sysinfo*)         api_sysinfo ;;
     *p=api/get/network*)         api_network ;;
     *p=api/update/check*)        api_update_check ;;
