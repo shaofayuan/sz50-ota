@@ -604,14 +604,7 @@
 
     function loadState() { return get('api/get/state').then(function (d) { S.state = d; }); }
     function loadSys() {
-        return get('api/get/sys').then(function (d) {
-            S.sys = d;
-            // 性能模式仅新机支持；老机无此接口，失败则卡片隐藏。
-            // ★ api() 已 return j.Data，这里 pm 就是 Data 本身，勿再取 pm.Data（2026-12-15 bug）。
-            return get('api/get/perfmode').then(function (pm) {
-                if (pm && pm.Mode) S.perfMode = pm;
-            }).catch(function () {});
-        });
+        return get('api/get/sys').then(function (d) { S.sys = d; });
     }
     function loadSim() { return get('api/get/sim').then(function (d) { S.sim = d; }); }
     function loadNet() { return get('api/get/network').then(function (d) { S.net = d; }); }
@@ -1890,31 +1883,11 @@
         });
     }
 
-    /* 性能模式内联段：嵌在电池管理卡片内（同为功耗主题）。
-       仅新机有 perfMode 数据时渲染；即时层不断网，深度层重载功率表断网10s。 */
-    function perfModeInline(pm) {
-        if (!pm || !pm.Mode) return '';
-        var MODE_LABEL = { performance: '性能', balanced: '均衡', powersave: '省电' };
-        var btns = ['performance', 'balanced', 'powersave'].map(function (m) {
-            return '<button class="band' + (pm.Mode === m ? ' on' : '') +
-                '" data-act="perfmode" data-mode="' + m + '">' + MODE_LABEL[m] + '</button>';
-        }).join('');
-        var deepBtn = '<button class="btn sm" style="margin-top:8px" data-act="perfmode" data-mode="' +
-            esc(pm.Mode) + '" data-deep="1" title="写入逐速率功率表并重载WiFi驱动，热点中断约10秒">深度应用功率表</button>';
-        return '<div style="height:1px;background:#e6ebf2;margin:12px 0"></div>' +
-            field('性能模式', '<div style="display:flex;gap:8px;flex-wrap:wrap">' + btns + '</div>') +
-            '<div style="color:#8a94a6;font-size:12px;line-height:1.6;margin:2px 0 0">' +
-            '当前：' + esc(MODE_LABEL[pm.Mode] || pm.Mode) + ' · CPU ' + esc(pm.Governor || '--') +
-            '<br>切换即时生效、不断网；「深度应用功率表」会重载驱动、中断约 10 秒。' +
-            '<br>注：面板信号强度是下行接收值，由基站与环境决定，不随本机模式变化。' +
-            '</div>' + deepBtn;
-    }
-
     /* 电池管理卡片。数据取自 api/get/sys 的 Battery 段（dev.cgi 实时读 sysfs）。
        充电判据以后端的 Status 为准——它取的是充电 IC sgm4154x-charger/status，
        内核 battery/status 在本机不可信（插着快充仍报 "Not charging"）。
        电流后端已按「充电为负、放电为正」统一过符号，这里直接显示。 */
-    function battCard(bt, pm) {
+    function battCard(bt) {
         if (!bt) return '';
         var cap = Number(bt.Capacity) || 0;
         var st = String(bt.Status || '');
@@ -1946,8 +1919,7 @@
                 '<span style="margin:0 4px;color:#8a94a6">~</span>' +
                 '<input type="number" id="battStop" min="1" max="100" step="1" placeholder="0" style="flex:1 1 52px" title="充到该值时停止充电；左右都填 0 表示不限制" value="' +
                 (Number(bt.ChgStop) || 0) + '">' +
-                '<button class="btn primary sm" data-act="battRange">保存</button>') +
-            perfModeInline(pm)
+                '<button class="btn primary sm" data-act="battRange">保存</button>')
         }) + '</div>';
     }
 
@@ -2077,8 +2049,7 @@
             title: '云端更新', sub: '在线升级固件', icon: 'cloud', color: 'c-teal', grad: 'g-teal',
             body: '<button class="btn primary sm" data-act="otaCheck">检查更新</button>'
         });
-        /* 性能模式已并入电池管理卡片（同为功耗主题），见 battCard(bt, pm) */
-        var battCardHTML = battCard(sys.Battery, S.perfMode);
+        var battCardHTML = battCard(sys.Battery);
         $('#view').innerHTML =
             '<div class="grid g3">' +
             card({
@@ -2517,24 +2488,6 @@
                        是切换即生效，不在这批里。 */
                     return act('api/wifi/setall', { ssid: ssid, pass: pass, channel: ch })
                         .then(afterAction(pageWifi));
-                });
-                break;
-            case 'perfmode':
-                // ★ 事件分发变量是 t（closest 找到的按钮），不是 ev.target（可能是子元素）
-                var pmMode = t.getAttribute('data-mode');
-                if (!pmMode) break;
-                var pmDeep = t.getAttribute('data-deep') === '1';
-                run(function () {
-                    var payload = { mode: pmMode };
-                    if (pmDeep) payload.deep = true;
-                    return act('api/set/perfmode', payload).then(function () {
-                        var label = pmMode === 'performance' ? '性能' : pmMode === 'powersave' ? '省电' : '均衡';
-                        toast('已切换为' + label + '模式' + (pmDeep ? '，WiFi 重连中' : '（即时生效）'), 'ok');
-                        /* 深度层重载需约 12s；即时层 1s 刷新即可 */
-                        setTimeout(function () {
-                            loadSys().then(function () { paintIf('sys', paintSys); });
-                        }, pmDeep ? 14000 : 1000);
-                    });
                 });
                 break;
             case 'battRange':
