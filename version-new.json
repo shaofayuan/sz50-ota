@@ -1,13 +1,13 @@
 {
   "version": "1.5.36",
   "platform": "new",
-  "released": "2026-12-15",
-  "note": "全功能适配：APN多接入点/充电上限/网络缓存修复/信号源统一/壁纸页重构/流体云提示/侧边栏重排/内存CPU优化",
+  "released": "2026-12-16",
+  "note": "最终同步:全部修复",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "04745dc3f9b5cc19fce537f2646874e4393b596bb7dc1349af4592b9dc64f97c"
+      "sha256": "6064c91c1124df47c661cadae0899d171dff06fbd2590ecc9d8d5d494582e97f"
     },
     {
       "path": "/srv/www/app.css",
@@ -22,17 +22,12 @@
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "98389ce0dda2c7e3e00abb4ee8e04a28272a2bb184262bfe2fea8f4cadce0add"
-    },
-    {
-      "path": "/home/root/fyapp/ota.sh",
-      "url": "files-new/ota.sh",
-      "sha256": "2ebecb974eff72ae3e8cd1d95695e586d52cf944af1b8f79af472b6182c0ab67"
+      "sha256": "a2d80b52fe9774ed548ef92b95b42ec33ffabee5b9a001ab71b8421ad884b9e6"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files-new/state.sh",
-      "sha256": "a0611d00e58ccda7ed1c798d12f1b5e3e8852776d4313374ec81c4795be272dd"
+      "sha256": "e14341c485b61fb04c84edc5b8427e7fc1ad9e08631c61d0917263871bf84f16"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -42,12 +37,12 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files-new/net.sh",
-      "sha256": "263f45784e0b84a7c0bff552847d11e92cb95d3fbe30c8a242aab046868bc11f"
+      "sha256": "7e9260bac4df0af02fa79a11e798d26880160024dc60ca73cfa221043dcbe873"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
       "url": "files-new/netenhance.sh",
-      "sha256": "a8d5b87fd9fb41838a5272b6fbfb8ce9b7a64b1cae95d6dc15af3726b64c3b18"
+      "sha256": "319e4508851d944621aca48fa4cc9b7538750efb17bc28efa469d5bd21846a94"
     },
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -57,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "f17f369110939882783e9bb44fe640b6662f13386502af4f9c2d33ea520b32cb"
+      "sha256": "093f6679a9efe398d8d6024f8a90f2c56a07f7452175a4d54c68d36889eed19f"
     },
     {
       "path": "/mnt/data/netenhance/bin/dnsmasq",
@@ -98,6 +93,11 @@
       "path": "/mnt/data/netenhance/lib/libnfnetlink.so.0.2.0",
       "url": "files-new/libnfnetlink.so.0.2.0",
       "sha256": "872eaa3a864f0148a9074c4cf9000a4911ae99938e2dd8d621fc54d69f8a4b4e"
+    },
+    {
+      "path": "/home/root/fyapp/ota.sh",
+      "url": "files-new/ota.sh",
+      "sha256": "d0041aaeb8b44b0dca7ac20a0f86d5e8bfb3f057ab3220304369e9cfdd721c3e"
     }
   ]
 }
