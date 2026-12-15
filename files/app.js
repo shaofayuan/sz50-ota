@@ -104,6 +104,51 @@
     /* 保存类操作后置 true：下一次 #view 重画强制整块替换（见 afterAction）。 */
     var HARD_RENDER = false;
 
+    /* ==== CPU 实时曲线（系统监控页）====
+       CPU_HISTORY 全局保存最近 N 个采样，页面重绘不丢数据。
+       数据来自 api/get/cpu（每秒一拉，后端独立采样无缓存）。 */
+    var CPU_HISTORY = [];
+    var CPU_MAX = 40;
+    function cpuPush(v) {
+        if (!isFinite(v)) return;
+        v = Math.max(0, Math.min(100, v));
+        CPU_HISTORY.push(v);
+        if (CPU_HISTORY.length > CPU_MAX) CPU_HISTORY.shift();
+        cpuDraw();
+    }
+    function cpuSvg() {
+        var W = 600, H = 92, pad = 4;
+        var n = CPU_HISTORY.length;
+        var pts = [];
+        for (var i = 0; i < n; i++) {
+            var x = n === 1 ? W : (i / (n - 1)) * W;
+            var y = H - pad - (CPU_HISTORY[i] / 100) * (H - 2 * pad);
+            pts.push(x.toFixed(1) + ',' + y.toFixed(1));
+        }
+        var grid = '';
+        for (var g = 1; g <= 3; g++) {
+            var gy = (H / 4) * g;
+            grid += '<line class="grid" x1="0" y1="' + gy + '" x2="' + W + '" y2="' + gy + '"/>';
+        }
+        var line = pts.length > 1 ? '<polyline class="line" points="' + pts.join(' ') + '"/>' : '';
+        var area = pts.length > 1
+            ? '<polygon class="area" points="0,' + H + ' ' + pts.join(' ') + ' ' + W + ',' + H + '"/>' : '';
+        var dot = pts.length ? (function(){ var q=pts[pts.length-1].split(','); 
+            return '<circle class="dot" cx="'+q[0]+'" cy="'+q[1]+'" r="3"/>'; })() : '';
+        return '<svg class="cpu-chart" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' +
+            '<defs><linearGradient id="cpuGrad" x1="0" y1="0" x2="0" y2="1">' +
+            '<stop offset="0%" stop-color="#fbbf24" stop-opacity=".35"/>' +
+            '<stop offset="100%" stop-color="#fbbf24" stop-opacity="0"/></linearGradient></defs>' +
+            grid + area + line + dot + '</svg>';
+    }
+    function cpuDraw() {
+        var box = document.getElementById('cpuChart');
+        if (!box) return;
+        box.innerHTML = cpuSvg();
+        var lb = document.getElementById('cpuNow');
+        if (lb && CPU_HISTORY.length) lb.textContent = Math.round(CPU_HISTORY[CPU_HISTORY.length-1]) + '%';
+    }
+
     /* 这些页面上有「用户填了但还没提交」的控件（输入框、下拉、频段勾选方块）。
        后台刷新回来触发重绘会把它们冲掉：锁定页实测每约 5 秒被清一次勾选，
        表现就是「勾好频段、还没点锁定，方块自己就灭了」，也就是用户说的
@@ -867,9 +912,10 @@
                 '<div class="row"><span>缓存占用</span><span class="v">' + fmtMB(mc) + '</span></div>' +
                 '</div></div>' +
                 '<div style="margin-top:10px">' +
-                '<div class="field" style="padding-bottom:6px"><label style="width:auto;font-weight:600;color:#46536a">⚡ CPU 占用率</label>' +
-                '<div class="ctl" style="justify-content:flex-end"><b class="t-orange">' + cpu + '%</b></div></div>' +
-                '<div class="bar"><i style="width:' + Math.min(100, cpu) + '%"></i><span>' + cpu + '%</span></div>' +
+                '<div class="field" style="padding-bottom:6px"><label style="width:auto;font-weight:600;color:#46536a">⚡ CPU 占用率（实时）</label>' +
+                '<div class="ctl" style="justify-content:flex-end"><b class="t-orange" id="cpuNow">' + cpu + '%</b></div></div>' +
+                '<div id="cpuChart">' + cpuSvg() + '</div>' +
+                '<div class="cpu-legend"><span>40 秒前</span><span>现在</span></div>' +
                 '</div>'
         });
 
@@ -1879,7 +1925,10 @@
 
     function pageSys() {
         return run(function () {
-            return loadSys().catch(function () {}).then(paintIf('sys', paintSys));
+            return loadSys().catch(function () {}).then(function () {
+                if (!CPU_HISTORY.length) cpuPush(Number((S.sys || {}).CpuPercent) || 0);
+                paintIf('sys', paintSys);
+            });
         });
     }
 
@@ -2957,7 +3006,12 @@
            network，本机 2 个核被这些后台请求长期占着，用户点控件就要排队。
            另一条保留的优化：页面不可见时（切后台标签、锁屏、浏览器切走）一个请求都不发，
            回前台立刻补一次——面板多数时间是丢在后台没人看，那些请求纯属白烧电。 */
-        setInterval(function () { tickPage(); statsTick(); }, 1000);
+        setInterval(function () {
+            tickPage(); statsTick();
+            if (current === 'sys' && !document.hidden) {
+                api('api/get/cpu').then(function (d) { cpuPush(d && d.Cpu); }, function () {});
+            }
+        }, 1000);
         document.addEventListener('visibilitychange', function () {
             if (!document.hidden) { tickPage(); statsTick(true); }
         });
