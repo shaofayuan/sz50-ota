@@ -1,0 +1,256 @@
+#!/bin/sh
+# 上网共享保障
+#
+# 背景：厂商 fyapp 会创建 DROP_CHAINS，把热点网段的转发流量整段丢弃：
+#   Chain DROP_CHAINS
+#   DROP  all  --  0.0.0.0/0        <热点网段>
+#   DROP  all  --  <热点网段>       0.0.0.0/0
+# 结果：客户端连上热点能拿到 IP，但所有数据包在 FORWARD 链被丢，表现为"连上没网"。
+# 本模块把 ACCEPT 规则持续压在 DROP_CHAINS 之前，并保证 NAT 与转发开关正常。
+# iptables 规则不持久化，因此必须由守护进程周期性巡检。
+
+net_ensure() {
+    _tif=$(tether_if)
+
+    # 热点桥尚未就绪时不动作：此时网段会退化成 /16，插进去的是基于错误值的规则
+    if ! ip link show "$_tif" >/dev/null 2>&1; then
+        return 0
+    fi
+
+    _net=$(ip route show dev "$_tif" scope link 2>/dev/null | awk '$1 ~ /\// {print $1; exit}')
+    if [ -z "$_net" ]; then
+        return 0
+    fi
+
+    _uif=$(uplink_if)
+
+    # 1) 转发开关
+    if [ "$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null)" != "1" ]; then
+        echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null
+        logw "ip_forward 未开启，已置 1"
+    fi
+
+    # 2) FORWARD 放行（幂等；插到链头以压过 DROP_CHAINS）
+    if ! iptables -C FORWARD -s "$_net" -j ACCEPT 2>/dev/null; then
+        if iptables -I FORWARD 1 -s "$_net" -j ACCEPT 2>/dev/null; then
+            logi "已插入 FORWARD 放行: -s $_net"
+        else
+            loge "插入 FORWARD 放行失败: -s $_net"
+        fi
+    fi
+
+    if ! iptables -C FORWARD -d "$_net" -j ACCEPT 2>/dev/null; then
+        if iptables -I FORWARD 1 -d "$_net" -j ACCEPT 2>/dev/null; then
+            logi "已插入 FORWARD 放行: -d $_net"
+        else
+            loge "插入 FORWARD 放行失败: -d $_net"
+        fi
+    fi
+
+    # 3) NAT：热点网段经上行接口做 MASQUERADE
+    if [ -z "$_uif" ]; then
+        # 无上行(未插卡/未拨号/未注册)常常是常态, 每轮(约7s)都记会刷屏淹掉真告警,
+        # 改成"状态变化时只记一次": 首次出现记 WARN, 恢复后清标记以便下次再记.
+        if [ ! -f /tmp/fyapp_nouplink ]; then
+            logw "未找到上行接口(未插卡/未注册网络?), 跳过 NAT 检查; 恢复前不再重复记录"
+            : > /tmp/fyapp_nouplink 2>/dev/null
+        fi
+        return 0
+    fi
+    rm -f /tmp/fyapp_nouplink 2>/dev/null
+
+    if ! iptables -t nat -C POSTROUTING -s "$_net" -o "$_uif" -j MASQUERADE 2>/dev/null; then
+        if iptables -t nat -A POSTROUTING -s "$_net" -o "$_uif" -j MASQUERADE 2>/dev/null; then
+            logi "已补充 MASQUERADE: $_net -> $_uif"
+        else
+            loge "补充 MASQUERADE 失败: $_net -> $_uif"
+        fi
+    fi
+}
+
+# ---------------- 达量断网 ----------------
+# 面板「流量管理」里设的上限写在 /webui/traffic.ini 的 liuliang=<GB>（0 或空=不限量）。
+# 达到上限时切的是「热点客户端的转发」（FORWARD 链上在放行规则之前插一条 -s <网段> -j DROP），
+# 而不是关掉上行或热点 —— 这样后台页面仍然可达，用户还能改大限额把自己放出来。
+NG_MARK=/tmp/fyapp_ng_blocked
+
+# 当月已用字节（rx+tx），取不到时返回 0
+#
+# 优先用守护进程每 10s 落盘的 /tmp/fyapp_state.json 里的 rx_month/tx_month，
+# 与面板「流量管理」页显示的是同一个数（state.sh 的 state_traffic：vnstat 月值 +
+# 不足 5 分钟的实时增量）。
+# 不要直接读 vnstat：它是 5 分钟粒度（vnstatd 每 5 分钟才落一行），只读它会让
+# 「达量断网」比面板显示的数字最多晚 5 分钟才触发（面板已超限、网却没断）。
+# 该文件缺失或还没采到（如刚开机 fyapp_once 里 net_traffic_guard 排在 state_collect 之前）时，
+# 退回原来的 vnstat 直接读法，保证判断不落空。
+net_month_bytes() {
+    if [ -f /tmp/fyapp_state.json ]; then
+        _mr=$(sed -n 's/^[[:space:]]*"rx_month":[[:space:]]*\([0-9][0-9]*\).*/\1/p' /tmp/fyapp_state.json 2>/dev/null | head -n 1)
+        _mt=$(sed -n 's/^[[:space:]]*"tx_month":[[:space:]]*\([0-9][0-9]*\).*/\1/p' /tmp/fyapp_state.json 2>/dev/null | head -n 1)
+        case "$_mr" in ''|*[!0-9]*) _mr= ;; esac
+        case "$_mt" in ''|*[!0-9]*) _mt= ;; esac
+        if [ -n "$_mr" ] && [ -n "$_mt" ]; then
+            echo $((_mr + _mt))
+            return 0
+        fi
+    fi
+
+    [ -x /webui/vnstat ] || { echo 0; return 0; }
+    _nif=$(uplink_if)
+    [ -n "$_nif" ] || { echo 0; return 0; }
+    _nmon=$(date +%Y-%m)
+    _nv=$( (cd /webui 2>/dev/null && ./vnstat -i "$_nif" 2>/dev/null) | awk -v pat="^$_nmon\$" '
+        { gsub(/\|/, "") }
+        $1 ~ pat {
+            v1 = $2 + 0; u1 = $3; v2 = $4 + 0; u2 = $5;
+            m1 = 1; m2 = 1;
+            if (u1 == "KiB") m1 = 1024; else if (u1 == "MiB") m1 = 1048576;
+            else if (u1 == "GiB") m1 = 1073741824; else if (u1 == "TiB") m1 = 1099511627776;
+            if (u2 == "KiB") m2 = 1024; else if (u2 == "MiB") m2 = 1048576;
+            else if (u2 == "GiB") m2 = 1073741824; else if (u2 == "TiB") m2 = 1099511627776;
+            printf "%.0f", v1 * m1 + v2 * m2;
+            exit
+        }')
+    [ -n "$_nv" ] || _nv=0
+    echo "$_nv"
+}
+
+# 解除断网（面板「恢复连接」/ 调大限额后自动调用）
+net_traffic_unblock() {
+    _m=$(cat "$NG_MARK" 2>/dev/null)
+    [ -n "$_m" ] || _m=$(tether_cidr)
+    _n=0
+    while iptables -C FORWARD -s "$_m" -j DROP 2>/dev/null; do
+        iptables -D FORWARD -s "$_m" -j DROP 2>/dev/null || break
+        _n=$((_n + 1))
+    done
+    rm -f "$NG_MARK"
+    [ "$_n" -gt 0 ] && logi "已解除达量断网（移除 $_n 条 DROP）"
+    return 0
+}
+
+# vnstatd 保活。
+# 流量统计（面板的今日/当月流量、以及达量断网判据 net_month_bytes）全靠 vnstat，
+# 而 vnstat 读的是 vnstatd 维护的 /var/lib/vnstat/vnstat.db。
+# 原厂只有 cgi_traffic.sh 会在自己跑的时候顺手唤起它；换成 dev.cgi + fyapp 守护进程后
+# 没人管这件事了 —— 实测 DB 根本不存在、vnstatd 也没在跑，流量永远显示 0
+# （面板「统计服务」那格还硬编码写着"运行中"，是假的）。
+# 这里每拍查一次，缺了就补起来，顺带覆盖重启后 DB 丢失的情况。
+vnstatd_ensure() {
+    [ -x /webui/vnstatd ] || return 0
+    # 注意：本机 busybox 没编 pgrep（旧脚本 cgi_traffic.sh 里用了，实测 command not found），
+    # 只能用 ps + grep；模式写成 [v]nstatd 避免匹配到 grep 自己。
+    ps 2>/dev/null | grep -q '[v]nstatd' && return 0
+    (cd /webui 2>/dev/null && ./vnstatd -d >/dev/null 2>&1)
+    logi "vnstatd 未运行，已唤起"
+    return 0
+}
+
+# ---------------- 充电参数重放 ----------------
+# 面板改的充电参数写的是 sysfs（sgm4154x-charger/*），重启就回默认值。
+# 用户设定存在 fyapp.conf（batt_ichg，单位 mA），这里每拍对一次账：
+# 与当前值不一致才写回。conf 里没有该项就不动，免得覆盖驱动/硬件的默认值。
+# （输入电流限制 iinlim 一项已删除：BSP 设计值由驱动决定，面板不再提供设置。）
+BATT_CHG_DIR=/sys/class/power_supply/sgm4154x-charger
+# ★ 2026-12-12: battery/capacity 实测冻结死值（真87%恒报19%），
+#   充电阈值控制必须用活的电量计 fgu，否则"充到80%停"永远不触发。
+BATT_CAP_NODE=/sys/class/power_supply/sc27xx-fgu/capacity
+
+batt_ensure() {
+    batt_range_ensure
+}
+
+# 充电上限（2026-12-15 简化）：只设 batt_chg_max（默认100）。
+# 达到上限 → 写 constant_charge_current=0 停充（USB 直供电）；
+# 跌到上限-5% → 恢复充电（滞回）。上限=100 不限制。
+BATT_MAX_HYST=5
+batt_range_ensure() {
+    _node="$BATT_CHG_DIR/constant_charge_current"
+    _max=$(conf_get batt_chg_max)
+    case "$_max" in ''|*[!0-9]*) _max=100 ;; esac
+    [ "$_max" -ge 20 ] 2>/dev/null && [ "$_max" -le 100 ] 2>/dev/null || _max=100
+    if [ "$_max" -ge 100 ]; then
+        # ★ 从"停充态(电流0)"恢复时，batt_apply_one 因无 batt_ichg 配置会跳过 →
+        #   必须显式写回驱动默认 960mA，否则永远停在0（直供电不充电）
+        _cur0=$(cat "$_node" 2>/dev/null | tr -d '
+')
+        if [ "$_cur0" = "0" ]; then
+            printf '960000' > "$_node" 2>/dev/null
+            logi "充电上限：已恢复默认充电电流 960mA"
+        else
+            batt_apply_one batt_ichg "$_node" 100 960
+        fi
+        return 0
+    fi
+    [ -w "$_node" ] || return 0
+    _cap=$(cat "$BATT_CAP_NODE" 2>/dev/null | tr -d '\r\n')
+    case "$_cap" in ''|*[!0-9]*) return 0 ;; esac
+    _cur=$(cat "$_node" 2>/dev/null | tr -d '\r\n')
+    case "$_cur" in ''|*[!0-9]*) return 0 ;; esac
+    _resume=$((_max - BATT_MAX_HYST)); [ "$_resume" -lt 5 ] && _resume=5
+    if [ "$_cap" -ge "$_max" ]; then
+        [ "$_cur" -eq 0 ] && return 0
+        printf '0' > "$_node" 2>/dev/null
+        logi "充电上限：电量 ${_cap}% 已达上限 ${_max}%，停止充电(直供电)"
+    elif [ "$_cap" -le "$_resume" ]; then
+        _w=$(conf_get batt_ichg)
+        case "$_w" in ''|*[!0-9]*) _w=960 ;; esac   # 未设充电电流→保持驱动默认960mA,不降速
+        { [ "$_w" -ge 100 ] && [ "$_w" -le 960 ]; } || _w=960
+        _want=$((_w * 1000))
+        [ "$_cur" -eq "$_want" ] && return 0
+        printf '%s' "$_want" > "$_node" 2>/dev/null
+        logi "充电上限：电量 ${_cap}% 已降到 ${_resume}%，恢复充电 ${_w}mA"
+    fi
+    return 0
+}
+
+# $1=conf 键  $2=sysfs 节点  $3=下限mA  $4=上限mA
+batt_apply_one() {
+    _w=$(conf_get "$1")
+    case "$_w" in ''|*[!0-9]*) return 0 ;; esac
+    { [ "$_w" -ge "$3" ] && [ "$_w" -le "$4" ]; } || return 0
+    [ -w "$2" ] || return 0
+    _cur=$(cat "$2" 2>/dev/null | tr -d '\r\n')
+    case "$_cur" in ''|*[!0-9-]*) return 0 ;; esac
+    _want=$((_w * 1000))
+    # 已经一致（或在寄存器量化误差 5% 内）就不写，免得每拍都去动充电寄存器
+    _d=$((_cur - _want)); [ "$_d" -lt 0 ] && _d=$((0 - _d))
+    [ "$_d" -le $((_want / 20)) ] && return 0
+    printf '%s' "$_want" > "$2" 2>/dev/null
+    logi "重放充电参数 $1=$_w mA"
+    return 0
+}
+
+net_traffic_guard() {
+    _limit=$(sed -n 's/^liuliang=//p' /webui/traffic.ini 2>/dev/null | tail -n 1 | tr -dc '0-9.')
+    case "$_limit" in ''|0|0.0) net_traffic_unblock; return 0 ;; esac
+
+    _tif=$(tether_if)
+    _net=$(ip route show dev "$_tif" scope link 2>/dev/null | awk '$1 ~ /\// {print $1; exit}')
+    [ -n "$_net" ] || return 0
+
+    _cap=$(awk -v g="$_limit" 'BEGIN{printf "%.0f", g * 1073741824}')
+    [ -n "$_cap" ] || return 0
+    _used=$(net_month_bytes)
+
+    if [ "$_used" -ge "$_cap" ] 2>/dev/null; then
+        if [ "$(cat "$NG_MARK" 2>/dev/null)" != "$_net" ]; then
+            iptables -I FORWARD 1 -s "$_net" -j DROP 2>/dev/null
+            printf '%s' "$_net" > "$NG_MARK" 2>/dev/null
+            logw "当月流量 ${_used}B 已达上限 ${_limit}GB，已切断 $_net 转发"
+        fi
+    else
+        net_traffic_unblock
+    fi
+    return 0
+}
+
+# 打印当前转发相关规则，供 status / 调试使用
+net_report() {
+    echo "上行接口: $(uplink_if)"
+    echo "热点接口: $(tether_if)  网段: $(tether_cidr)"
+    echo "--- FORWARD ---"
+    iptables -L FORWARD -n -v --line-numbers 2>/dev/null | head -n 12
+    echo "--- nat POSTROUTING ---"
+    iptables -t nat -L POSTROUTING -n -v 2>/dev/null | head -n 8
+}
