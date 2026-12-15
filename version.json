@@ -2,7 +2,7 @@
   "version": "1.5.36",
   "platform": "",
   "released": "2026-12-15",
-  "note": "网络增强适配WiFi5老机(DNS转发/广告拦截/IPv6端口转发)",
+  "note": "全功能适配：APN多接入点/充电上限/网络缓存修复/信号源统一/壁纸页重构/流体云提示/侧边栏重排/内存CPU优化",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -78,6 +78,11 @@
       "path": "/mnt/data/netenhance/lib/libnfnetlink.so.0.2.0",
       "url": "files/ne_libnfnetlink.so",
       "sha256": "872eaa3a864f0148a9074c4cf9000a4911ae99938e2dd8d621fc54d69f8a4b4e"
+    },
+    {
+      "path": "/home/root/fyapp/lib/net.sh",
+      "url": "files/net.sh",
+      "sha256": "269c6847ce676f34bd53881f73025ecdf1d640aeb9a2fc35496d912d83600d8a"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
