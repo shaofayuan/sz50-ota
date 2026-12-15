@@ -737,6 +737,15 @@
         var dbm = (scR != null && scR !== undefined) ? numOr(scR) : r4Net;
         if (dbm == null || dbm === '') dbm = sig.dbm !== '' && sig.dbm != null ? sig.dbm : (net.Signal && net.Signal.Dbm);
         var pct = sig.percent !== '' && sig.percent != null ? sig.percent : (net.Signal && net.Signal.Percent);
+        /* ★ 2026-12-16：无网络(未注册)时 modem 的 CESQ/CSQ 是残值(实测 CEREG=2,0 仍报 -113)，
+           顶部不该显示。判据与网络信息卡 notConn 一致：制式 unknown/空，或 state.reg 非 1/5。
+           清空 dbm/pct 让下面显示 --，避免"没网却显示信号强度"。 */
+        var _reg = String(sig.reg == null ? '' : sig.reg);
+        var _techNow = String((net || {}).Technology || '');
+        if (_techNow === 'unknown' || _techNow === '' ||
+            (_reg !== '' && _reg !== '1' && _reg !== '5')) {
+            dbm = null; pct = null;
+        }
 
         var hsUp = !!hs.ap_up;
         var cap = Number(pw.capacity) || 0;
