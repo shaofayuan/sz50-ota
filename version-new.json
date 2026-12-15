@@ -1,13 +1,13 @@
 {
-  "version": "1.5.8",
+  "version": "1.5.9",
   "platform": "new",
   "released": "2026-12-15",
-  "note": "新增性能模式:CPU调频+WiFi功率表三档(新机)",
+  "note": "三模式升级:即时层iw功率+SPPWS不断网,深度层功率表可选",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "f96c2f37dfa9847acacdc9e391fc037d8201742035043b1f064714fed9f201cd"
+      "sha256": "d8f92893643c18dd5903d0c06dfaff996c4be2065a382516e2506647bf794df8"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "293a695e710034434c8812ccfec9f97f4ca9d73474df3b98dbdb204f41b7dd1a"
+      "sha256": "833c56d234fa9c49777c88a4f22eee4f7e823e87116e7d0e286858f2107d32cb"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -52,12 +52,27 @@
     {
       "path": "/home/root/fyapp/lib/perfmode.sh",
       "url": "files-new/perfmode.sh",
-      "sha256": "540d6de4a0a4da9053017830419331e65f71461d166a29a2eb1a42df20680571"
+      "sha256": "3d0114f00685bf7a7fc28da159672481932c34667efe0d8ffb76d1158fea892a"
     },
     {
       "path": "/srv/www/cgi-bin/perfmode_api.inc",
       "url": "files-new/perfmode_api.inc",
-      "sha256": "efd3a70927d0ca35ca99766cade4ba49dfe08586995aa327267cf58bbecc908d"
+      "sha256": "d59edccaad10bcce9d98a8d093b25fe24865b0e2e340a930c8e33cd59fbe0b65"
+    },
+    {
+      "path": "/mnt/data/iwtool/iw",
+      "url": "files-new/iw",
+      "sha256": "ad27887f1d5242943ee15bc2dde1ab70025e6eef2a9cb661e4cae1f74f254feb"
+    },
+    {
+      "path": "/mnt/data/iwtool/iw.sh",
+      "url": "files-new/iw.sh",
+      "sha256": "652cbfadc295ac81f6f382da5022229687eebd1ba5b88154bb619f5907c3fce2"
+    },
+    {
+      "path": "/mnt/data/iwtool/lib/libnl-tiny.so",
+      "url": "files-new/libnl-tiny.so",
+      "sha256": "5cb88cbc8f767bcb309614c457700d2aff6feec8ca8fa9822ff529322361c589"
     }
   ]
 }
