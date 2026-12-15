@@ -3472,17 +3472,59 @@ api_task_del() {
 
 # ---------------- DHCP / 后台地址 ----------------
 
-# ---- 网络增强（老机不支持，返回降级值避免前端报错）----
-api_netenhance_get() {
-    _ok '{"Available":0,"Dns":{"Mode":"direct","Running":0,"Upstream":"","Adblock":0},"Ipv6":{"Enable":0,"Available":0,"RuleCount":0,"Rules":""}}'
+# ---- 网络增强：DNS转发/广告拦截/IPv6端口转发（2026-12-15 适配老机）----
+_ne_lib=/home/root/fyapp/lib/netenhance.sh
+_ne_call() {
+    FYAPP_HOME=/home/root/fyapp /bin/sh -c '. /home/root/fyapp/lib/common.sh; . /home/root/fyapp/lib/netenhance.sh; '"$1" 2>/dev/null
 }
-api_netenhance_dns() { _err 2001 "not supported on this platform"; }
-api_netenhance_v6()  { _err 2001 "not supported on this platform"; }
-api_netenhance_ad()  { _err 2001 "not supported on this platform"; }
-
-api_netenhance_adupdate() { _err 2001 "not supported on this platform"; }
-api_netenhance_adreset()  { _err 2001 "not supported on this platform"; }
-api_netenhance_adprogress() { _ok '{"state":"idle","pct":0,"bytes":0,"total":0,"msg":""}'; }
+api_netenhance_get() {
+    [ -f "$_ne_lib" ] || { _ok '{"Available":0,"Dns":{"Mode":"direct","Running":0},"Ipv6":{"Enable":0,"Available":0}}'; return 0; }
+    _dns=$(_ne_call 'ne_dns_status')
+    _v6=$(_ne_call 'ne_ip6_status')
+    _ok "{\"Available\":1,\"Dns\":$_dns,\"Ipv6\":$_v6}"
+}
+api_netenhance_dns() {
+    _body=$(_read_body)
+    _m=$(printf '%s' "$_body" | sed -n 's/.*"mode"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    case "$_m" in direct|relay|adblock) ;; *) _err 1001 "invalid dns mode"; return 0 ;; esac
+    _up=$(printf '%s' "$_body" | sed -n 's/.*"upstream"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    [ -n "$_up" ] && _ne_call "_ne_set dns_upstream '$_up'" >/dev/null 2>&1
+    _ne_call "ne_dns_apply '$_m'" >/dev/null 2>&1
+    _ok "{\"ok\":true,\"Mode\":\"$_m\"}"
+}
+api_netenhance_v6() {
+    _body=$(_read_body)
+    _en=$(printf '%s' "$_body" | sed -n 's/.*"enable"[[:space:]]*:[[:space:]]*\([01]\).*/\1/p')
+    case "$_en" in 0|1) ;; *) _err 1001 "invalid enable"; return 0 ;; esac
+    _rules=$(printf '%s' "$_body" | sed -n 's/.*"rules"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    _ne_call "_ne_set ipv6_fwd_enable '$_en'" >/dev/null 2>&1
+    [ -n "$_rules" ] && _ne_call "_ne_set ipv6_fwd_rules '$_rules'" >/dev/null 2>&1
+    _ne_call 'ne_ip6_apply' >/dev/null 2>&1
+    _ok "{\"ok\":true,\"Enable\":$_en}"
+}
+api_netenhance_ad() {
+    _body=$(_read_body)
+    _en=$(printf '%s' "$_body" | sed -n 's/.*"enable"[[:space:]]*:[[:space:]]*\([01]\).*/\1/p')
+    case "$_en" in 0|1) ;; *) _err 1001 "invalid enable"; return 0 ;; esac
+    _ne_call "_ne_set adblock_enable '$_en'" >/dev/null 2>&1
+    [ "$(_ne_call 'ne_dns_mode')" = "adblock" ] && _ne_call 'ne_dns_apply adblock' >/dev/null 2>&1
+    _ok "{\"ok\":true,\"Adblock\":$_en}"
+}
+api_netenhance_adupdate() {
+    _ne_call 'ne_adlist_update_async' >/dev/null 2>&1
+    _ok '{"ok":true}'
+}
+api_netenhance_adprogress() {
+    _p=$(_ne_call 'ne_adprog_tick; ne_adprogress' 2>/dev/null | tail -n1)
+    case "$_p" in
+        \{*) _ok "$_p" ;;
+        *)   _ok '{"state":"idle","pct":0,"bytes":0,"total":0,"msg":""}' ;;
+    esac
+}
+api_netenhance_adreset() {
+    _ne_call 'ne_count_reset' >/dev/null 2>&1
+    _ok '{"ok":true}'
+}
 
 # ---- APN 设置 ----
 _apn_lib=/home/root/fyapp/lib/apnctl.sh
