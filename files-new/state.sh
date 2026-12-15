@@ -133,6 +133,21 @@ state_signal() {
         _rm=$(printf '%s' "$_det" | sed -n 's/^[[:space:]]*Roaming[[:space:]]*=[[:space:]]*//p' | head -n 1 | tr -d '\r ')
         case "$_rm" in True) S_ROAM=1 ;; esac
         S_OPERATOR=$(_jesc "$(printf '%s' "$_det" | sed -n 's/^[[:space:]]*Name[[:space:]]*=[[:space:]]*//p' | head -n 1 | tr -d '\r ')")
+        # ★ 2026-12-15 修「顶部显示 CMCC」：connman 的 Name 是英文/缩写，映射成中文。
+        #   同时用 IMSI 前5位兜底（新机移动卡 PLMN=46013 不在旧表里也要正确）。
+        case "$S_OPERATOR" in
+            *CMCC*|*"CHINA MOBILE"*|*"China Mobile"*) S_OPERATOR="中国移动" ;;
+            *"CHINA UNICOM"*|*"China Unicom"*)        S_OPERATOR="中国联通" ;;
+            *"CHINA TELECOM"*|*"China Telecom"*)      S_OPERATOR="中国电信" ;;
+        esac
+        if [ "$S_OPERATOR" != "中国移动" ] && [ "$S_OPERATOR" != "中国联通" ] && [ "$S_OPERATOR" != "中国电信" ]; then
+            case "$_aimsi" in
+                46000*|46002*|46004*|46007*|46008*|46013*|46014*) S_OPERATOR="中国移动" ;;
+                46001*|46006*|46009*)   S_OPERATOR="中国联通" ;;
+                46003*|46005*|46011*)   S_OPERATOR="中国电信" ;;
+                46015*)                 S_OPERATOR="中国广电" ;;
+            esac
+        fi
     fi
 
     # ★ 2026-12-14 修「4G 顶部信号强度与实际不符」：
