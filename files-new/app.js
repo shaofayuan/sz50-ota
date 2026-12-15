@@ -109,12 +109,45 @@
        数据来自 api/get/cpu（每秒一拉，后端独立采样无缓存）。 */
     var CPU_HISTORY = [];
     var CPU_MAX = 40;
+    var CPU_SMOOTH = null;   // 显示值轻度EMA，消尖刺（后端已有一层EMA）
+    var CPU_W = 600, CPU_H = 92, CPU_PAD = 4;
     function cpuPush(v) {
         if (!isFinite(v)) return;
         v = Math.max(0, Math.min(100, v));
+        // 轻度EMA：0.55新 + 0.45旧，比原始采样柔和但仍跟得上变化
+        v = CPU_SMOOTH === null ? v : (0.55 * v + 0.45 * CPU_SMOOTH);
+        CPU_SMOOTH = v;
         CPU_HISTORY.push(v);
         if (CPU_HISTORY.length > CPU_MAX) CPU_HISTORY.shift();
         cpuDraw();
+    }
+    // Catmull-Rom 样条转三次贝塞尔：曲线平滑穿过每个采样点，无折角
+    function cpuSmoothPath(P) {
+        var n = P.length;
+        if (n < 2) return '';
+        function at(i) { return P[i < 0 ? 0 : (i >= n ? n - 1 : i)]; }
+        var d = 'M ' + P[0][0].toFixed(1) + ' ' + P[0][1].toFixed(1);
+        for (var j = 0; j < n - 1; j++) {
+            var p0 = at(j - 1), p1 = P[j], p2 = P[j + 1], p3 = at(j + 2);
+            var c1x = p1[0] + (p2[0] - p0[0]) / 6, c1y = p1[1] + (p2[1] - p0[1]) / 6;
+            var c2x = p2[0] - (p3[0] - p1[0]) / 6, c2y = p2[1] - (p3[1] - p1[1]) / 6;
+            d += ' C ' + c1x.toFixed(1) + ' ' + c1y.toFixed(1) + ' ' +
+                       c2x.toFixed(1) + ' ' + c2y.toFixed(1) + ' ' +
+                       p2[0].toFixed(1) + ' ' + p2[1].toFixed(1);
+        }
+        return d;
+    }
+    // 返回 {d, lx, ly}：平滑路径 + 末端点坐标（供 dot 用）
+    function cpuGeom() {
+        var n = CPU_HISTORY.length;
+        if (!n) return null;
+        var P = [];
+        for (var i = 0; i < n; i++) {
+            var x = n === 1 ? CPU_W : (i / (n - 1)) * CPU_W;
+            var y = CPU_H - CPU_PAD - (CPU_HISTORY[i] / 100) * (CPU_H - 2 * CPU_PAD);
+            P.push([x, y]);
+        }
+        return { d: cpuSmoothPath(P), lx: P[n-1][0], ly: P[n-1][1] };
     }
     function cpuSvg() {
         // 首次渲染时若还没采样，用 sys 缓存值垫一个点，避免空图
@@ -122,25 +155,16 @@
             var _c0 = Number(((S.sys || {}).CpuPercent));
             if (isFinite(_c0)) CPU_HISTORY.push(Math.max(0, Math.min(100, _c0)));
         }
-        var W = 600, H = 92, pad = 4;
-        var n = CPU_HISTORY.length;
-        var pts = [];
-        for (var i = 0; i < n; i++) {
-            var x = n === 1 ? W : (i / (n - 1)) * W;
-            var y = H - pad - (CPU_HISTORY[i] / 100) * (H - 2 * pad);
-            pts.push(x.toFixed(1) + ',' + y.toFixed(1));
-        }
+        var g = cpuGeom() || { d: '', lx: CPU_W, ly: CPU_H / 2 };
         var grid = '';
-        for (var g = 1; g <= 3; g++) {
-            var gy = (H / 4) * g;
-            grid += '<line class="grid" x1="0" y1="' + gy + '" x2="' + W + '" y2="' + gy + '"/>';
+        for (var h = 1; h <= 3; h++) {
+            var gy = (CPU_H / 4) * h;
+            grid += '<line class="grid" x1="0" y1="' + gy + '" x2="' + CPU_W + '" y2="' + gy + '"/>';
         }
-        var line = pts.length > 1 ? '<polyline class="line" points="' + pts.join(' ') + '"/>' : '';
-        var area = pts.length > 1
-            ? '<polygon class="area" points="0,' + H + ' ' + pts.join(' ') + ' ' + W + ',' + H + '"/>' : '';
-        var dot = pts.length ? (function(){ var q=pts[pts.length-1].split(','); 
-            return '<circle class="dot" cx="'+q[0]+'" cy="'+q[1]+'" r="3"/>'; })() : '';
-        return '<svg class="cpu-chart" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' +
+        var line = g.d ? '<path class="line" d="' + g.d + '"/>' : '';
+        var area = g.d ? '<path class="area" d="' + g.d + ' L ' + CPU_W + ',' + CPU_H + ' L 0,' + CPU_H + ' Z"/>' : '';
+        var dot = '<circle class="dot" cx="' + g.lx.toFixed(1) + '" cy="' + g.ly.toFixed(1) + '" r="3"/>';
+        return '<svg class="cpu-chart" viewBox="0 0 ' + CPU_W + ' ' + CPU_H + '" preserveAspectRatio="none">' +
             '<defs><linearGradient id="cpuGrad" x1="0" y1="0" x2="0" y2="1">' +
             '<stop offset="0%" stop-color="#fbbf24" stop-opacity=".35"/>' +
             '<stop offset="100%" stop-color="#fbbf24" stop-opacity="0"/></linearGradient></defs>' +
@@ -149,9 +173,23 @@
     function cpuDraw() {
         var box = document.getElementById('cpuChart');
         if (!box) return;
-        box.innerHTML = cpuSvg();
         var lb = document.getElementById('cpuNow');
-        if (lb && CPU_HISTORY.length) lb.textContent = Math.round(CPU_HISTORY[CPU_HISTORY.length-1]) + '%';
+        var txt = CPU_HISTORY.length ? Math.round(CPU_HISTORY[CPU_HISTORY.length-1]) + '%' : '--';
+        if (lb) lb.textContent = txt;
+        var g = cpuGeom();
+        if (!g) { box.innerHTML = cpuSvg(); return; }
+        // 复用已有SVG节点，只更新几何属性 → CSS transition 才能产生平滑动画
+        var svg = box.firstChild;
+        if (svg && svg.tagName && svg.tagName.toLowerCase() === 'svg' && g.d) {
+            var ln = svg.querySelector ? svg.querySelector('.line') : null;
+            var ar = svg.querySelector ? svg.querySelector('.area') : null;
+            var dt = svg.querySelector ? svg.querySelector('.dot') : null;
+            if (ln) ln.setAttribute('d', g.d);
+            if (ar) ar.setAttribute('d', g.d + ' L ' + CPU_W + ',' + CPU_H + ' L 0,' + CPU_H + ' Z');
+            if (dt) { dt.setAttribute('cx', g.lx.toFixed(1)); dt.setAttribute('cy', g.ly.toFixed(1)); }
+        } else {
+            box.innerHTML = cpuSvg();
+        }
     }
 
     /* 这些页面上有「用户填了但还没提交」的控件（输入框、下拉、频段勾选方块）。
