@@ -603,7 +603,15 @@
     /* ==================== 数据加载 ==================== */
 
     function loadState() { return get('api/get/state').then(function (d) { S.state = d; }); }
-    function loadSys() { return get('api/get/sys').then(function (d) { S.sys = d; }); }
+    function loadSys() {
+        return get('api/get/sys').then(function (d) {
+            S.sys = d;
+            // 性能模式仅新机支持；老机无此接口，失败则卡片隐藏
+            return get('api/get/perfmode').then(function (pm) {
+                if (pm && pm.Data && pm.Data.Mode) S.perfMode = pm.Data;
+            }).catch(function () {});
+        });
+    }
     function loadSim() { return get('api/get/sim').then(function (d) { S.sim = d; }); }
     function loadNet() { return get('api/get/network').then(function (d) { S.net = d; }); }
     function loadWifi() { return get('api/wifi/info').then(function (d) { S.wifi = d; }); }
@@ -2048,6 +2056,25 @@
             body: '<button class="btn primary sm" data-act="otaCheck">检查更新</button>'
         });
         var battCardHTML = battCard(sys.Battery);
+        /* 性能模式卡片：仅新机(有 perfmode API)显示。切换会重载 WiFi 驱动、断网约 10s。 */
+        var perfCardHTML = '';
+        if (S.perfMode && S.perfMode.Mode) {
+            var pm = S.perfMode;
+            var MODE_LABEL = { performance: '性能', balanced: '均衡', powersave: '省电' };
+            var pmBtns = ['performance', 'balanced', 'powersave'].map(function (m) {
+                return '<button class="band' + (pm.Mode === m ? ' on' : '') +
+                    '" data-act="perfmode" data-mode="' + m + '">' + MODE_LABEL[m] + '</button>';
+            }).join('');
+            perfCardHTML = '<div style="margin-top:14px">' + card({
+                title: '性能模式', sub: 'CPU 频率与 WiFi 发射功率', icon: 'wifi', color: 'c-blue', grad: 'g-blue',
+                body: '<div style="display:flex;gap:8px;flex-wrap:wrap">' + pmBtns + '</div>' +
+                    '<div style="color:#8a94a6;font-size:12px;margin-top:8px;line-height:1.6">' +
+                    '当前：' + esc(MODE_LABEL[pm.Mode] || pm.Mode) +
+                    ' · CPU ' + esc(pm.Governor || '--') +
+                    '<br>性能/省电模式会重载 WiFi 驱动，热点短暂中断约 10 秒；手机卡信号功率硬件锁定，不受影响。' +
+                    '</div>'
+            }) + '</div>';
+        }
         $('#view').innerHTML =
             '<div class="grid g3">' +
             card({
@@ -2065,6 +2092,7 @@
             '</div>' +
             otaCardHTML +
             battCardHTML +
+            perfCardHTML +
             '<div style="margin-top:14px">' + card({
                 title: '设备信息', sub: '系统与固件版本', icon: 'chip', color: 'c-purple', grad: 'g-purple',
                 body: rows([
@@ -2486,6 +2514,19 @@
                        是切换即生效，不在这批里。 */
                     return act('api/wifi/setall', { ssid: ssid, pass: pass, channel: ch })
                         .then(afterAction(pageWifi));
+                });
+                break;
+            case 'perfmode':
+                var pmMode = ev.target.getAttribute('data-mode');
+                if (!pmMode) break;
+                run(function () {
+                    return act('api/set/perfmode', { mode: pmMode }).then(function () {
+                        toast('已切换为' + (pmMode === 'performance' ? '性能' : pmMode === 'powersave' ? '省电' : '均衡') + '模式，WiFi 重连中', 'ok');
+                        /* 驱动重载需约 12s，延迟刷新状态 */
+                        setTimeout(function () {
+                            loadSys().then(function () { paintIf('sys', paintSys); });
+                        }, 14000);
+                    });
                 });
                 break;
             case 'battRange':
