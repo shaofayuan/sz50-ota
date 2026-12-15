@@ -1,23 +1,23 @@
 {
-  "version": "1.5.18",
+  "version": "1.5.19",
   "platform": "new",
   "released": "2026-12-15",
-  "note": "修CPU曲线不更新:定时器判据从sys页改为DOM容器存在",
+  "note": "CPU曲线平滑:EMA消尖刺+Catmull-Rom贝塞尔+DOM复用动画",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "793da851dee13ba3717533f4b4b8fabe4d87ec9dd24020776932560ad9307904"
+      "sha256": "ff86f5bd6a6eb6c04d0f2235cb4f6f7a5290e558b65d94e14fd0272c2b15b47e"
     },
     {
       "path": "/srv/www/app.css",
       "url": "files-new/app.css",
-      "sha256": "a1d24200ed6815972ad693d2ed06dba5e595ebeb75bede830a5de58c28c5f861"
+      "sha256": "fd5d08c6a89cac0b2e13d47bf3d3929c988a7d889296edb8f8e5b50f02c0af87"
     },
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "d09d725ba099a964b9d8bb12ed696261223d5053d07a23e3522b06d452596427"
+      "sha256": "b12b73c539ab635b612d6ecbf55a71096d729dd59d6a37b5c29fe6b4709ce8a1"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
