@@ -622,7 +622,7 @@ api_update_sources() {
     _g=$(sed -n 's/^[[:space:]]*update_url_gitee[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '\r')
     _h=$(sed -n 's/^[[:space:]]*update_url[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '\r')
     _mf=$(sed -n 's/^[[:space:]]*manifest[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '\r')
-    _res 0 "{\"gitee\":\"$(_jesc "$_g")\",\"github\":\"$(_jesc "$_h")\",\"manifest\":\"$(_jesc "$_mf")\"}"
+    _ok "{\"gitee\":\"$(_jesc "$_g")\",\"github\":\"$(_jesc "$_h")\",\"manifest\":\"$(_jesc "$_mf")\"}"
 }
 
 # ★ 2026-12-16 二次修：check 必须异步。
@@ -647,7 +647,7 @@ api_update_checkresult() {
     _done=$(cat /mnt/userdata/ota.check.done 2>/dev/null)
     case "$_done" in
         0|1) ;;
-        *) _res 0 '{"state":"running"}'; return 0 ;;
+        *) _ok '{"state":"running"}'; return 0 ;;
     esac
     _r=$(cat /mnt/userdata/ota.check.result 2>/dev/null)
     _remote=$(printf '%s' "$_r" | grep -m1 '远程版本=' | awk '{print $1}' | cut -d= -f2)
@@ -657,12 +657,12 @@ api_update_checkresult() {
     [ -n "$_total" ] || _total=0
     printf '%s' "$_total" > /mnt/userdata/ota.total 2>/dev/null
     if [ "$_done" != "0" ] || [ -z "$_remote" ]; then
-        _res 0 '{"state":"failed","msg":"无法连接更新服务器或清单解析失败"}'
+        _ok '{"state":"failed","msg":"无法连接更新服务器或清单解析失败"}'
         return 0
     fi
     _has=0
     if [ -z "$_local" ] || [ "$_local" = "(未记录)" ] || [ "$_remote" != "$_local" ]; then _has=1; fi
-    _res 0 "{\"state\":\"success\",\"remote\":\"$(_jesc "$_remote")\",\"note\":\"$(_jesc "$_note")\",\"hasUpdate\":$_has,\"local\":\"$(_jesc "$_local")\"}"
+    _ok "{\"state\":\"success\",\"remote\":\"$(_jesc "$_remote")\",\"note\":\"$(_jesc "$_note")\",\"hasUpdate\":$_has,\"local\":\"$(_jesc "$_local")\"}"
 }
 
 api_update_apply() {

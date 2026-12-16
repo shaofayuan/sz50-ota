@@ -1,13 +1,13 @@
 {
-  "version": "1.5.44",
+  "version": "1.5.45",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "双通道UI:Gitee主/GitHub备",
+  "note": "修复通道弹窗API+常显",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "69e85c02f17589a259b0fd0cd2928fa0558ac3a1380909a1be0290b4bec3ba55"
+      "sha256": "582168a3319200f9ae9e3adc4cd0033aaef5bfcdb96e570ae7ab08ec9202c429"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "4eb7520ae1e8b5a446185a4387624d8b05265463c3330f23bac94ffc6493a993"
+      "sha256": "357eace03b8c81e360a082f8b105376d6c2bccad1708f2e3327b7abb5ab38dee"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "c17f973e1378bc6e74ad1c3c5c85b75afccaa33e51e969394024f3bbd53c94aa"
+      "sha256": "5b23a52c0ca6342eaa7a078ff238cb5b67cadeb5fddfb7e980c1d8f22adeb2b0"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
