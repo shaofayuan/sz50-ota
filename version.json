@@ -2,7 +2,7 @@
   "version": "1.5.37",
   "platform": "",
   "released": "2026-12-16",
-  "note": "拦截强度选项(轻度/全量)+OTA强制IPv4",
+  "note": "拦截强度+IPv4",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
