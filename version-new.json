@@ -2,7 +2,7 @@
   "version": "1.5.39",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "OTA检查用小清单+5G签约缓存+信号判据",
+  "note": "v1.5.39",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "be2da24e8a3ded98e05105c6b708c3cfda49bad4c072e5e1ae12a73f74f26c39"
+      "sha256": "dcbbdd7a3e9447e60b7df3ddd20931a2882689e6b36a7dc3e2028ac50f3057be"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
