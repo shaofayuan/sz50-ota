@@ -1,13 +1,13 @@
 {
-  "version": "1.5.36",
+  "version": "1.5.37",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "最终同步:全部修复",
+  "note": "拦截强度选项(轻度/全量)+OTA强制IPv4",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "6064c91c1124df47c661cadae0899d171dff06fbd2590ecc9d8d5d494582e97f"
+      "sha256": "26d6847270afe48c83ebc5c9e8df1ece43abd4e8421fed79333377ce422fdfe7"
     },
     {
       "path": "/srv/www/app.css",
@@ -22,7 +22,7 @@
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "a2d80b52fe9774ed548ef92b95b42ec33ffabee5b9a001ab71b8421ad884b9e6"
+      "sha256": "cb52cfb1c4d58a6190e38fe0bd4388d8c5497b802364ed39f25b627b60caae72"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
@@ -42,7 +42,7 @@
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
       "url": "files-new/netenhance.sh",
-      "sha256": "319e4508851d944621aca48fa4cc9b7538750efb17bc28efa469d5bd21846a94"
+      "sha256": "e0883c573f408a7b3d5aaea46b06f35bc0cfe19d9a3924bfc158e3d466567f48"
     },
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -67,7 +67,7 @@
     {
       "path": "/mnt/data/netenhance/bin/adupdate_bg.sh",
       "url": "files-new/adupdate_bg.sh",
-      "sha256": "34773250f2fe690c51299a9bd9d640c9f17950b5b594a76d15584ae3d49c7e77"
+      "sha256": "cce73fe70a3d216683e83f745d1f203cc8722591eecfd62ac252d62c93e061fc"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
@@ -97,7 +97,7 @@
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files-new/ota.sh",
-      "sha256": "d0041aaeb8b44b0dca7ac20a0f86d5e8bfb3f057ab3220304369e9cfdd721c3e"
+      "sha256": "4eddf783e2839effc0ce0e712c301b84faf17adcc8249e1e7857ea164ace9af0"
     }
   ]
 }
