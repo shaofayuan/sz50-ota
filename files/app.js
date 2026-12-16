@@ -659,12 +659,8 @@
 
         /* RSRP 真值全部来自 CESQ（fyapp 同源）：4G = Signal.Rsrp，5G = sc.Rsrp / Signal.NrRsrp。
            旧版用 CSQ 折算 dBm（CSQ42 -> -29）严重虚高，实测真值约 -98。 */
-        var r4 = null;
-        if (sg.Rsrp != null) r4 = numOr(sg.Rsrp);
-        else if (isLTE && sg.Dbm != null) r4 = numOr(sg.Dbm);
-        var r5 = null;
-        if (isNR && sc && sc.Rsrp != null) r5 = numOr(sc.Rsrp);
-        else if (sg.NrRsrp != null) r5 = numOr(sg.NrRsrp);
+        var r4 = (sg.Rsrp != null) ? numOr(sg.Rsrp) : null;
+        var r5 = trueRsrp(net);   /* 唯一真源，与顶部统计卡同源 */
 
         function rsrpItem(rat, active, val) {
             return '<span class="rsrp-item' + (active ? '' : ' off') + '">' +
@@ -729,23 +725,10 @@
         var connTxt = conn === 2 ? '已联网' : (conn === 1 ? '已连接' : '未联网');
         var connCls = conn > 0 ? 't-green' : 't-red';
 
-        /* ★ 2026-12-15：顶部信号强度改用「网络信息卡」的准源，两处必须一致。
-           用户对过：服务小区扫描 sc.Rsrp(约 -113) 才是真实信号；
-           CESQ NR RSRP(约 -73) 换算虚高，不能用。5G 取 sc.Rsrp，4G 取 Signal.Rsrp。 */
-        var scR = (net.ServingCell || {}).Rsrp;
-        var r4Net = (net.Signal && net.Signal.Rsrp != null && net.Signal.Rsrp !== 'null') ? numOr(net.Signal.Rsrp) : null;
-        var nrRsrp = (net.Signal && net.Signal.NrRsrp != null && net.Signal.NrRsrp !== 'null') ? numOr(net.Signal.NrRsrp) : null;
-        /* ★ 2026-12-16：顶部信号与网络信息卡必须同源。
-           网络信息卡第667行 5G 优先 Signal.NrRsrp(CESQ NR,实测-74)，
-           而 ServingCell.Rsrp 来自 SPENGMD 邻区扫描(5G-SA 下拿到的是4G邻区-105)。
-           旧版顶部优先 scR → 用户看到"顶部4G信号-105/网络卡5G信号-74"矛盾。
-           修：5G态(nr5g/lte_nr/含nr)优先 nrRsrp；4G态用 r4Net/scR。 */
-        var _techSig = String((net || {}).Technology || '');
-        var _is5g = (_techSig.indexOf('nr') >= 0 || _techSig === '5g');
-        var dbm;
-        if (_is5g && nrRsrp != null) dbm = nrRsrp;
-        else if (r4Net != null) dbm = r4Net;
-        else if (scR != null && scR !== undefined) dbm = numOr(scR);
+        /* ★ 2026-12-16：信号真值统一走 trueRsrp(net)，与网络信息卡同一函数。
+           历史反复出 bug 的根因 = 两处各写一套优先级（曾出现顶-90/下-107），
+           现在只有 trueRsrp 一个口径，改一次两处同步。 */
+        var dbm = trueRsrp(net);
         if (dbm == null || dbm === '') dbm = sig.dbm !== '' && sig.dbm != null ? sig.dbm : (net.Signal && net.Signal.Dbm);
         var pct = sig.percent !== '' && sig.percent != null ? sig.percent : (net.Signal && net.Signal.Percent);
         /* ★ 2026-12-16：无网络时 modem CESQ/CSQ 是残值(实测 CEREG=2,0 仍报 -113)，
@@ -778,8 +761,7 @@
             {
                 k: '信号强度', icon: 'signal', color: 'c-purple',
                 v: (dbm != null && dbm !== '' ? dbm + ' dBm'
-                    : (_is5g && nrRsrp != null ? nrRsrp + ' dBm'
-                    : (scR != null && scR !== undefined ? numOr(scR) + ' dBm' : (pct ? pct + '%' : '--')))),
+                    : (pct ? pct + '%' : '--')),
                 cls: ''
             },
             { k: '设备温度', v: (th.soc_c != null ? th.soc_c + '℃' : '--'), cls: 't-orange', icon: 'temp', color: 'c-orange' },
@@ -1464,6 +1446,26 @@
     /* 数值保留 2 位；null / 空显示 -- */
     function numOr(v) {
         return (v === null || v === undefined || v === '') ? '--' : esc(Number(v).toFixed(2));
+    }
+
+    /* ★ 2026-12-16：信号真值唯一入口——顶部统计卡与网络信息卡都调它，
+       杜绝两处逻辑不一致（历史上反复出现"顶90/下107"bug）。
+       口径：NR 优先服务小区扫描 sc.Rsrp(真实,-107) → fallback CESQ NrRsrp(-90虚高)
+             LTE 用 Signal.Rsrp → fallback Signal.Dbm */
+    function trueRsrp(net) {
+        net = net || {};
+        var sg = net.Signal || {}, sc = net.ServingCell || null;
+        var tech = String(net.Technology || '');
+        var isNR = (tech.indexOf('nr') >= 0 || tech === '5g');
+        var v = null;
+        if (isNR) {
+            if (sc && sc.Rsrp != null) v = numOr(sc.Rsrp);
+            else if (sg.NrRsrp != null && sg.NrRsrp !== 'null') v = numOr(sg.NrRsrp);
+        } else {
+            if (sg.Rsrp != null && sg.Rsrp !== 'null') v = numOr(sg.Rsrp);
+            else if (sg.Dbm != null && sg.Dbm !== 'null') v = numOr(sg.Dbm);
+        }
+        return v;
     }
 
     /* ---------------- 邻小区自动扫描 ----------------

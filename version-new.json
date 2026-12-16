@@ -1,13 +1,13 @@
 {
-  "version": "1.5.45",
+  "version": "1.5.46",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "修复通道弹窗API+常显",
+  "note": "信号真值统一函数",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "582168a3319200f9ae9e3adc4cd0033aaef5bfcdb96e570ae7ab08ec9202c429"
+      "sha256": "71e7870c18380061d8f9ab84053a6e3dc9344c1669c9ebdf2e0e8e52d22dda90"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "357eace03b8c81e360a082f8b105376d6c2bccad1708f2e3327b7abb5ab38dee"
+      "sha256": "42f9a3fac69fc3109d8d4908aeb92d921162622672596c54cd405a33029cfb94"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
