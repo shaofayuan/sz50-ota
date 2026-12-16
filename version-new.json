@@ -1,13 +1,13 @@
 {
-  "version": "1.5.52",
+  "version": "1.5.53",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "修老机APN保存按钮",
+  "note": "PDP数据承载自愈",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "7e4a1e97b8bbf07722e7f6693362f59f7cd62faac74a144007217297730e2610"
+      "sha256": "8426b9d4217bf0ad093b3d2ef6bb7bf7ad49e5181a6c33ee1e813da1ac01a3c9"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "eb346ee490226f5ea534ed5dac4f397037c844629c1d939106a1e6c55ef2be4d"
+      "sha256": "dc595cbeb438c5caab35dd45bd0d534ac634ce86804e5cef34a93e4a95572802"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",

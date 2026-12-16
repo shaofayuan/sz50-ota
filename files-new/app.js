@@ -722,6 +722,9 @@
             else if (sim || sim2) { simTxt = '未检测到'; simCls = 't-orange'; }
         }
 
+        /* connman State 反映真实数据面(PDP/connman online)，实测准确：
+           PDP未激活=0(未联网)、激活=2(已联网)。注册态 Reg.Status 只代表控制面，
+           5G注册成功但PDP未激活时仍=1，不能用来判断联网——保持读 sig.connected。 */
         var conn = Number(sig.connected) || 0;
         var connTxt = conn === 2 ? '已联网' : (conn === 1 ? '已连接' : '未联网');
         var connCls = conn > 0 ? 't-green' : 't-red';
@@ -731,7 +734,13 @@
            现在只有 trueRsrp 一个口径，改一次两处同步。 */
         var dbm = trueRsrp(net);
         if (dbm == null || dbm === '') dbm = sig.dbm !== '' && sig.dbm != null ? sig.dbm : (net.Signal && net.Signal.Dbm);
-        var pct = sig.percent !== '' && sig.percent != null ? sig.percent : (net.Signal && net.Signal.Percent);
+        /* 百分比也用实时 dbm 折算（-70满格 ~ -120无格），不用 state 残值 percent */
+        var pct = null;
+        if (dbm != null && dbm !== '') {
+            var _d = Number(dbm);
+            if (!isNaN(_d)) pct = Math.max(0, Math.min(100, Math.round((_d + 120) * 2)));
+        }
+        if (pct == null) pct = (net.Signal && net.Signal.Percent != null && net.Signal.Percent !== 'null') ? net.Signal.Percent : (sig.percent !== '' && sig.percent != null ? sig.percent : null);
         /* ★ 2026-12-16：无网络时 modem CESQ/CSQ 是残值(实测 CEREG=2,0 仍报 -113)，
            顶部不该显示。★ 2026-12-16 二次修：判据必须与网络信息卡 notConn 完全同源——
            只用 net.Technology (unknown/空)，绝不引入 state.reg。

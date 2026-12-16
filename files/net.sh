@@ -280,3 +280,41 @@ net_report() {
     echo "--- nat POSTROUTING ---"
     iptables -t nat -L POSTROUTING -n -v 2>/dev/null | head -n 8
 }
+
+# ★ 2026-12-16：PDP 数据承载自愈。
+#   故障现象：刷机后 modem 已注册 5G(Attached/NRConnected=true)，但
+#   ofono context1.Active=false → 无蜂窝IP、无默认路由、全站 HTTPS 超时。
+#   表现为"信号满格却没网"，且云端更新/DNS名单全失败（都是下游）。
+# 判据（四个条件同时满足才动作，避免干扰用户主动断开）：
+#   ① 有数据卡且 Attached=true（Modem 已注册）
+#   ② context1.Active=false
+#   ③ 无蜂窝IP（sipa_eth0/wwan 无 10.x 地址）
+#   ④ 60s 冷却，避免频繁 dbus 写
+PDP_HEAL_MARK=/mnt/data/.pdp_heal
+pdp_ensure() {
+    command -v dbus-send >/dev/null 2>&1 || return 0
+    _ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
+           | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n1)
+    case "$_ril" in /ril_0|/ril_1) ;; *) return 0 ;; esac
+    # 已附着才处理
+    _att=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.ConnectionManager.GetProperties 2>/dev/null \
+           | sed -n '/string "Attached"/{n;s/.*boolean \(true\|false\).*/\1/p;}' | head -n1)
+    [ "$_att" = true ] || return 0
+    # context1 Active
+    _ctx=$(dbus-send --system --print-reply --dest=org.ofono "$_ril/context1" org.ofono.ConnectionContext.GetProperties 2>/dev/null \
+           | sed -n '/string "Active"/{n;s/.*boolean \(true\|false\).*/\1/p;}' | head -n1)
+    [ "$_ctx" = false ] || return 0
+    # 无蜂窝IP（10.x/11.x 私网地址，排除 tether 的 192.168.x）
+    _hasip=$(ip addr 2>/dev/null | grep -oE 'inet (10|11)\.[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
+    [ -z "$_hasip" ] || return 0
+    # 60s 冷却
+    _now=$(date +%s 2>/dev/null)
+    _last=$(cat "$PDP_HEAL_MARK" 2>/dev/null)
+    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+    [ $((_now - _last)) -lt 60 ] 2>/dev/null && return 0
+    echo "$_now" > "$PDP_HEAL_MARK" 2>/dev/null
+    # 激活 PDP（dbus 参数顺序：string:属性 variant:值）
+    dbus-send --system --print-reply --dest=org.ofono "$_ril/context1" \
+        org.ofono.ConnectionContext.SetProperty string:Active variant:boolean:true >/dev/null 2>&1
+    command -v logi >/dev/null 2>&1 && logi "PDP自愈: $_ril/context1 已附着但无数据,触发激活"
+}
