@@ -701,11 +701,29 @@ table.tb td.mono { font-size: var(--fs-md); font-variant-numeric: tabular-nums; 
     .tb-right { gap: 6px; flex-wrap: nowrap; }
     #refreshBtn { padding: 7px 12px; white-space: nowrap; }
 
-    /* 统计卡：2 列 + 压缩纵向留白。原来 8 张卡每张 ~88px 高，整整吃掉 360px。 */
-    #stats { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; margin-bottom: 12px; }
-    .stat { padding: 8px 9px; gap: 7px; border-radius: 10px; }
-    .stat .ico { width: 26px; height: 26px; border-radius: 8px; }
-    .stat .ico svg { width: 14px; height: 14px; }
+    /* ★ 2026-12-16 手机布局：统计卡改单行横滑条。
+       原来 2列×4行 占近 2 屏(360px+)，把真正要看的内容挤到下面，
+       用户反馈「滑动很久才能找到」。改为单行横滑后只占 ~70px，
+       一次腾出约 280px；8 项数据全保留，左右滑即可查看，带吸附对齐。 */
+    #stats {
+        display: flex; flex-wrap: nowrap;
+        overflow-x: auto; overflow-y: hidden;
+        gap: 8px; margin-bottom: 12px;
+        scroll-snap-type: x mandatory;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;              /* Firefox 隐藏滚动条 */
+        padding-bottom: 2px;
+    }
+    #stats::-webkit-scrollbar { display: none; }  /* WebKit 隐藏滚动条 */
+    .stat {
+        flex: 0 0 auto; width: 116px; max-width: 116px;
+        scroll-snap-align: start;
+        padding: 7px 8px; gap: 6px; border-radius: 10px;
+    }
+    .stat .ico { width: 24px; height: 24px; border-radius: 8px; }
+    .stat .ico svg { width: 13px; height: 13px; }
+    .stat .k { font-size: 11px; }
+    .stat .v { font-size: 14px; }
 
     .grid { gap: 10px; }
     .g4, .g3, .g2 { grid-template-columns: minmax(0,1fr); }
@@ -720,8 +738,8 @@ table.tb td.mono { font-size: var(--fs-md); font-variant-numeric: tabular-nums; 
     #topbar h1 { font-size: var(--fs-md); }
     #refreshBtn { padding: 6px 10px; }
     #stats { gap: 6px; }
-    .stat { padding: 7px 8px; gap: 6px; }
-    .stat .ico { width: 24px; height: 24px; }
+    .stat { width: 108px; max-width: 108px; padding: 6px 7px; gap: 5px; }
+    .stat .ico { width: 22px; height: 22px; }
 }
 
 /* ================================================================

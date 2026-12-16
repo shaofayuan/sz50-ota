@@ -1,8 +1,8 @@
 {
-  "version": "1.5.59",
+  "version": "1.5.60",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "修APN页optsOf未定义",
+  "note": "手机统计卡横滑布局",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -12,12 +12,12 @@
     {
       "path": "/srv/www/app.css",
       "url": "files-new/app.css",
-      "sha256": "05b5876b1006d9a4e2e0f900bf4f47eb38853701b3afc1a74632f03397d82783"
+      "sha256": "6331367ceb8b930ccf876607f8949fb0fa92dd3b88da403c30047088c5aae7db"
     },
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "0d67713edeb87cbbea5cc77446c8e56c72d4dc7fd8386468b54ff200beef503f"
+      "sha256": "24bff63c3d69f1272411e22cc4342373dc239ae7c6aa5f4ede66f611ffe4bdf7"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
