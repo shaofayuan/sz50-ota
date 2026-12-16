@@ -1,8 +1,8 @@
 {
-  "version": "1.5.49",
+  "version": "1.5.50",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "两通道按钮直接显示",
+  "note": "修复Gitee新机清单manifest",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "9c67b341cf28376100bddaae8e384f1ed089fc7b4d17a170bedea7b2ff937fd1"
+      "sha256": "7b642202e24d589971a4e568626c395f26b3c1231dc44f4161e18fd79da89633"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -97,7 +97,7 @@
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files-new/ota.sh",
-      "sha256": "f8b6f810e473708863a5a2c3af738c1cd1e8457a68f952b16ab3318284e3d3d5"
+      "sha256": "858871715e5418521a91abe7059fd6818b7a8469dde60ded2636798be73eea52"
     }
   ]
 }

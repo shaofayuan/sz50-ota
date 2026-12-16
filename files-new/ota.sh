@@ -146,7 +146,17 @@ _get_manifest() {
             cp -f "$_vf" "$TMP/ver.json"
             ;;
         *)
-            _dl "$TMP/ver.json" "$_u" 12 || return 1
+            # ★ 2026-12-16 修：Gitee raw 非zip清单必须按 MANIFEST 选文件。
+            #   ota.conf 里 gitee URL 写死 version.json，但新机 MANIFEST=version-new.json，
+            #   不替换会下到老机清单(files/xxx)→平台不符/Gitee更新失败。
+            _mu="$_u"
+            if [ "$MANIFEST" != "version.json" ]; then
+                case "$_u" in
+                    */version.json) _mu="${_u%version.json}$MANIFEST" ;;
+                esac
+            fi
+            log "raw清单: $_mu"
+            _dl "$TMP/ver.json" "$_mu" 12 || return 1
             ;;
     esac
     [ -s "$TMP/ver.json" ]
