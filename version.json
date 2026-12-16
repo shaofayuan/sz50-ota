@@ -2,7 +2,7 @@
   "version": "1.5.38",
   "platform": "",
   "released": "2026-12-16",
-  "note": "修复WiFi6有网时信号显示--(移除reg判据)",
+  "note": "信号修复",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "8a2e8a1af623dcb90ef17ace6835d3171ba80cbd7fe9b28827c666bbf0611d31"
+      "sha256": "be2da24e8a3ded98e05105c6b708c3cfda49bad4c072e5e1ae12a73f74f26c39"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",

@@ -2,7 +2,7 @@
   "version": "1.5.38",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "修复WiFi6有网时信号显示--(移除reg判据)",
+  "note": "信号修复",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "81e4052911a1b503aeb018b970c386251cb44253c73f4d583989fb9971890a83"
+      "sha256": "be2da24e8a3ded98e05105c6b708c3cfda49bad4c072e5e1ae12a73f74f26c39"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
