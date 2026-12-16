@@ -3497,6 +3497,20 @@ api_netenhance_dns() {
     _ne_call "ne_dns_apply '$_m'" >/dev/null 2>&1
     _ok "{\"ok\":true,\"Mode\":\"$_m\"}"
 }
+# ★ 2026-12-16：拦截强度切换 slim(3.6万条省内存) / full(10万条全量)
+api_netenhance_adlevel() {
+    [ -f "$_ne_lib" ] || { _err 1002 "网络增强模块不可用"; return 0; }
+    _body=$(_read_body)
+    _lv=$(printf '%s' "$_body" | sed -n 's/.*"level"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*/\1/p')
+    case "$_lv" in slim|full) ;; *) _err 1001 "level 必须是 slim 或 full"; return 0 ;; esac
+    if _ne_call "ne_adlevel_set '$_lv'"; then
+        _n=$(_ne_call 'ne_adlist_count')
+        _res 0 "已切换为$( [ "$_lv" = full ] && echo 全量 || echo 轻度 )拦截（$_n 条规则）"
+    else
+        _err 1003 "切换失败（全量名单下载失败?）"
+    fi
+}
+
 api_netenhance_v6() {
     _body=$(_read_body)
     _en=$(printf '%s' "$_body" | sed -n 's/.*"enable"[[:space:]]*:[[:space:]]*\([01]\).*/\1/p')
@@ -4274,6 +4288,7 @@ case "$QUERY_STRING" in
     *p=api/netenhance/adupdate*) api_netenhance_adupdate ;;
     *p=api/netenhance/adprogress*) api_netenhance_adprogress ;;
     *p=api/netenhance/adreset*)  api_netenhance_adreset ;;
+    *p=api/netenhance/adlevel*)  api_netenhance_adlevel ;;
     *p=api/netenhance/ad*)       api_netenhance_ad ;;
     *p=api/apn/list*)            api_apn_list ;;
     *p=api/apn/select*)          api_apn_select ;;
