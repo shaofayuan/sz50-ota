@@ -51,7 +51,9 @@ _dl() {
         _try=$((_try+1))
         rm -f "$_dst" 2>/dev/null
         if command -v curl >/dev/null 2>&1; then
-            curl -sL -m "$_per" --connect-timeout 8 -o "$_dst" "$_url" 2>/dev/null
+            # ★ 2026-12-16：-4 强制IPv4。电信卡DNS(::1本地转发)会返回IPv6地址,
+            #   但设备IPv6出网常不通→curl先试IPv6超时才回退,表现为'连不上服务器'。
+            curl -4 -sL -m "$_per" --connect-timeout 8 -o "$_dst" "$_url" 2>/dev/null
         elif command -v wget >/dev/null 2>&1; then
             wget -q -T "$_per" -O "$_dst" "$_url" 2>/dev/null
         else
