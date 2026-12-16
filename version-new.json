@@ -1,8 +1,8 @@
 {
-  "version": "1.5.60",
+  "version": "1.5.61",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "手机统计卡横滑布局",
+  "note": "修充电上限重启/延迟",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "24bff63c3d69f1272411e22cc4342373dc239ae7c6aa5f4ede66f611ffe4bdf7"
+      "sha256": "519d0c7da53ec13a3a4039bec179631ad4a469e44cd8d68a81c5c235089ad5f4"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",

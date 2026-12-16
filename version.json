@@ -1,8 +1,8 @@
 {
-  "version": "1.5.60",
+  "version": "1.5.61",
   "platform": "",
   "released": "2026-12-16",
-  "note": "手机统计卡横滑布局",
+  "note": "修充电上限重启/延迟+fyapp入OTA",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -30,6 +30,11 @@
       "sha256": "a9adfc72735e229391a555f95764c8e386d383f2841db01d10ba06154e7e60ea"
     },
     {
+      "path": "/home/root/fyapp/fyapp",
+      "url": "files/fyapp",
+      "sha256": "f6c04b616e468ab607fcbff5acc218dde370ed4b1aad4fb3a1498bbfb6d07046"
+    },
+    {
       "path": "/home/root/fyapp/lib/hotspot.sh",
       "url": "files/hotspot.sh",
       "sha256": "c66db18e8c6c5633f8ba1c309a3d47763b5f272433cda7a1b961634ef190af25"
@@ -37,7 +42,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "24bff63c3d69f1272411e22cc4342373dc239ae7c6aa5f4ede66f611ffe4bdf7"
+      "sha256": "519d0c7da53ec13a3a4039bec179631ad4a469e44cd8d68a81c5c235089ad5f4"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",

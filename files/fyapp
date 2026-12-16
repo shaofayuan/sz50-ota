@@ -1,0 +1,247 @@
+#!/bin/sh
+# fyapp —— 随身WiFi 本地守护进程（fyapp 替代）
+#
+# 用法:
+#   fyapp start      启动守护进程
+#   fyapp stop       停止
+#   fyapp restart    重启
+#   fyapp status     查看状态与转发规则
+#   fyapp once       只跑一轮巡检（调试用）
+#
+# 设计：本地优先。云端不可达时，热点/转发/LED 全部按本地配置正常运行。
+
+FYAPP_HOME=${FYAPP_HOME:-/home/root/fyapp}
+FYAPP_SELF=$0
+export FYAPP_HOME
+
+. "$FYAPP_HOME/lib/common.sh"
+
+# 各功能模块按需加载（尚未实现的阶段直接跳过，不影响已完成的模块）
+# ledw 必须在 led 之后加载（复用 led.sh 的 led_apply/led_off_all）。
+_fyapp_load_modules() {
+    for _m in net state led ledw hotspot clients web cloud task; do
+        [ -f "$FYAPP_LIB/$_m.sh" ] && . "$FYAPP_LIB/$_m.sh"
+    done
+}
+_fyapp_load_modules
+
+INTERVAL=$(conf_get interval)
+# 防御：值被写坏（如 conf 末行无换行导致粘连成 "5web_autostart=1"）时，
+# sleep 报错立即返回会让主循环变成全速忙循环，把 2 核 CPU 吃光、面板全线卡死。
+case "$INTERVAL" in
+    ''|*[!0-9]*) INTERVAL=5 ;;
+esac
+[ "$INTERVAL" -ge 1 ] 2>/dev/null || INTERVAL=5
+
+# 调用模块函数，未定义则静默跳过
+module_call() {
+    command -v "$1" >/dev/null 2>&1 || return 0
+    "$@"
+}
+
+# 单轮巡检
+fyapp_once() {
+    module_call net_ensure
+    module_call net_traffic_guard
+    module_call state_collect
+    module_call led_update
+    module_call clients_update
+    module_call connmand_ensure
+    module_call hotspot_ensure
+    module_call web_ensure
+    module_call cloud_report
+}
+
+# 主循环：5s 一拍，各模块按不同节拍执行
+fyapp_loop() {
+    _tick=0
+    # ★ 2026-12-16：开机立即应用充电上限（sysfs 重启即失效）。
+    #   原来 batt_ensure 挂在 _tick%12（60s）里，开机后要等最多60秒才生效，
+    #   这段窗口默认全速充电，用户感知「重启后充电上限完全不生效」。
+    module_call batt_ensure
+    while true; do
+        _tick=$((_tick + 1))
+
+        # net: 每 10s
+        [ $((_tick % 2)) -eq 1 ] && module_call net_ensure
+
+        # connmand 保活: 每 10s（热点/数据网络的前提，原厂开机拉起常失败，需更快兜回）
+        [ $((_tick % 2)) -eq 0 ] && module_call connmand_ensure
+
+        # v1.10: LED worker 保活: 每 10s（worker 挂在 5s 兜底灯逻辑也能跑，这里补拉起）
+        [ $((_tick % 2)) -eq 0 ] && module_call ledw_ensure
+
+        # 达量断网 / task: 每 60s（设备无 crond，定时任务靠这里驱动）
+        if [ $((_tick % 12)) -eq 0 ]; then
+            module_call vnstatd_ensure
+            module_call net_traffic_guard
+            module_call task_tick
+        fi
+
+        # ★ 充电上限：每10s复核一次（sysfs 轻量读写），不再跟60s的task绑一起。
+        #   从「不生效」到「生效」最长等待从60s降到10s。
+        [ $((_tick % 2)) -eq 0 ] && module_call batt_ensure
+
+        # state: 全量（含 AT 信号段）每 10s；fast（只刷 sysfs 段）每 5s。
+        # 「WiFi 开关 / 接入设备」这些用户点一下就盯着看的字段都在 sysfs 段，
+        # 原来整份快照 12~13s 才落一次（10s 节拍 + 1.6s 采集），面板看着像没反应。
+        # 拆开后这两类字段 5s 起步刷新，AT 仍保持 10s 一次（单 AT 槽铁律）。
+        if [ $((_tick % 2)) -eq 0 ]; then
+            module_call state_collect
+        else
+            module_call state_collect fast
+        fi
+
+        # led: 每 5s
+        module_call led_update
+
+        # clients: 每 15s
+        [ $((_tick % 3)) -eq 0 ] && module_call clients_update
+
+        # hotspot: 每 30s
+        [ $((_tick % 6)) -eq 0 ] && module_call hotspot_ensure
+
+        # web: 每 30s（原厂高级后台掉线自愈）
+        [ $((_tick % 6)) -eq 3 ] && module_call web_ensure
+
+        # cloud: 每 10s（排在 state 之后，保证上报的是本轮新采集的状态）
+        [ $((_tick % 2)) -eq 0 ] && module_call cloud_report
+
+        # 只读接口的常驻采集：把 network/sim/sys 的重算从 CGI 请求路径挪到后台，
+        # 面板请求因此只做一次 cat。web_collect 内部会判「面板最近是否有人用」，
+        # 没人用就一拍都不采。net 每拍(5s)、sim/sys 各 10s 交替（互不同时跑）。
+        module_call web_collect net
+        if [ $((_tick % 2)) -eq 0 ]; then
+            module_call web_collect sim
+        else
+            module_call web_collect sys
+        fi
+
+        sleep "$INTERVAL"
+    done
+}
+
+start_daemon() {
+    if is_running; then
+        logi "已在运行 (pid $(cat "$FYAPP_PID" 2>/dev/null))"
+        echo "fyapp 已在运行 (pid $(cat "$FYAPP_PID" 2>/dev/null))"
+        return 0
+    fi
+
+    rm -f "$FYAPP_PID"
+
+    # 必须真正脱离当前会话，否则 adb/登录会话退出时守护进程会被回收
+    if command -v setsid >/dev/null 2>&1; then
+        setsid "$FYAPP_SELF" __daemon >/dev/null 2>&1 &
+    else
+        nohup "$FYAPP_SELF" __daemon >/dev/null 2>&1 &
+    fi
+
+    _i=0
+    while [ "$_i" -lt 5 ]; do
+        is_running && break
+        sleep 1
+        _i=$((_i + 1))
+    done
+
+    if is_running; then
+        logi "启动完成 (pid $(cat "$FYAPP_PID" 2>/dev/null))"
+        echo "fyapp 已启动 (pid $(cat "$FYAPP_PID" 2>/dev/null))"
+        return 0
+    fi
+    loge "启动失败"
+    echo "fyapp 启动失败"
+    return 1
+}
+
+stop_daemon() {
+    if ! is_running; then
+        rm -f "$FYAPP_PID"
+        echo "fyapp 未在运行"
+        return 0
+    fi
+
+    _p=$(cat "$FYAPP_PID" 2>/dev/null)
+    # 兜底: pidfile 为空/指向死 pid 时, 用 cmdline 找到真守护再杀,
+    # 否则 stop 杀不掉真守护 -> 下次 start 又起一个, 形成双守护.
+    if [ -z "$_p" ] || ! kill -0 "$_p" 2>/dev/null; then
+        _p=$(_daemon_pid)
+    fi
+    [ -z "$_p" ] && { rm -f "$FYAPP_PID"; echo "fyapp 未在运行"; return 0; }
+    kill "$_p" 2>/dev/null
+
+    _i=0
+    while [ "$_i" -lt 10 ]; do
+        kill -0 "$_p" 2>/dev/null || break
+        sleep 1
+        _i=$((_i + 1))
+    done
+
+    if kill -0 "$_p" 2>/dev/null; then
+        kill -9 "$_p" 2>/dev/null
+    fi
+
+    rm -f "$FYAPP_PID"
+    # v1.10: LED worker 是独立进程，守护停了他不能留（否则灯还会被驱动）
+    module_call ledw_stop >/dev/null 2>&1
+    logi "守护进程已停止 (pid $_p)"
+    echo "fyapp 已停止"
+}
+
+show_status() {
+    if is_running; then
+        echo "运行中 (pid $(cat "$FYAPP_PID" 2>/dev/null))"
+    else
+        echo "未运行"
+    fi
+    echo "--- 配置 ---"
+    module_call state_ident
+    echo "led_owner=$(conf_get led_owner)"
+    # cloud_url / 设备标识实际存在 cloud.conf 与 device_id 缓存里，直接展示生效值
+    echo "cloud_url=$(module_call cloud_url)"
+    echo "device_id=$DEV_ID"
+    echo "imei=$DEV_IMEI"
+    echo "--- 转发 ---"
+    module_call net_report
+    echo "--- 最近日志 ---"
+    tail -n 15 "$FYAPP_LOG" 2>/dev/null
+}
+
+case "$1" in
+    start)   start_daemon ;;
+    stop)    stop_daemon ;;
+    restart) stop_daemon; start_daemon ;;
+    status)  show_status ;;
+    once)    fyapp_once; echo "已执行一轮巡检" ;;
+    led)     shift; led_cli "$@" ;;
+    ledw)    shift; ledw_cli "$@" ;;
+    hotspot) shift; hotspot_cli "$@" ;;
+    clients) shift; clients_cli "$@" ;;
+    task)    shift; task_cli "$@" ;;
+    web)     shift; web_cli "$@" ;;
+    __daemon)
+        echo $$ > "$FYAPP_PID"
+        trap 'rm -f "$FYAPP_PID"; exit 0' TERM INT
+        logi "守护进程启动 (pid $$)"
+        # 开机时 WiFi 芯片（sc2355）偶发枚举失败：驱动加载了但没有 wlan0，
+        # connman 里也就没有 WiFi 技术项，热点再也起不来。启动时先补一次检测，
+        # 免得等到第一轮巡检（30s 后）才发现
+        module_call hs_ensure_wlan
+        # 原厂 S90connman 开机拉起 connmand 常因 modem 未就绪而失败退出，
+        # 这里开机就补一次；若 modem 还没好会走冷却重试，不必等第一轮巡检
+        module_call connmand_ensure
+        # 流量统计依赖 vnstatd，开机就拉起来，别等第一轮 60s 巡检
+        module_call vnstatd_ensure
+        # 2026-09-28: 开机立刻拉起热点。原来只有主循环 tick 6（=30s）才第一次
+        # hotspot_ensure，开机后要干等 30s 热点才广播（用户反馈"开机 WiFi 启动很慢"）。
+        module_call hotspot_ensure
+        # v1.10: 拉起 LED worker（100ms 节拍 + 事件驱动，对齐原厂灯控架构）。
+        # 放在热点之后：worker 启动要探测桥接口名。
+        module_call ledw_start
+        fyapp_loop
+        ;;
+    *)
+        echo "用法: $0 {start|stop|restart|status|once|led|ledw|hotspot|clients|task|web}"
+        exit 1
+        ;;
+esac
