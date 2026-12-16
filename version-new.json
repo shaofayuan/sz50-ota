@@ -1,13 +1,13 @@
 {
-  "version": "1.5.55",
+  "version": "1.5.56",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "修重启网络让位逻辑",
+  "note": "修SIM未启用显示已注册",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "8426b9d4217bf0ad093b3d2ef6bb7bf7ad49e5181a6c33ee1e813da1ac01a3c9"
+      "sha256": "77b6fc33be6551cd0f73a694f549330cb0416ea00959d58f4afeee2d399a1902"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "b55fb0ed9cd177e5661f76d8c67e242772d647936615c8ccbd6da8aaa61fc02c"
+      "sha256": "4371f1220075051478bf334b4ed7387f0bc5c8735e7cb4e0b1fd7cc35eaedc48"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
