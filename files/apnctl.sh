@@ -65,8 +65,9 @@ apn_get() {
         _fb_pass=$(_apn_conf_get apn_pass)
         _fb_auth=$(_apn_conf_get apn_auth)
         [ -n "$_fb_auth" ] || _fb_auth=none
-        printf '{"Context":"%s","Name":"%s","User":"%s","Pass":"%s","Auth":"%s","Type":"internet","Active":false}' \
-            "$_ctx" "$_fb_name" "$_fb_user" "$_fb_pass" "$_fb_auth"
+        _rec=$(apn_auto_detect 2>/dev/null)
+        printf '{"Context":"%s","Name":"%s","User":"%s","Pass":"%s","Auth":"%s","Type":"internet","Active":false,"Recommended":"%s"}' \
+            "$_ctx" "$_fb_name" "$_fb_user" "$_fb_pass" "$_fb_auth" "$_rec"
         return 0
     fi
     _name=$(_apn_get_prop "$_ctx" AccessPointName)
@@ -85,9 +86,11 @@ apn_get() {
         _apn_conf_set apn_pass "$_pass"
         _apn_conf_set apn_auth "$_auth"
     }
-    printf '{"Context":"%s","Name":"%s","User":"%s","Pass":"%s","Auth":"%s","Type":"%s","Active":%s}' \
+    # ★ 2026-12-16：附运营商推荐APN，供面板在APN为空时提示(广电卡cbnet等)
+    _rec=$(apn_auto_detect 2>/dev/null)
+    printf '{"Context":"%s","Name":"%s","User":"%s","Pass":"%s","Auth":"%s","Type":"%s","Active":%s,"Recommended":"%s"}' \
         "$_ctx" "$_name" "$_user" "$_pass" "$_auth" "$_type" \
-        "$([ "$_active" = true ] && echo true || echo false)"
+        "$([ "$_active" = true ] && echo true || echo false)" "$_rec"
 }
 
 # 写 APN（参数：$1 name $2 user $3 pass $4 auth）

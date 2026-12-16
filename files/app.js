@@ -1944,10 +1944,17 @@
                     '</div>';
             }).join('');
         }
+        /* ★ 2026-12-16：APN为空时显示运营商推荐值(广电cbnet等)，
+           避免用户看到"--"却不知道该填什么(远程刷广电卡反馈)。 */
+        var _rec = cur.Recommended || '';
+        var _nameShow = cur.Name || (_rec ? _rec : '--');
+        var _recTag = (!cur.Name && _rec) ? ' <span class="tag orange" title="当前运营商推荐，尚未写入">推荐</span>' : '';
         var currentLine = field('当前接入的默认 APN',
-            '<b class="mono t-green" style="font-size:15px">' + esc(cur.Name || '--') + '</b> ' +
+            '<b class="mono t-green" style="font-size:15px">' + esc(_nameShow) + '</b>' + _recTag + ' ' +
             (cur.Active ? '<span class="tag green">已接入</span>' : '<span class="tag">未激活</span>') +
             '<span style="color:#8a94a6;font-size:12px;margin-left:8px">认证 ' + esc(cur.Auth || 'none') + '</span>');
+        var _phApn = _rec ? _rec : 'cmnet';
+        var _phName = _rec ? '运营商推荐' : '中国移动';
 
         /* ---- 卡片2：新建接入点 ---- */
         var emptySlots = list.filter(function (x) { return !x.Apn; });
@@ -1965,14 +1972,16 @@
                 title: '新建接入点', sub: '把新的 APN 写入空闲槽位', icon: 'plus', color: 'c-cyan', grad: 'g-cyan',
                 body:
                     field('保存到槽位', '<select id="apnNewSlot" style="flex:1">' + slotOpts + '</select>') +
-                    field('名称', '<input type="text" id="apnNewName" placeholder="中国移动" style="flex:1">') +
-                    field('APN', '<input type="text" id="apnNewApn" placeholder="cmnet / cmiot" style="flex:1">') +
+                    field('名称', '<input type="text" id="apnNewName" placeholder="' + _phName + '" style="flex:1">') +
+                    field('APN', '<input type="text" id="apnNewApn" placeholder="' + _phApn + '" style="flex:1">') +
                     field('用户名', '<input type="text" id="apnNewUser" placeholder="可留空" style="flex:1">') +
                     field('密码', '<input type="password" id="apnNewPass" placeholder="可留空" style="flex:1">') +
                     field('认证类型', '<select id="apnNewAuth" style="flex:1">' + optsOf(APN_AUTH, 'none') + '</select>') +
                     field('APN 协议', '<select id="apnNewProto" style="flex:1">' + optsOf(APN_PROTO, 'IP') + '</select>') +
                     '<div style="text-align:right;margin-top:8px"><button class="btn primary sm" data-act="apnCreate">新建接入点</button></div>' +
-                    alertBox('国内卡一般只填 APN（cmnet）即可；创建后到左侧「选用」。', 'info')
+                    alertBox(_rec
+                        ? ('检测到运营商推荐 APN：<b>' + esc(_rec) + '</b>，填入上框后「新建接入点」再到左侧「选用」。')
+                        : '国内卡一般只填 APN（cmnet）即可；创建后到左侧「选用」。', 'info')
             }) + '</div>';
     }
 

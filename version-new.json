@@ -1,13 +1,13 @@
 {
-  "version": "1.5.62",
+  "version": "1.5.63",
   "platform": "new",
-  "released": "2026-12-16",
-  "note": "广电APN自动推断",
+  "released": "2026-12-17",
+  "note": "APN界面显示运营商推荐",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "77b6fc33be6551cd0f73a694f549330cb0416ea00959d58f4afeee2d399a1902"
+      "sha256": "976d7c8db127d490ba8a2761deafdc89ff803a76cf4cdb43c2d61ffbc51fb467"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "e2b4240d5baee20386d7a330b59c286ba1cfb096cf3f811a5ea21b691a4cbd1a"
+      "sha256": "fcb93931843bd8381f805098494c13c223b6bb2cc12f947ccdcb802e913b1b31"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -47,7 +47,7 @@
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
       "url": "files-new/apnctl.sh",
-      "sha256": "ccc05d6937be8b2645d8520f575e76886d00ae91212776aca0403d5a21a865cc"
+      "sha256": "780231b816fea9775e56092097b70781005b07c427026b26e23f2d9aa3d1cf31"
     },
     {
       "path": "/home/root/sz50d.sh",

@@ -1,13 +1,13 @@
 {
-  "version": "1.5.62",
+  "version": "1.5.63",
   "platform": "",
-  "released": "2026-12-16",
-  "note": "广电APN自动推断",
+  "released": "2026-12-17",
+  "note": "APN界面显示运营商推荐",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
       "url": "files/apnctl.sh",
-      "sha256": "ccc05d6937be8b2645d8520f575e76886d00ae91212776aca0403d5a21a865cc"
+      "sha256": "780231b816fea9775e56092097b70781005b07c427026b26e23f2d9aa3d1cf31"
     },
     {
       "path": "/webui/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "cb8521bcef68c5a5b15015104a31f52f0779ff28b6cfdee65be16f13a1b74e00"
+      "sha256": "e8044f487d5fb9957fc63074a6d58e10b5d95805014fab7f19f2cbddc9f3965d"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -42,7 +42,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "e2b4240d5baee20386d7a330b59c286ba1cfb096cf3f811a5ea21b691a4cbd1a"
+      "sha256": "fcb93931843bd8381f805098494c13c223b6bb2cc12f947ccdcb802e913b1b31"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
