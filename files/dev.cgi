@@ -617,6 +617,14 @@ api_update_url() {
     [ -n "$_u" ] || _u=$(sed -n 's/^[[:space:]]*update_url[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '\r')
     printf '%s' "$_u"
 }
+# ★ 2026-12-16：双下载通道（Gitee主 / GitHub备），供更新对话框选择
+api_update_sources() {
+    _g=$(sed -n 's/^[[:space:]]*update_url_gitee[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '\r')
+    _h=$(sed -n 's/^[[:space:]]*update_url[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '\r')
+    _mf=$(sed -n 's/^[[:space:]]*manifest[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '\r')
+    _res 0 "{\"gitee\":\"$(_jesc "$_g")\",\"github\":\"$(_jesc "$_h")\",\"manifest\":\"$(_jesc "$_mf")\"}"
+}
+
 # ★ 2026-12-16 二次修：check 必须异步。
 #   v1.5.38 改用 raw.githubusercontent.com 小清单，但设备网络(移动/电信)普遍
 #   解析/连接失败 → 两网都"无法连接服务器"。改回 codeload(已验证两网可达)，
@@ -659,6 +667,16 @@ api_update_checkresult() {
 
 api_update_apply() {
     _u=$(api_update_url)
+    # ★ 2026-12-16：允许前端指定下载通道(url参数)。白名单校验防注入：
+    #   只接受 gitee.com / github.com / codeload.github.com 的 https URL。
+    _ab=$(_read_body)
+    _ub=$(printf '%s' "$_ab" | sed -n 's/.*"url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    case "$_ub" in
+        https://gitee.com/*|https://github.com/*|https://codeload.github.com/*|https://raw.githubusercontent.com/*)
+            _u="$_ub" ;;
+        '') ;;
+        *) _err 1001 "非法下载源"; return 0 ;;
+    esac
     [ -n "$_u" ] || { _err 1001 "未配置更新地址"; return 0; }
     [ -x "$OTA_SH" ] || { _err 1002 "设备缺少 ota.sh"; return 0; }
     # ★ 2026-12-14 修：防重复——ota.run 存在说明已有升级在跑，拒绝再启动第二个，
@@ -4288,6 +4306,7 @@ fi
 case "$QUERY_STRING" in
     *p=api/get/sysinfo*)         api_sysinfo ;;
     *p=api/get/network*)         api_network ;;
+    *p=api/update/sources*)     api_update_sources ;;
     *p=api/update/checkresult*)  api_update_checkresult ;;
     *p=api/update/check*)        api_update_check ;;
     *p=api/update/apply*)        api_update_apply ;;

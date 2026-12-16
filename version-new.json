@@ -1,13 +1,13 @@
 {
-  "version": "1.5.43",
+  "version": "1.5.44",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "Gitee主源+GitHub备源双源",
+  "note": "双通道UI:Gitee主/GitHub备",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "979b73d094e7bb571da1fdfb5fb27e18740de4c828fa1447dbbf23122f1322d8"
+      "sha256": "69e85c02f17589a259b0fd0cd2928fa0558ac3a1380909a1be0290b4bec3ba55"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "59203e05dc4a14859a53807bfb9b4fe4215ebaf35188bd62a9077a8fc98edf56"
+      "sha256": "4eb7520ae1e8b5a446185a4387624d8b05265463c3330f23bac94ffc6493a993"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "a1e00f2f5577e541f53f5b0f6fe00fd28fd6da2b3d3fd0a040fb4810b48ab19f"
+      "sha256": "c17f973e1378bc6e74ad1c3c5c85b75afccaa33e51e969394024f3bbd53c94aa"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",

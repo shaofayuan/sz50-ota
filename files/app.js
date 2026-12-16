@@ -3114,15 +3114,44 @@
                                     '<div>' + otaEsc(d.note || '无说明') + '</div>';
                                 var btns = [];
                                 if (hasNew) {
-                                    btns.push({ text: '立即更新', cls: 'primary sm', onClick: function () {
-                                        otaLoading('正在下发升级指令…');
-                                        run(function () {
-                                            return act('api/update/apply', {}).then(function () { otaPollStart(); });
-                                        });
-                                    }});
+                                    /* ★ 2026-12-16：双通道下载。先取通道配置，展示两个按钮：
+                                       通道一 Gitee(国内快,主) / 通道二 GitHub(备用)。 */
+                                    run(function () { return get('api/update/sources'); }).then(function (src) {
+                                        src = src || {};
+                                        var doApply = function (url, label) {
+                                            otaLoading('正在通过' + label + '下发升级…');
+                                            run(function () {
+                                                return act('api/update/apply', url ? { url: url } : {})
+                                                    .then(function (r) {
+                                                        if (r && r.ok === false) throw new Error(r.msg || '升级下发失败');
+                                                        otaPollStart();
+                                                    });
+                                            }).catch(function (e) {
+                                                otaShowDialog('更新失败', otaEsc(e.message || e), [
+                                                    { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
+                                                ]);
+                                            });
+                                        };
+                                        var chBtns = [];
+                                        if (src.gitee) chBtns.push({ text: '通道一 · Gitee', cls: 'primary sm',
+                                            onClick: function () { doApply(src.gitee, '通道一 Gitee'); } });
+                                        if (src.github) chBtns.push({ text: '通道二 · GitHub', cls: 'sm',
+                                            onClick: function () { doApply(src.github, '通道二 GitHub'); } });
+                                        if (!chBtns.length) chBtns.push({ text: '立即更新', cls: 'primary sm',
+                                            onClick: function () { doApply(null, '默认通道'); } });
+                                        chBtns.push({ text: '关闭', cls: 'sm', onClick: otaCloseDialog });
+                                        otaShowDialog(hasNew ? '发现新版本 · 选择下载通道' : '已是最新版本',
+                                            body + '<div style="color:#8a94a6;font-size:12px;margin-top:10px">' +
+                                            '通道一 Gitee 国内快（主）；通道二 GitHub 备用。任选其一。</div>', chBtns);
+                                    }, function () {
+                                        otaShowDialog(hasNew ? '发现新版本' : '已是最新版本', body, [
+                                            { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
+                                        ]);
+                                    });
+                                } else {
+                                    btns.push({ text: '关闭', cls: 'sm', onClick: otaCloseDialog });
+                                    otaShowDialog('已是最新版本', body, btns);
                                 }
-                                btns.push({ text: '关闭', cls: 'sm', onClick: otaCloseDialog });
-                                otaShowDialog(hasNew ? '发现新版本' : '已是最新版本', body, btns);
                             });
                         };
                         return poll();

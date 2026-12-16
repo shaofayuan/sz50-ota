@@ -1,8 +1,8 @@
 {
-  "version": "1.5.43",
+  "version": "1.5.44",
   "platform": "",
   "released": "2026-12-16",
-  "note": "Gitee主源+GitHub备源双源",
+  "note": "双通道UI:Gitee主/GitHub备",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -17,7 +17,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "0dafbca862fc35b6a0432b9043be6fb91aa133218c8831a11cfe83dfb3aa5dac"
+      "sha256": "354157193db804ab05e7f11ccca714d67653bc851e477c6d252f6d9fbe81cb43"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -27,7 +27,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "01e17e3fbcef05c33549af31c3924e2c0802549387ed69ceea6d1d31349e8211"
+      "sha256": "dab4a813d7315cf38539267f791c6e4a06bfe1871f602f000713b11d0d306c51"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "59203e05dc4a14859a53807bfb9b4fe4215ebaf35188bd62a9077a8fc98edf56"
+      "sha256": "4eb7520ae1e8b5a446185a4387624d8b05265463c3330f23bac94ffc6493a993"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
