@@ -1,8 +1,8 @@
 {
-  "version": "1.5.63",
+  "version": "1.5.64",
   "platform": "",
   "released": "2026-12-17",
-  "note": "APN界面显示运营商推荐",
+  "note": "重启强制数据卡自动",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -42,7 +42,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "fcb93931843bd8381f805098494c13c223b6bb2cc12f947ccdcb802e913b1b31"
+      "sha256": "08e28608884ce40baf4f3736a27df91ff5f585568112c44a54f1820aa86b067f"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
