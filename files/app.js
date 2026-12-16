@@ -1937,6 +1937,15 @@
                     ' · dnsmasq ' + (dns.Running ? '<span class="t-green">运行中</span>' : '<span class="t-muted">未运行</span>') +
                     '<br>已拦截 <b class="t-red">' + (dns.Blocked || 0) + '</b> 次 · 规则库 <b>' + (dns.Rules || 0) + '</b> 条' +
                     '</div>' +
+                    /* ★ 2026-12-16：拦截强度选项。轻度3.6万条(省12MB内存)，全量10万条(拦截更全)。 */
+                    (mode === 'adblock' ? field('拦截强度',
+                        '<span style="display:flex;gap:8px;flex-wrap:wrap">' +
+                        '<button class="band' + ((dns.AdLevel || 'slim') === 'slim' ? ' on' : '') +
+                        '" data-act="neAdLevel" data-level="slim" title="3.6万条主流广告域名，省约12MB内存">轻度拦截</button>' +
+                        '<button class="band' + ((dns.AdLevel || 'slim') === 'full' ? ' on' : '') +
+                        '" data-act="neAdLevel" data-level="full" title="anti-AD全量10万条，拦截更全但多占约12MB内存">全量拦截</button>' +
+                        '</span>' +
+                        '<div style="color:#8a94a6;font-size:12px;margin-top:4px">轻度≈3.6万条（省内存）/ 全量≈10万条（拦截更全）；首次切全量需联网下载名单。</div>') : '') +
                     field('上游 DNS', '<input type="text" id="neUpstream" value="' + esc(dns.Upstream || '') +
                         '" placeholder="223.5.5.5,114.114.114.114" style="flex:1">') +
                     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">' +
@@ -2917,6 +2926,16 @@
                 run(function () {
                     return act('api/netenhance/dns', { mode: neMode }).then(function () {
                         toast('DNS 模式已切换为' + (neMode === 'adblock' ? '广告拦截' : neMode === 'relay' ? 'DNS转发' : '系统直连'), 'ok');
+                        pageNetenh();
+                    });
+                });
+                break;
+            case 'neAdLevel':
+                var neLv = t.getAttribute('data-level');
+                if (!neLv) break;
+                run(function () {
+                    return act('api/netenhance/adlevel', { level: neLv }).then(function () {
+                        toast('拦截强度已切换为' + (neLv === 'full' ? '全量' : '轻度'), 'ok');
                         pageNetenh();
                     });
                 });
