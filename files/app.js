@@ -734,7 +734,18 @@
            CESQ NR RSRP(约 -73) 换算虚高，不能用。5G 取 sc.Rsrp，4G 取 Signal.Rsrp。 */
         var scR = (net.ServingCell || {}).Rsrp;
         var r4Net = (net.Signal && net.Signal.Rsrp != null && net.Signal.Rsrp !== 'null') ? numOr(net.Signal.Rsrp) : null;
-        var dbm = (scR != null && scR !== undefined) ? numOr(scR) : r4Net;
+        var nrRsrp = (net.Signal && net.Signal.NrRsrp != null && net.Signal.NrRsrp !== 'null') ? numOr(net.Signal.NrRsrp) : null;
+        /* ★ 2026-12-16：顶部信号与网络信息卡必须同源。
+           网络信息卡第667行 5G 优先 Signal.NrRsrp(CESQ NR,实测-74)，
+           而 ServingCell.Rsrp 来自 SPENGMD 邻区扫描(5G-SA 下拿到的是4G邻区-105)。
+           旧版顶部优先 scR → 用户看到"顶部4G信号-105/网络卡5G信号-74"矛盾。
+           修：5G态(nr5g/lte_nr/含nr)优先 nrRsrp；4G态用 r4Net/scR。 */
+        var _techSig = String((net || {}).Technology || '');
+        var _is5g = (_techSig.indexOf('nr') >= 0 || _techSig === '5g');
+        var dbm;
+        if (_is5g && nrRsrp != null) dbm = nrRsrp;
+        else if (r4Net != null) dbm = r4Net;
+        else if (scR != null && scR !== undefined) dbm = numOr(scR);
         if (dbm == null || dbm === '') dbm = sig.dbm !== '' && sig.dbm != null ? sig.dbm : (net.Signal && net.Signal.Dbm);
         var pct = sig.percent !== '' && sig.percent != null ? sig.percent : (net.Signal && net.Signal.Percent);
         /* ★ 2026-12-16：无网络时 modem CESQ/CSQ 是残值(实测 CEREG=2,0 仍报 -113)，
@@ -767,7 +778,8 @@
             {
                 k: '信号强度', icon: 'signal', color: 'c-purple',
                 v: (dbm != null && dbm !== '' ? dbm + ' dBm'
-                    : (scR != null && scR !== undefined ? numOr(scR) + ' dBm' : (pct ? pct + '%' : '--'))),
+                    : (_is5g && nrRsrp != null ? nrRsrp + ' dBm'
+                    : (scR != null && scR !== undefined ? numOr(scR) + ' dBm' : (pct ? pct + '%' : '--')))),
                 cls: ''
             },
             { k: '设备温度', v: (th.soc_c != null ? th.soc_c + '℃' : '--'), cls: 't-orange', icon: 'temp', color: 'c-orange' },

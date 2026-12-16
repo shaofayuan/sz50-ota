@@ -1,13 +1,13 @@
 {
-  "version": "1.5.39",
+  "version": "1.5.40",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "v1.5.39",
+  "note": "修复5G-SA信号回归",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "67fad49f035fef9046336e06cd6f02fa008d86504f9ec0bf7d3eebe2764f72ff"
+      "sha256": "802fd4770bb2eb0aa5b063e76f753e81052485b47949e0590a2f121e8544e090"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "dcbbdd7a3e9447e60b7df3ddd20931a2882689e6b36a7dc3e2028ac50f3057be"
+      "sha256": "723eb7f468f0c1ecffb190385c9bc349df243a0e1a869940061d8980ee8aeed2"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -27,7 +27,7 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files-new/state.sh",
-      "sha256": "e14341c485b61fb04c84edc5b8427e7fc1ad9e08631c61d0917263871bf84f16"
+      "sha256": "ae67c4959ba6631c12a5a54f51c30ea466ff3fe943e441575f2eef8eca7d2271"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
