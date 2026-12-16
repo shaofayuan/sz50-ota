@@ -34,14 +34,17 @@ prog running 96 "$TOTAL" "$TOTAL" "校验转换并精简规则"
 # anti-AD 原始 address=/domain/ → 加 0.0.0.0；
 # ★ 内存优化(2026-12-15)：只保留域名<=15字符的主流广告域名(约3.6万条)，
 #   丢弃长尾子域。实测10万条占21MB、3.6万条占8.7MB，省12MB。
-sed -n 's|^address=/\([^/]*\)/$|\1|p' "$TMP" \
+sed -n 's|^address=/\([^/]*\)/$|address=/\1/0.0.0.0|p' "$TMP" > "$TMP.full" 2>/dev/null
+sed -n 's|^address=/\([^/]*\)/0\.0\.0\.0$|\1|p' "$TMP.full" \
     | awk 'length($0)<=15 {print "address=/" $0 "/0.0.0.0"}' > "$TMP.slim" 2>/dev/null
 [ -s "$TMP.slim" ] || { prog fail 0 0 "$TOTAL" "精简失败，原名单已保留"; rm -f "$TMP"; exit 1; }
-mv -f "$TMP.slim" "$LIST" 2>/dev/null || {
-    prog fail 0 0 "$TOTAL" "写入失败，原名单已保留"; exit 1;
-}
-rm -f "$TMP"
-_n=$(grep -c '^address=/' "$LIST" 2>/dev/null)
+{ echo "# anti-AD 轻度名单(<=15字符)"; cat "$TMP.slim"; } > "$LIST" 2>/dev/null
+{ echo "# anti-AD 全量名单"; cat "$TMP.full"; } > "$D/adblock-full.conf" 2>/dev/null
+rm -f "$TMP" "$TMP.full" "$TMP.slim"
+# 当前档位决定规则数显示
+_LV=$(sed -n 's/^adblock_level=//p' /home/root/fyapp/fyapp.conf 2>/dev/null | tail -n1 | tr -d '\r')
+[ "$_LV" = "full" ] && [ -f "$D/adblock-full.conf" ] && LIST_NOW=$D/adblock-full.conf || LIST_NOW=$LIST
+_n=$(grep -c '^address=/' "$LIST_NOW" 2>/dev/null)
 echo "$_n" > "$D/adblock.rules"
 # 正在adblock模式则重载dnsmasq
 _mode=$(sed -n 's/^dns_mode=//p' /home/root/fyapp/fyapp.conf 2>/dev/null | tail -n1 | tr -d '\r')
