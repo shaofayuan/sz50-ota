@@ -1,13 +1,13 @@
 {
-  "version": "1.5.50",
+  "version": "1.5.51",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "修复Gitee新机清单manifest",
+  "note": "修otaVerCur作用域",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "13167488b87343caae3888f301299ae2d2f16b29f33262420bd15813bd777b39"
+      "sha256": "7e4a1e97b8bbf07722e7f6693362f59f7cd62faac74a144007217297730e2610"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "7b642202e24d589971a4e568626c395f26b3c1231dc44f4161e18fd79da89633"
+      "sha256": "3e691c80b2e35e791c4d461f899da8d1e570b9c152d41668fb15b9033fc028c5"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",

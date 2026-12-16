@@ -1,8 +1,8 @@
 {
-  "version": "1.5.50",
+  "version": "1.5.51",
   "platform": "",
   "released": "2026-12-16",
-  "note": "修复Gitee新机清单manifest",
+  "note": "修otaVerCur作用域",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -17,7 +17,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "d1cfe28d73fad28ccf566f59e2a8eb3f4c6173ddc7f10a2cef7fc68e81107686"
+      "sha256": "0fcbd497ee05e08f96476b1aeb1dc655ec7dee5818a1d62fe824d09923fc5fdd"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "7b642202e24d589971a4e568626c395f26b3c1231dc44f4161e18fd79da89633"
+      "sha256": "3e691c80b2e35e791c4d461f899da8d1e570b9c152d41668fb15b9033fc028c5"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",

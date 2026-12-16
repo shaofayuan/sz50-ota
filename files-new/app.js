@@ -2333,6 +2333,24 @@
     /* ★ 2026-12-16 v2：单通道检查——check 带 url（后端 single 模式只校验该源），
        前端轮询 checkresult（已加 NO_CACHE，不会再缓存 running 转圈）。
        同版本 hasUpdate=0 → 只显示"已是最新"，无升级按钮。 */
+    /* ★ 2026-12-16：版本比较函数放全局——otaCheckChannel 和 otaCheck 都要用。
+       之前定义在 case 'otaCheck' 内部(块级作用域)，otaGitee/otaGitHub 按钮
+       调用 otaCheckChannel 时触发 "otaVerCur is not defined"。 */
+    function otaVerCur() {
+        var v = (document.getElementById('ver') || {}).textContent || '';
+        return String(v).replace(/^v/i, '').trim();
+    }
+    function otaVerNewer(a, b) {
+        var pa = String(a || '0').split('.').map(function (x) { return parseInt(x, 10) || 0; });
+        var pb = String(b || '0').split('.').map(function (x) { return parseInt(x, 10) || 0; });
+        for (var i = 0; i < Math.max(pa.length, pb.length); i++) {
+            var x = pa[i] || 0, y = pb[i] || 0;
+            if (x > y) return true;
+            if (x < y) return false;
+        }
+        return false;
+    }
+
     function otaCheckChannel(url, name) {
         otaLoading('正在通过 ' + name + ' 检查更新…');
         run(function () {
@@ -3196,23 +3214,6 @@
                 })();
                 break;
             case 'otaCheck':
-                // 当前版本以页面 #ver 为准（后端 local 读 ota_version 文件可能过期，
-                // 例如设备已升到1.5.1但文件还写1.3.9）。点分版本按数值逐段比较。
-                function otaVerCur() {
-                    var v = (document.getElementById('ver') || {}).textContent || '';
-                    return String(v).replace(/^v/i, '').trim();
-                }
-                function otaVerNewer(a, b) {
-                    var pa = String(a || '0').split('.').map(function (x) { return parseInt(x, 10) || 0; });
-                    var pb = String(b || '0').split('.').map(function (x) { return parseInt(x, 10) || 0; });
-                    for (var i = 0; i < Math.max(pa.length, pb.length); i++) {
-                        var x = pa[i] || 0, y = pb[i] || 0;
-                        if (x > y) return true;
-                        if (x < y) return false;
-                    }
-                    return false;
-                }
-
                 /* ★ 2026-12-16 v2：两通道完全分开——点"检查更新"先给两个独立入口，
                    点某个才用该源单独校验(check带url+single)，不做双通道交叉校验。
                    同版本不显示升级按钮，杜绝重复升级。 */
