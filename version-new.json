@@ -1,8 +1,8 @@
 {
-  "version": "1.5.40",
+  "version": "1.5.41",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "修复5G-SA信号回归",
+  "note": "新机禁用档位自愈修复SA邻区",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "723eb7f468f0c1ecffb190385c9bc349df243a0e1a869940061d8980ee8aeed2"
+      "sha256": "26b258a8533c8a955d665d18402a8c906b87d4f5fc86df2229e096a000516ea3"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -37,7 +37,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files-new/net.sh",
-      "sha256": "7e9260bac4df0af02fa79a11e798d26880160024dc60ca73cfa221043dcbe873"
+      "sha256": "e83943b016f012e39de6d5d7e33b2986e67243c668dedfa4014123fc6ba57807"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "093f6679a9efe398d8d6024f8a90f2c56a07f7452175a4d54c68d36889eed19f"
+      "sha256": "f17f369110939882783e9bb44fe640b6662f13386502af4f9c2d33ea520b32cb"
     },
     {
       "path": "/mnt/data/netenhance/bin/dnsmasq",

@@ -218,29 +218,10 @@ batt_ensure() {
 
 # ★ 2026-12-16：档位0自愈。OTA/CFUN瞬间 NV 可能读回 0(非法)，导致卡搜不到网。
 # 读到任一槽为0时写回 131(自动)/3(让位)，60s冷却防抖。只在两槽都为0或明确为0时纠。
-NETMODE_HEAL_MARK=/mnt/data/.netmode_heal
-netmode_zero_heal() {
-    _np=$(/sbin/atcmd 'AT+SPTESTMODE?' 2>/dev/null | sed -n 's/^+SPTESTMODE: *//p' | tr -d '\r' | sed -n '1p')
-    [ -n "$_np" ] || return 0
-    _n1=$(printf '%s' "$_np" | cut -d, -f1 | tr -dc '0-9')
-    _n2=$(printf '%s' "$_np" | cut -d, -f2 | tr -dc '0-9')
-    case "$_n1:$_n2" in 0:*) ;; *:0) ;; *) return 0 ;; esac
-    _now=$(date +%s 2>/dev/null)
-    _last=$(cat "$NETMODE_HEAL_MARK" 2>/dev/null)
-    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-    [ $((_now - _last)) -lt 60 ] 2>/dev/null && return 0
-    echo "$_now" > "$NETMODE_HEAL_MARK" 2>/dev/null
-    # 按配置的目标档位纠正；无配置默认 131,3
-    _pref=$(conf_get netmode_pref)
-    case "$_pref" in
-        "NR 5G only") _pair='128,1' ;;
-        "LTE only")   _pair='3,131' ;;
-        *)            _pair='131,3' ;;
-    esac
-    /sbin/atcmd "AT+SPTESTMODE=$_pair" >/dev/null 2>&1
-    logi "网络档位自愈: 读到0, 写回 $_pair"
-}
-
+# ★ 2026-12-16：新机(WiFi6/ofono)不走 SPTESTMODE 档位，禁用此自愈。
+#   旧版在新机每60s写 AT+SPTESTMODE=131,3 会破坏 SA 注册 → 5G邻区消失
+#   （用户实测1.5.36正常/1.5.38异常）。保留空函数兼容调用点。
+netmode_zero_heal() { return 0; }
 # 充电上限（2026-12-15 简化）：用户只设一个"最高充电电量"(batt_chg_max, 默认100)。
 # 达到上限 → 写 constant_charge_current=0 停止充电（USB 仍供电给系统 = 直供电）；
 # 电量跌到上限-5% → 恢复充电（滞回，避免阈值附近反复开关）。

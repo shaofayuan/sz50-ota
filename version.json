@@ -1,8 +1,8 @@
 {
-  "version": "1.5.40",
+  "version": "1.5.41",
   "platform": "",
   "released": "2026-12-16",
-  "note": "修复5G-SA信号回归",
+  "note": "新机禁用档位自愈修复SA邻区",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "723eb7f468f0c1ecffb190385c9bc349df243a0e1a869940061d8980ee8aeed2"
+      "sha256": "26b258a8533c8a955d665d18402a8c906b87d4f5fc86df2229e096a000516ea3"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
