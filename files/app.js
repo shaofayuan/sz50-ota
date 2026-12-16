@@ -737,13 +737,14 @@
         var dbm = (scR != null && scR !== undefined) ? numOr(scR) : r4Net;
         if (dbm == null || dbm === '') dbm = sig.dbm !== '' && sig.dbm != null ? sig.dbm : (net.Signal && net.Signal.Dbm);
         var pct = sig.percent !== '' && sig.percent != null ? sig.percent : (net.Signal && net.Signal.Percent);
-        /* ★ 2026-12-16：无网络(未注册)时 modem 的 CESQ/CSQ 是残值(实测 CEREG=2,0 仍报 -113)，
-           顶部不该显示。判据与网络信息卡 notConn 一致：制式 unknown/空，或 state.reg 非 1/5。
-           清空 dbm/pct 让下面显示 --，避免"没网却显示信号强度"。 */
-        var _reg = String(sig.reg == null ? '' : sig.reg);
+        /* ★ 2026-12-16：无网络时 modem CESQ/CSQ 是残值(实测 CEREG=2,0 仍报 -113)，
+           顶部不该显示。★ 2026-12-16 二次修：判据必须与网络信息卡 notConn 完全同源——
+           只用 net.Technology (unknown/空)，绝不引入 state.reg。
+           原因：WiFi6 新机 CEREG stat 可能是 8/2 等非 1/5 值但数据正常，
+           旧版加 reg 判据把有网设备的信号误清成 "--"（用户实测反馈）。
+           state.sh 后端仍会清残值，前端这层只兜底网络卡口径。 */
         var _techNow = String((net || {}).Technology || '');
-        if (_techNow === 'unknown' || _techNow === '' ||
-            (_reg !== '' && _reg !== '1' && _reg !== '5')) {
+        if (_techNow === 'unknown' || _techNow === '') {
             dbm = null; pct = null;
         }
 

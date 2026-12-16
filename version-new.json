@@ -1,13 +1,13 @@
 {
-  "version": "1.5.37",
+  "version": "1.5.38",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "拦截强度选项(轻度/全量)+OTA强制IPv4",
+  "note": "修复WiFi6有网时信号显示--(移除reg判据)",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "26d6847270afe48c83ebc5c9e8df1ece43abd4e8421fed79333377ce422fdfe7"
+      "sha256": "67fad49f035fef9046336e06cd6f02fa008d86504f9ec0bf7d3eebe2764f72ff"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "8a2e8a1af623dcb90ef17ace6835d3171ba80cbd7fe9b28827c666bbf0611d31"
+      "sha256": "81e4052911a1b503aeb018b970c386251cb44253c73f4d583989fb9971890a83"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
