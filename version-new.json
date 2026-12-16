@@ -1,13 +1,13 @@
 {
-  "version": "1.5.48",
+  "version": "1.5.49",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "Gitee改raw逐文件+错误信息",
+  "note": "两通道按钮直接显示",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "ad7f2cecad13e31120edc42d83994b773895778b10065329b8cbabd34ab6e2d6"
+      "sha256": "13167488b87343caae3888f301299ae2d2f16b29f33262420bd15813bd777b39"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "cbe97c69be585574be503d8d9c589b49efad662d8d660f5b0dc95c08d5a101bc"
+      "sha256": "9c67b341cf28376100bddaae8e384f1ed089fc7b4d17a170bedea7b2ff937fd1"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",

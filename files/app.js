@@ -2437,9 +2437,14 @@
 
     function paintSys() {
         var sys = S.sys || {}, st = S.state || {};
+        /* ★ 2026-12-16：两通道直接在系统页并排显示（Gitee主/GitHub备），
+           每个按钮走各自单源检查，不再藏进"检查更新"二级弹窗。 */
+        var giteeBtn = '<button class="btn primary sm" data-act="otaGitee" title="国内源，速度快">Gitee 更新</button>';
+        var githubBtn = '<button class="btn sm" data-act="otaGitHub" title="备用源，全球可达">GitHub 更新</button>';
         var otaCardHTML = card({
-            title: '云端更新', sub: '在线升级固件', icon: 'cloud', color: 'c-teal', grad: 'g-teal',
-            body: '<button class="btn primary sm" data-act="otaCheck">检查更新</button>'
+            title: '云端更新', sub: '双通道 · 在线升级固件', icon: 'cloud', color: 'c-teal', grad: 'g-teal',
+            body: '<div style="display:flex;gap:8px;flex-wrap:wrap">' + giteeBtn + githubBtn + '</div>' +
+                '<div style="color:#8a94a6;font-size:12px;margin-top:6px">Gitee 国内快（主）/ GitHub 备用，各查各源。</div>'
         });
         var battCardHTML = battCard(sys.Battery);
         $('#view').innerHTML =
@@ -3125,6 +3130,24 @@
                 run(function () {
                     return act('api/wall/del', { id: t.getAttribute('data-id') }).then(afterAction(pageWall));
                 });
+                break;
+            /* ★ 2026-12-16：两通道独立入口——点哪个现场取该源URL，单独检查 */
+            case 'otaGitee':
+            case 'otaGitHub':
+                (function () {
+                    var isG = (t.getAttribute('data-act') === 'otaGitee');
+                    var label = isG ? 'Gitee' : 'GitHub';
+                    run(function () { return get('api/update/sources'); }).then(function (src) {
+                        src = src || {};
+                        var url = isG ? src.gitee : src.github;
+                        if (!url) throw new Error(label + ' 源未配置');
+                        otaCheckChannel(url, label);
+                    }).catch(function (e) {
+                        otaShowDialog('检查失败', label + '：' + otaEsc(e.message || e), [
+                            { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
+                        ]);
+                    });
+                })();
                 break;
             case 'otaCheck':
                 // 当前版本以页面 #ver 为准（后端 local 读 ota_version 文件可能过期，

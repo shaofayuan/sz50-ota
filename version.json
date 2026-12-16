@@ -1,8 +1,8 @@
 {
-  "version": "1.5.48",
+  "version": "1.5.49",
   "platform": "",
   "released": "2026-12-16",
-  "note": "Gitee改raw逐文件+错误信息",
+  "note": "两通道按钮直接显示",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -17,7 +17,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "6fd1a39bcb00d9206c114807ac3517d8efe8668d9bf52d11fb4fc2bbbd3fca52"
+      "sha256": "d1cfe28d73fad28ccf566f59e2a8eb3f4c6173ddc7f10a2cef7fc68e81107686"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "cbe97c69be585574be503d8d9c589b49efad662d8d660f5b0dc95c08d5a101bc"
+      "sha256": "9c67b341cf28376100bddaae8e384f1ed089fc7b4d17a170bedea7b2ff937fd1"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
