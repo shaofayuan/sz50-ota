@@ -1899,6 +1899,14 @@
     /* ==================== 页 8：DHCP 设置 ==================== */
 
     /* ==================== APN 设置 ==================== */
+    /* ★ 2026-12-16：多APN界面依赖的常量与工具函数(同步新机时遗漏) */
+    var APN_AUTH = [['none','无认证'],['pap','PAP'],['chap','CHAP']];
+    var APN_PROTO = [['IP','IPv4'],['IPv6','IPv6'],['IPV4V6','IPv4/IPv6'],['dual','双栈(自动)']];
+    function optsOf(pairs, cur) {
+        return pairs.map(function (x) {
+            return '<option value="' + x[0] + '"' + (cur === x[0] ? ' selected' : '') + '>' + x[1] + '</option>';
+        }).join('');
+    }
     function pageApn() {
         return run(function () {
             return Promise.all([

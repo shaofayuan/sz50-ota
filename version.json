@@ -1,8 +1,8 @@
 {
-  "version": "1.5.58",
+  "version": "1.5.59",
   "platform": "",
   "released": "2026-12-16",
-  "note": "APN新建支持AddContext",
+  "note": "修APN页optsOf未定义",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -17,7 +17,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "bc5f971a80b7794722de582a05320c59a09e0538fdeb14f6dc5b1f96a09b8d89"
+      "sha256": "cb8521bcef68c5a5b15015104a31f52f0779ff28b6cfdee65be16f13a1b74e00"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "81d4f08ed4f9e8ea74f5adb0e507df382376882e0636dc76294ecf8d81fe1e4a"
+      "sha256": "0d67713edeb87cbbea5cc77446c8e56c72d4dc7fd8386468b54ff200beef503f"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
