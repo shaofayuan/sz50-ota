@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Cache-Control" content="no-store">
+<title>设备监控</title>
+<!-- app.css / app.js 带版本号：busybox httpd 不发 Cache-Control，浏览器会按
+     Last-Modified 启发式缓存，改了文件仍旧跑旧 JS（实测刷新后仍显示旧数据）。
+     每次部署这两个文件后必须把 v 改掉，否则改动不生效。
+     ★ 版本号统一为 v1.5.36：改版时同步改这三处——
+         ① 下方 .bver 的显示文本（用户看到的版本号）
+         ② 本页 app.css?v=
+         ③ 本页 app.js?v=
+       三者保持同一版本号，才能保证"看到的版本号" == "实际加载的代码"。
+     （index.html 自身有 no-store，不会被缓存，所以版本文本总是最新的） -->
+<link rel="stylesheet" href="app.css?v=1.5.36">
+<link rel="icon" href="favicon.ico">
+</head>
+<body>
+
+<!-- 全局壁纸层：固定在视口最底（CSS 里 z-index:-1），内容全部盖在它上面。
+     #bg2 是交叉淡入的第二层——换壁纸时新图先画在 #bg2 上淡入，完成后转交 #bg，
+     避免 background-image 不可过渡导致的硬切换（见 app.css 文末动效节）。 -->
+<div id="bg"></div>
+<div id="bg2"></div>
+
+<aside id="side">
+    <div class="brand">
+        <div class="logo">
+            <svg viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10 18.5h4M9 5.5h6"/></svg>
+        </div>
+        <div class="bname" id="devName">SZ50</div>
+        <div class="bstat"><i class="dot" id="devDot"></i><span id="devStat">设备在线</span></div>
+        <!-- 版本徽章：改版时同步改这里的文本 + 上面 app.css?v= 和下面 app.js?v= -->
+        <div class="bver" id="ver">v1.5.36</div>
+    </div>
+    <nav id="nav"></nav>
+</aside>
+
+<main id="main">
+    <header id="topbar">
+        <!-- 手机端汉堡：≤820px 时侧栏收成抽屉，靠这个按钮滑出（桌面端隐藏）。
+             原来窄屏是把侧栏摊平成整宽横排，品牌区+横向导航要吃掉近半屏，
+             手机上首屏几乎看不到功能内容。 -->
+        <button id="menuBtn" aria-label="打开菜单"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+        <h1 id="pageTitle">设备监控</h1>
+        <div class="tb-right">
+            <span class="chip" id="clock">--:--:--</span>
+            <span class="chip dark" id="uptime">运行: --</span>
+            <button class="btn primary" id="refreshBtn">刷新页面</button>
+        </div>
+    </header>
+
+    <section id="stats"></section>
+    <section id="view"></section>
+</main>
+
+<!-- 抽屉遮罩：点一下关闭侧栏（仅手机端启用） -->
+<div id="scrim"></div>
+
+<div id="toast"></div>
+
+<script src="app.js?v=1.5.36"></script>
+</body>
+</html>
