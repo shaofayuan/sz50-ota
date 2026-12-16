@@ -1,8 +1,8 @@
 {
-  "version": "1.5.54",
+  "version": "1.5.55",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "顶部联网态实时刷新",
+  "note": "修重启网络让位逻辑",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "000ef7bc2da37137aacdb5c274df91121d44669cd0b4e4d569e8feae48176be0"
+      "sha256": "b55fb0ed9cd177e5661f76d8c67e242772d647936615c8ccbd6da8aaa61fc02c"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",

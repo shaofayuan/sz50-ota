@@ -177,13 +177,25 @@ netmode_zero_heal() {
     echo "$_now" > "$NETMODE_HEAL_MARK" 2>/dev/null
     # 按配置的目标档位纠正；无配置默认 131,3
     _pref=$(conf_get netmode_pref)
+    # ★ 按数据卡槽决定让位对：数据卡槽=目标码，另一槽=3让位。
+    #   写死131,3会在数据卡是槽2时把它压成仅4G(用户报障根因)。
+    _ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
+           | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n1)
+    case "$_ril" in /ril_1) _slot=2 ;; *) _slot=1 ;; esac
     case "$_pref" in
-        "NR 5G only") _pair='128,1' ;;
-        "LTE only")   _pair='3,131' ;;
-        *)            _pair='131,3' ;;
+        "NR 5G only")                  _mode=128 ;;
+        "NR 5G/LTE/GSM/WCDMA auto")    _mode=134 ;;
+        "NSA only")                    _mode=900 ;;
+        "LTE only")                    _mode=3 ;;
+        *)                             _mode=131 ;;
     esac
+    if [ "$_mode" = 3 ]; then
+        case "$_slot" in 1) _pair='3,131' ;; *) _pair='131,3' ;; esac
+    else
+        case "$_slot" in 1) _pair="$_mode,3" ;; *) _pair="3,$_mode" ;; esac
+    fi
     /sbin/atcmd "AT+SPTESTMODE=$_pair" >/dev/null 2>&1
-    logi "网络档位自愈: 读到0, 写回 $_pair"
+    logi "网络档位自愈: 读到0, 数据卡槽$_slot 写回 $_pair"
 }
 
 # 充电上限（2026-12-15 简化）：只设 batt_chg_max（默认100）。

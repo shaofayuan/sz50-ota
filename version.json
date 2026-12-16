@@ -1,8 +1,8 @@
 {
-  "version": "1.5.54",
+  "version": "1.5.55",
   "platform": "",
   "released": "2026-12-16",
-  "note": "顶部联网态实时刷新",
+  "note": "修重启网络让位逻辑",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "000ef7bc2da37137aacdb5c274df91121d44669cd0b4e4d569e8feae48176be0"
+      "sha256": "b55fb0ed9cd177e5661f76d8c67e242772d647936615c8ccbd6da8aaa61fc02c"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
@@ -82,7 +82,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files/net.sh",
-      "sha256": "001097a834875d8378db8ea2b217df61ba3ce0e19bf8ea01ce38eaf1aa98e474"
+      "sha256": "310ab32d36b3e3b2ef80bb17ee5316c19a06310b8edee504ad4091a2cf762276"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
