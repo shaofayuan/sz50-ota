@@ -58,6 +58,17 @@ _apn_conf_set() {
 # 读当前生效 APN（JSON）
 apn_get() {
     _ctx=$(_apn_ctx)
+    # ★ 2026-12-16：context不存在时(重启/切卡/ofono未重建)从 apn.conf 兜底
+    if ! $APN_DBUS "$_ctx" org.ofono.ConnectionContext.GetProperties >/dev/null 2>&1; then
+        _fb_name=$(_apn_conf_get apn_name)
+        _fb_user=$(_apn_conf_get apn_user)
+        _fb_pass=$(_apn_conf_get apn_pass)
+        _fb_auth=$(_apn_conf_get apn_auth)
+        [ -n "$_fb_auth" ] || _fb_auth=none
+        printf '{"Context":"%s","Name":"%s","User":"%s","Pass":"%s","Auth":"%s","Type":"internet","Active":false}' \
+            "$_ctx" "$_fb_name" "$_fb_user" "$_fb_pass" "$_fb_auth"
+        return 0
+    fi
     _name=$(_apn_get_prop "$_ctx" AccessPointName)
     _user=$(_apn_get_prop "$_ctx" Username)
     _pass=$(_apn_get_prop "$_ctx" Password)
@@ -67,6 +78,13 @@ apn_get() {
         | sed -n '/string "Active"/{n;s/.*boolean \(true\|false\).*/\1/p;}' | head -n1)
     [ -n "$_auth" ] || _auth=none
     [ -n "$_active" ] || _active=false
+    # ★ 读到真实APN时顺便持久化到 apn.conf，供 context 丢失时兜底
+    [ -n "$_name" ] && {
+        _apn_conf_set apn_name "$_name"
+        _apn_conf_set apn_user "$_user"
+        _apn_conf_set apn_pass "$_pass"
+        _apn_conf_set apn_auth "$_auth"
+    }
     printf '{"Context":"%s","Name":"%s","User":"%s","Pass":"%s","Auth":"%s","Type":"%s","Active":%s}' \
         "$_ctx" "$_name" "$_user" "$_pass" "$_auth" "$_type" \
         "$([ "$_active" = true ] && echo true || echo false)"
@@ -125,6 +143,18 @@ apn_list() {
     # ★ 用 GetContexts 列真实存在的context（编号可能不连续：删掉2后变1,3,4...）
     _ctxs=$($APN_DBUS "$_dc" org.ofono.ConnectionManager.GetContexts 2>/dev/null \
         | sed -n 's/^[[:space:]]*object path ".*\/context\([0-9]*\)"$/\1/p')
+    # ★ 2026-12-16：无context时用 apn.conf 构造槽位1，保证APN界面可用
+    _fb_name=$(_apn_conf_get apn_name)
+    if [ -z "$_ctxs" ] && [ -n "$_fb_name" ]; then
+        _fb_user=$(_apn_conf_get apn_user)
+        _fb_auth=$(_apn_conf_get apn_auth)
+        _fb_proto=$(_apn_conf_get apn_proto)
+        [ -n "$_fb_auth" ] || _fb_auth=none
+        [ -n "$_fb_proto" ] || _fb_proto=IP
+        printf '[{"Id":1,"Name":"%s","Apn":"%s","User":"%s","Auth":"%s","Proto":"%s","Active":false,"Type":"internet"}]' \
+            "$_fb_name" "$_fb_name" "$_fb_user" "$_fb_auth" "$_fb_proto"
+        return 0
+    fi
     printf '['
     _first=1
     for _id in $_ctxs; do

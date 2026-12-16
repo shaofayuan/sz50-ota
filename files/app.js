@@ -1901,32 +1901,71 @@
     /* ==================== APN 设置 ==================== */
     function pageApn() {
         return run(function () {
-            return get('api/apn/get').then(paintIf('apn', paintApn));
+            return Promise.all([
+                get('api/apn/get').catch(function () { return {}; }),
+                get('api/apn/list').catch(function () { return []; })
+            ]).then(function (r) {
+                paintIf('apn', paintApn)({ cur: r[0], list: Array.isArray(r[1]) ? r[1] : [] });
+            });
         });
     }
     function paintApn(d) {
         d = d || {};
-        var AUTH = [['none','无认证'],['pap','PAP'],['chap','CHAP']];
-        var authOpts = AUTH.map(function (x) {
-            return '<option value="' + x[0] + '"' + (d.Auth === x[0] ? ' selected' : '') + '>' + x[1] + '</option>';
-        }).join('');
-        $('#view').innerHTML = '<div class="grid g2">' + card({
-            title: 'APN 接入点设置', sub: '修改数据卡的 APN 与认证信息', icon: 'sim', color: 'c-blue', grad: 'g-blue',
-            body:
-                field('当前接入的默认 APN',
-                    '<b class="mono t-green" style="font-size:15px">' + esc(d.Name || '--') + '</b> ' +
-                    (d.Active ? '<span class="tag green">已接入</span>' : '<span class="tag">未激活</span>') +
-                    '<span style="color:#8a94a6;font-size:12px;margin-left:8px">认证 ' + esc(d.Auth || 'none') + '</span>') +
-                field('APN 名称', '<input type="text" id="apnName" value="' + esc(d.Name || '') + '" placeholder="cmnet" style="flex:1">') +
-                field('用户名', '<input type="text" id="apnUser" value="' + esc(d.User || '') + '" placeholder="可留空" style="flex:1">') +
-                field('密码', '<input type="password" id="apnPass" value="' + esc(d.Pass || '') + '" placeholder="可留空" style="flex:1">') +
-                field('认证方式', '<select id="apnAuth" style="flex:1">' + authOpts + '</select>') +
-                '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">' +
-                '<button class="btn primary sm" data-act="apnSave">保存并应用</button>' +
-                '<button class="btn sm" data-act="apnReset">恢复默认 (cmnet)</button>' +
-                '</div>' +
-                alertBox('修改 APN 会触发模块重新注册，网络可能短暂中断（约 10-30 秒）。国内手机卡一般用 cmnet / cmiot，物联卡请用卡商提供的专用 APN。密码仅保存在设备本地。', 'warn')
-        }) + '</div>';
+        var cur = d.cur || {}, list = d.list || [];
+        var activeId = 0;
+        list.forEach(function (x) { if (x.Active) activeId = x.Id; });
+
+        /* ---- 卡片1：选择接入点 ---- */
+        var rowsHtml = '';
+        if (!list.length) {
+            rowsHtml = '<div style="color:#8a94a6;font-size:12px">暂无接入点</div>';
+        } else {
+            rowsHtml = list.map(function (x) {
+                var on = x.Active || (activeId === 0 && x.Id === 1);
+                var empty = !x.Apn;
+                var label = empty ? '<span style="color:#8a94a6">空闲槽位</span>' : esc(x.Apn);
+                var name = x.Name && x.Name !== 'Internet' ? ' <span style="color:#8a94a6;font-size:11px">(' + esc(x.Name) + ')</span>' : '';
+                var btn = empty ? '' :
+                    (on ? '<span class="tag green">使用中</span>' :
+                     '<button class="btn sm" data-act="apnSelect" data-id="' + x.Id + '">选用</button>');
+                return '<div style="display:flex;align-items:center;gap:10px;padding:9px 10px;border:1px solid var(--color-border-tertiary);border-radius:8px;margin-bottom:6px' +
+                    (on ? ';border-color:#16a34a;background:rgba(22,163,74,.05)' : '') + '">' +
+                    '<span class="mono" style="min-width:22px;color:#8a94a6;font-size:12px">' + x.Id + '</span>' +
+                    '<span style="flex:1">' + label + name + '</span>' + btn +
+                    (!empty && !on ? '<button class="btn sm warn" data-act="apnDelete" data-id="' + x.Id + '" title="删除此接入点">删</button>' : '') +
+                    '</div>';
+            }).join('');
+        }
+        var currentLine = field('当前接入的默认 APN',
+            '<b class="mono t-green" style="font-size:15px">' + esc(cur.Name || '--') + '</b> ' +
+            (cur.Active ? '<span class="tag green">已接入</span>' : '<span class="tag">未激活</span>') +
+            '<span style="color:#8a94a6;font-size:12px;margin-left:8px">认证 ' + esc(cur.Auth || 'none') + '</span>');
+
+        /* ---- 卡片2：新建接入点 ---- */
+        var emptySlots = list.filter(function (x) { return !x.Apn; });
+        var slotOpts = emptySlots.length
+            ? emptySlots.map(function (x) { return '<option value="' + x.Id + '">槽位 ' + x.Id + '</option>'; }).join('')
+            : '<option value="2">槽位 2</option><option value="3">槽位 3</option><option value="4">槽位 4</option><option value="5">槽位 5</option>';
+
+        $('#view').innerHTML = '<div class="grid g2">' +
+            card({
+                title: '选择接入点', sub: '查看当前 APN 并切换使用的接入点', icon: 'sim', color: 'c-blue', grad: 'g-blue',
+                body: currentLine + rowsHtml +
+                    alertBox('切换会短暂断网（约 10-30 秒）。', 'warn')
+            }) +
+            card({
+                title: '新建接入点', sub: '把新的 APN 写入空闲槽位', icon: 'plus', color: 'c-cyan', grad: 'g-cyan',
+                body:
+                    field('保存到槽位', '<select id="apnNewSlot" style="flex:1">' + slotOpts + '</select>') +
+                    field('名称', '<input type="text" id="apnNewName" placeholder="中国移动" style="flex:1">') +
+                    field('APN', '<input type="text" id="apnNewApn" placeholder="cmnet / cmiot" style="flex:1">') +
+                    field('用户名', '<input type="text" id="apnNewUser" placeholder="可留空" style="flex:1">') +
+                    field('密码', '<input type="password" id="apnNewPass" placeholder="可留空" style="flex:1">') +
+                    field('认证类型', '<select id="apnNewAuth" style="flex:1">' + optsOf(APN_AUTH, 'none') + '</select>') +
+                    field('APN 协议', '<select id="apnNewProto" style="flex:1">' + optsOf(APN_PROTO, 'IP') + '</select>') +
+                    '<div style="text-align:right;margin-top:8px"><button class="btn primary sm" data-act="apnCreate">新建接入点</button></div>' +
+                    alertBox('国内卡一般只填 APN（cmnet）即可；创建后到左侧「选用」。', 'info')
+            }) + '</div>';
     }
 
     /* ==================== 网络增强：DNS转发 / 广告拦截 / IPv6端口转发 ==================== */

@@ -1,8 +1,8 @@
 {
-  "version": "1.5.56",
+  "version": "1.5.57",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "修SIM未启用显示已注册",
+  "note": "修APN显示+多APN界面",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "4371f1220075051478bf334b4ed7387f0bc5c8735e7cb4e0b1fd7cc35eaedc48"
+      "sha256": "d5587dfc8f2bd847ef2585d6b34ce52d2af64fc2a7ec19a4f87300a4cf7e56e4"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -47,7 +47,7 @@
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
       "url": "files-new/apnctl.sh",
-      "sha256": "ca700b078114c86b46a549d0f961b9e91ebaebb2e9e73e759378a85a17cd0cea"
+      "sha256": "35f30dfad702f0b5ccb55cb391022cb7e3f13967bf5e6149166c119ebc67d256"
     },
     {
       "path": "/home/root/sz50d.sh",

@@ -1,13 +1,13 @@
 {
-  "version": "1.5.56",
+  "version": "1.5.57",
   "platform": "",
   "released": "2026-12-16",
-  "note": "修SIM未启用显示已注册",
+  "note": "修APN显示+多APN界面",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
       "url": "files/apnctl.sh",
-      "sha256": "ca700b078114c86b46a549d0f961b9e91ebaebb2e9e73e759378a85a17cd0cea"
+      "sha256": "35f30dfad702f0b5ccb55cb391022cb7e3f13967bf5e6149166c119ebc67d256"
     },
     {
       "path": "/webui/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "9e300ea806b9490197a1fbbc85265836b0ad47c05dc80d9c630098c8083129fd"
+      "sha256": "bc5f971a80b7794722de582a05320c59a09e0538fdeb14f6dc5b1f96a09b8d89"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "4371f1220075051478bf334b4ed7387f0bc5c8735e7cb4e0b1fd7cc35eaedc48"
+      "sha256": "d5587dfc8f2bd847ef2585d6b34ce52d2af64fc2a7ec19a4f87300a4cf7e56e4"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
