@@ -1,8 +1,8 @@
 {
-  "version": "1.5.46",
+  "version": "1.5.47",
   "platform": "",
   "released": "2026-12-16",
-  "note": "信号真值统一函数",
+  "note": "版本校验+两通道分开+ota.conf修复",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -17,7 +17,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "02b3cb3dac8b44bcd712a8e0aa1f0efa2f61684f22ff6cc5f567837297d7999e"
+      "sha256": "6fd1a39bcb00d9206c114807ac3517d8efe8668d9bf52d11fb4fc2bbbd3fca52"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -27,7 +27,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "e1a3b3213866da6868ce71d10c112fa8da4fa6035c19760fad6ab6783a980403"
+      "sha256": "1d8dee9c38420dbef890815db72ad7bffcb96c38c525d3df4f455b9a0e693990"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "42f9a3fac69fc3109d8d4908aeb92d921162622672596c54cd405a33029cfb94"
+      "sha256": "37a6980b19bb1a8218c0500844ec6e2d3b56e867dfa665ccf6674f99e8b4ec1f"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
@@ -107,7 +107,7 @@
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files/ota.sh",
-      "sha256": "4996a94849b6bdaaab3a47330efd46a46347edf4c1896a1481b7329aeec51cc9"
+      "sha256": "15366fb603fe5100a7c9e9be5930f1a00077d5db6609d50b1ef92bb6f4d00724"
     }
   ]
 }

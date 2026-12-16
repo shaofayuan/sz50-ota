@@ -100,6 +100,9 @@ _get_manifest_multi() {
     else
         _first="$URL_PRIMARY"; _second="$URL_BACKUP"
     fi
+    # ★ 2026-12-16：单源模式——前端指定通道时只校验该源，不做主备切换
+    #   （避免点"Gitee更新"却因失败又去校验GitHub，用户要求两通道独立）
+    [ "$OTA_SINGLE" = "1" ] && _second=""
     for _u in "$_first" "$_second"; do
         [ -n "$_u" ] || continue
         rm -f "$TMP/ver.json" "$TMP/pkg.zip" 2>/dev/null

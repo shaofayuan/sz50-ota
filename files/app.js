@@ -108,7 +108,8 @@
     };
     /* 不缓存：小区扫描是用户点「开始扫描」主动触发的，必须给实时结果。
        带 &fresh=1 的那条是锁定页每秒自动刷新用的，服务端会跳过缓存重扫。 */
-    var NO_CACHE = { 'api/get/cell/scan': 1, 'api/get/cell/scan&fresh=1': 1 };
+    var NO_CACHE = { 'api/get/cell/scan': 1, 'api/get/cell/scan&fresh=1': 1,
+        'api/update/check': 1, 'api/update/checkresult': 1, 'api/update/sources': 1 };
 
     var CACHE = {};      // path -> {t: 数据落地时间, d: 数据}
     var INFLIGHT = {};   // path -> Promise，同一接口并发时复用，避免重复打设备
@@ -2283,6 +2284,62 @@
             otaDrawProgress(OTA_SHOWN);
         }, 90);
     }
+    /* ★ 2026-12-16 v2：单通道检查——check 带 url（后端 single 模式只校验该源），
+       前端轮询 checkresult（已加 NO_CACHE，不会再缓存 running 转圈）。
+       同版本 hasUpdate=0 → 只显示"已是最新"，无升级按钮。 */
+    function otaCheckChannel(url, name) {
+        otaLoading('正在通过 ' + name + ' 检查更新…');
+        run(function () {
+            return act('api/update/check', { url: url }).then(function () {
+                var tries = 0;
+                function poll() {
+                    tries++;
+                    return get('api/update/checkresult').then(function (d) {
+                        d = d || {};
+                        if (d.state === 'running') {
+                            if (tries > 90) throw new Error('检查超时');
+                            otaLoading('正在通过 ' + name + ' 检查（' + tries + 's）…');
+                            return new Promise(function (r) { setTimeout(r, 1000); }).then(poll);
+                        }
+                        if (d.state !== 'success') throw new Error(d.msg || '检查失败');
+                        var cur = otaVerCur() || (d.local && d.local !== '(未记录)' ? d.local : '--');
+                        var hasNew = !!d.hasUpdate && otaVerNewer(d.remote, cur);
+                        var body = '<div style="color:#8a94a6;margin-bottom:6px">下载源</div>' +
+                            '<div style="font-weight:600;margin-bottom:10px">' + otaEsc(name) + '</div>' +
+                            '<div style="color:#8a94a6;margin-bottom:6px">当前版本</div>' +
+                            '<div style="font-size:var(--fs-lg,16px);font-weight:600;margin-bottom:12px">' + otaEsc(cur) + '</div>' +
+                            '<div style="color:#8a94a6;margin-bottom:6px">服务器版本</div>' +
+                            '<div style="font-size:var(--fs-lg,16px);font-weight:700;color:var(--accent,#3b82f6);margin-bottom:6px">' + otaEsc(d.remote || '--') + '</div>' +
+                            '<div>' + otaEsc(d.note || '无说明') + '</div>';
+                        var btns = [];
+                        if (hasNew) {
+                            btns.push({ text: '从 ' + name + ' 升级', cls: 'primary sm', onClick: function () {
+                                otaLoading('正在通过 ' + name + ' 下发升级…');
+                                run(function () {
+                                    return act('api/update/apply', { url: url }).then(function (r) {
+                                        if (r && r.ok === false) throw new Error(r.msg || '下发失败');
+                                        otaPollStart();
+                                    });
+                                }).catch(function (e) {
+                                    otaShowDialog('更新失败', otaEsc(e.message || e), [
+                                        { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
+                                    ]);
+                                });
+                            }});
+                        }
+                        btns.push({ text: '关闭', cls: 'sm', onClick: otaCloseDialog });
+                        otaShowDialog(hasNew ? '发现新版本 · ' + name : '已是最新版本 · ' + name, body, btns);
+                    });
+                }
+                return poll();
+            });
+        }).catch(function (e) {
+            otaShowDialog('检查失败', name + '：' + otaEsc(e.message || e), [
+                { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
+            ]);
+        });
+    }
+
     function otaPollOnce() {
         return get('api/update/status').then(function (st) {
             st = st || {};
@@ -3087,86 +3144,27 @@
                     return false;
                 }
 
-                otaLoading('正在检查更新，请稍候…');
-                /* ★ 2026-12-16 二次修：check 异步化。后端立即返回，后台下载清单，
-                   前端轮询 checkresult。避免慢网络下 CGI 超时导致 Failed to fetch。 */
-                run(function () {
-                    return get('api/update/check').then(function () {
-                        var tries = 0;
-                        var poll = function () {
-                            tries++;
-                            return get('api/update/checkresult').then(function (d) {
-                                d = d || {};
-                                if (d.state === 'running') {
-                                    if (tries > 90) throw new Error('检查超时，请稍后重试');
-                                    otaLoading('正在检查更新（' + tries + 's）…');
-                                    return new Promise(function (r) { setTimeout(r, 1000); }).then(poll);
-                                }
-                                if (d.state !== 'success') throw new Error(d.msg || '检查失败');
-                                var el = document.getElementById('otaInfo');
-                                if (el) el.textContent = '最新版本 ' + (d.remote || '--');
-                                var cur = otaVerCur() || (d.local && d.local !== '(未记录)' ? d.local : '--');
-                                var hasNew = otaVerNewer(d.remote, cur);
-                                var body = '<div style="color:#8a94a6;margin-bottom:6px">当前版本</div>' +
-                                    '<div style="font-size:var(--fs-lg,16px);font-weight:600;margin-bottom:12px">' +
-                                    otaEsc(cur) + '</div>' +
-                                    '<div style="color:#8a94a6;margin-bottom:6px">最新版本 · 修复问题</div>' +
-                                    '<div style="font-size:var(--fs-lg,16px);font-weight:700;color:var(--accent,#3b82f6);margin-bottom:6px">' +
-                                    otaEsc(d.remote || '--') + '</div>' +
-                                    '<div>' + otaEsc(d.note || '无说明') + '</div>';
-                                /* ★ 2026-12-16：双通道下载——无论是否最新版都显示，
-                                   方便手动重刷/切换源。通道一 Gitee(国内快,主)/通道二 GitHub(备)。 */
-                                run(function () { return get('api/update/sources'); }).then(function (src) {
-                                    src = src || {};
-                                    var doApply = function (url, label) {
-                                        otaLoading('正在通过' + label + '下发升级…');
-                                        run(function () {
-                                            return act('api/update/apply', url ? { url: url } : {})
-                                                .then(function (r) {
-                                                    if (r && r.ok === false) throw new Error(r.msg || '升级下发失败');
-                                                    otaPollStart();
-                                                });
-                                        }).catch(function (e) {
-                                            otaShowDialog('更新失败', otaEsc(e.message || e), [
-                                                { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
-                                            ]);
-                                        });
-                                    };
-                                    var chBtns = [];
-                                    if (src.gitee) chBtns.push({ text: '通道一 · Gitee', cls: 'primary sm',
-                                        onClick: function () { doApply(src.gitee, '通道一 Gitee'); } });
-                                    if (src.github) chBtns.push({ text: '通道二 · GitHub', cls: 'sm',
-                                        onClick: function () { doApply(src.github, '通道二 GitHub'); } });
-                                    if (!chBtns.length) chBtns.push({ text: '立即更新', cls: 'primary sm',
-                                        onClick: function () { doApply(null, '默认通道'); } });
-                                    chBtns.push({ text: '关闭', cls: 'sm', onClick: otaCloseDialog });
-                                    otaShowDialog(hasNew ? '发现新版本 · 选择下载通道' : '选择下载通道',
-                                        body + '<div style="color:#8a94a6;font-size:12px;margin-top:10px">' +
-                                        '通道一 Gitee 国内快（主）；通道二 GitHub 备用。任选其一重刷。</div>', chBtns);
-                                }, function () {
-                                    otaShowDialog(hasNew ? '发现新版本' : '已是最新版本', body, [
-                                        { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
-                                    ]);
-                                });
-                            });
-                        };
-                        return poll();
-                    }, function (e) {
-                        /* ★ 2026-12-18：检查失败时仍给"直接更新"入口，避免卡在坏版本。
-                           老版 check 用不可达域名时，用户无法靠 check 升到修复版。 */
-                        otaShowDialog('检查失败', '无法连接更新服务器：' + otaEsc(e.message || e) +
-                            '<br>若设备可联网，可直接尝试下载最新版。', [
-                            { text: '直接更新', cls: 'primary sm', onClick: function () {
-                                otaLoading('正在下发升级指令…');
-                                run(function () {
-                                    return act('api/update/apply', {}).then(function () { otaPollStart(); });
-                                });
-                            }},
-                            { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
-                        ]);
-                    });
+                /* ★ 2026-12-16 v2：两通道完全分开——点"检查更新"先给两个独立入口，
+                   点某个才用该源单独校验(check带url+single)，不做双通道交叉校验。
+                   同版本不显示升级按钮，杜绝重复升级。 */
+                run(function () { return get('api/update/sources'); }).then(function (src) {
+                    src = src || {};
+                    var body = '<div style="color:#8a94a6;font-size:12px;line-height:1.7">' +
+                        '选择下载源分别检查（各查各的，不交叉校验）。<br>' +
+                        'Gitee 国内快 · GitHub 备用；仅服务器版本高于本机时才可升级。</div>';
+                    var chBtns = [];
+                    if (src.gitee) chBtns.push({ text: 'Gitee 更新', cls: 'primary sm',
+                        onClick: function () { otaCheckChannel(src.gitee, 'Gitee'); } });
+                    if (src.github) chBtns.push({ text: 'GitHub 更新', cls: 'sm',
+                        onClick: function () { otaCheckChannel(src.github, 'GitHub'); } });
+                    chBtns.push({ text: '关闭', cls: 'sm', onClick: otaCloseDialog });
+                    otaShowDialog('检查更新 · 选择下载源', body, chBtns);
+                }, function (e) {
+                    otaShowDialog('检查失败', otaEsc(e.message || e), [
+                        { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
+                    ]);
                 });
-                break;
+                                break;
             case 'power':
                 var md = t.getAttribute('data-mode');
                 if (!confirm(md === 'reboot' ? '确定立即重启设备吗？' : '确定立即关机吗？')) break;

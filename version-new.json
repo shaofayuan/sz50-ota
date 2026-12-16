@@ -1,13 +1,13 @@
 {
-  "version": "1.5.46",
+  "version": "1.5.47",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "信号真值统一函数",
+  "note": "版本校验+两通道分开+ota.conf修复",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "71e7870c18380061d8f9ab84053a6e3dc9344c1669c9ebdf2e0e8e52d22dda90"
+      "sha256": "ad7f2cecad13e31120edc42d83994b773895778b10065329b8cbabd34ab6e2d6"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "42f9a3fac69fc3109d8d4908aeb92d921162622672596c54cd405a33029cfb94"
+      "sha256": "37a6980b19bb1a8218c0500844ec6e2d3b56e867dfa665ccf6674f99e8b4ec1f"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "5b23a52c0ca6342eaa7a078ff238cb5b67cadeb5fddfb7e980c1d8f22adeb2b0"
+      "sha256": "fd16e51c2efacc971cf5c1ebc05e1fd5356dd36813e869617e180275a0137aa6"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files-new/net.sh",
-      "sha256": "e83943b016f012e39de6d5d7e33b2986e67243c668dedfa4014123fc6ba57807"
+      "sha256": "fba7325c58fa9dd7365e93d9cb0f2c2d2e0c11886d35b5974401dcefb3779721"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
@@ -97,7 +97,7 @@
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files-new/ota.sh",
-      "sha256": "4996a94849b6bdaaab3a47330efd46a46347edf4c1896a1481b7329aeec51cc9"
+      "sha256": "15366fb603fe5100a7c9e9be5930f1a00077d5db6609d50b1ef92bb6f4d00724"
     }
   ]
 }

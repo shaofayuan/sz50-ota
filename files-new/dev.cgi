@@ -631,13 +631,21 @@ api_update_sources() {
 #   但后台跑避免 CGI 超时(同步下载0.68MB在慢卡会超httpd时限→Failed to fetch)。
 api_update_check() {
     _u=$(api_update_url)
+    # ★ 2026-12-16：前端指定通道时只校验该源（单源模式），避免双通道都校验
+    _ab=$(_read_body)
+    _ub=$(printf '%s' "$_ab" | sed -n 's/.*"url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    _single=0
+    case "$_ub" in
+        https://gitee.com/*|https://github.com/*|https://codeload.github.com/*)
+            _u="$_ub"; _single=1 ;;
+    esac
     [ -n "$_u" ] || { _err 1001 "未配置更新地址"; return 0; }
     [ -x "$OTA_SH" ] || { _err 1002 "设备缺少 ota.sh"; return 0; }
     rm -f /mnt/userdata/ota.check.done /mnt/userdata/ota.check.result 2>/dev/null
     : > /mnt/userdata/ota.check.done 2>/dev/null
     date +%s > /mnt/userdata/ota.check.start 2>/dev/null
-    setsid /bin/sh -c '"$1" check "$2" > "$3" 2>&1; echo $? > "$4"' \
-        sh "$OTA_SH" "$_u" /mnt/userdata/ota.check.result /mnt/userdata/ota.check.done \
+    setsid /bin/sh -c '[ "$5" = "1" ] && export OTA_SINGLE=1; "$1" check "$2" > "$3" 2>&1; echo $? > "$4"' \
+        sh "$OTA_SH" "$_u" /mnt/userdata/ota.check.result /mnt/userdata/ota.check.done "$_single" \
         >/dev/null 2>&1 </dev/null &
     _res 0 "已开始检查"
 }
