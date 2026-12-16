@@ -10,6 +10,7 @@
 #   dns_mode        = direct | relay | adblock     默认 direct（系统原样）
 #   dns_upstream    = 上游 DNS，逗号分隔；空则用 223.5.5.5,114.114.114.114
 #   adblock_enable  = 0|1  是否加载广告域名黑名单
+#   adblock_level   = slim|full  拦截强度：slim轻度(3.6万条,省内存) / full全量(10万条,默认slim)
 #   ipv6_fwd_enable = 0|1  IPv6 端口转发总开关
 #   ipv6_fwd_rules  = 规则串，分号分隔：proto,extport,intip,intport
 #                     例 tcp,8080,192.168.0.50,80;udp,5353,192.168.0.50,53
@@ -19,7 +20,8 @@
 NE_ROOT=/mnt/data/netenhance
 NE_BIN=$NE_ROOT/bin/dnsmasq.sh
 NE_CONF=$NE_ROOT/dnsmasq.conf
-NE_ADLIST=$NE_ROOT/adblock.conf
+NE_ADLIST=$NE_ROOT/adblock.conf          # 轻度名单(<=15字符,省内存)
+NE_ADFULL=$NE_ROOT/adblock-full.conf     # 全量名单(anti-AD原版10万条)
 NE_ADURL=https://anti-ad.net/anti-ad-for-dnsmasq.conf   # 公开名单(中文区命中率最高,dnsmasq原生格式)
 NE_ADPROG=$NE_ROOT/adprogress.json          # 名单更新进度状态(前端轮询)
 NE_AD_TOTAL=2969406                         # anti-AD名单预期字节数(用于算百分比，下载前HEAD更新)
@@ -44,6 +46,9 @@ _ne_set() {
 
 # ---- 状态探测 ----
 ne_dns_mode()     { _m=$(_ne_conf dns_mode);     case "$_m" in relay|adblock) echo "$_m" ;; *) echo direct ;; esac; }
+ne_adlevel()      { _l=$(_ne_conf adblock_level); case "$_l" in full) echo full ;; *) echo slim ;; esac; }
+# 当前生效的名单路径：full 且全量文件存在则用全量，否则回退 slim
+_ne_adlist_cur()  { [ "$(ne_adlevel)" = "full" ] && [ -s "$NE_ADFULL" ] && { echo "$NE_ADFULL"; return 0; }; echo "$NE_ADLIST"; }
 ne_adblock_on()   { [ "$(_ne_conf adblock_enable)" = "1" ] && echo 1 || echo 0; }
 ne_ipv6_on()      { [ "$(_ne_conf ipv6_fwd_enable)" = "1" ] && echo 1 || echo 0; }
 ne_upstream()     { _u=$(_ne_conf dns_upstream); [ -n "$_u" ] || _u="223.5.5.5,114.114.114.114"; echo "$_u"; }
@@ -80,7 +85,7 @@ _ne_gen_dnsmasq_conf() {
         echo "neg-ttl=60"
         for _s in $_ups; do echo "server=$_s"; done
         if [ "$(ne_dns_mode)" = "adblock" ] && [ "$(ne_adblock_on)" = "1" ]; then
-            [ -f "$NE_ADLIST" ] && echo "conf-file=$NE_ADLIST"
+            _cur=$(_ne_adlist_cur); [ -f "$_cur" ] && echo "conf-file=$_cur"
         fi
         echo "log-facility=$NE_LOG"
         echo "pid-file=$NE_PID"
@@ -163,13 +168,17 @@ ne_adlist_update() {
     _n=$(grep -c '^address=/' "$_tmp" 2>/dev/null)
     case "$_n" in ''|*[!0-9]*) _n=0 ;; esac
     [ "$_n" -lt 1000 ] && { rm -f "$_tmp"; return 1; }   # 明显异常(源站改版/截断)则拒绝
-    # 转换+内存精简：只留域名<=15字符(主流广告域名)，实测省12MB内存
-    sed -n 's|^address=/\([^/]*\)/$|\1|p' "$_tmp" \
+    # 2026-12-16：按档位生成。全量=原样保留10万条；轻度=只留<=15字符(省12MB内存)
+    # 两个名单都更新，切换档位时无需重新下载。
+    sed -n 's|^address=/\([^/]*\)/$|address=/\1/0.0.0.0|p' "$_tmp" > "$_tmp.full" 2>/dev/null
+    sed -n 's|^address=/\([^/]*\)/0\.0\.0\.0$|\1|p' "$_tmp.full" \
         | awk 'length($0)<=15 {print "address=/" $0 "/0.0.0.0"}' > "$_tmp.slim" 2>/dev/null
-    [ -s "$_tmp.slim" ] || { rm -f "$_tmp"; return 1; }
-    mv -f "$_tmp.slim" "$NE_ADLIST" 2>/dev/null || return 1
-    rm -f "$_tmp"
-    _n=$(grep -c '^address=/' "$NE_ADLIST" 2>/dev/null)
+    { echo "# anti-AD 轻度名单(<=15字符)"; cat "$_tmp.slim"; } > "$NE_ADLIST" 2>/dev/null
+    { echo "# anti-AD 全量名单"; cat "$_tmp.full"; } > "$NE_ADFULL" 2>/dev/null
+    [ -s "$NE_ADLIST" ] || { rm -f "$_tmp" "$_tmp.full" "$_tmp.slim"; return 1; }
+    rm -f "$_tmp" "$_tmp.full" "$_tmp.slim"
+    _cur=$(_ne_adlist_cur)
+    _n=$(grep -c '^address=/' "$_cur" 2>/dev/null)
     echo "$_n" > "$NE_ROOT/adblock.rules"
     # 若正在adblock模式，重载dnsmasq使新名单生效
     [ "$(ne_dns_mode)" = "adblock" ] && _ne_dns_start >/dev/null 2>&1
@@ -178,10 +187,11 @@ ne_adlist_update() {
 
 # 名单规则数（供前端显示）
 ne_adlist_count() {
+    _cur=$(_ne_adlist_cur)
     if [ -f "$NE_ROOT/adblock.rules" ]; then
         cat "$NE_ROOT/adblock.rules"
-    elif [ -f "$NE_ADLIST" ]; then
-        grep -c '^address=/' "$NE_ADLIST" 2>/dev/null
+    elif [ -f "$_cur" ]; then
+        grep -c '^address=/' "$_cur" 2>/dev/null
     else
         echo 0
     fi
@@ -237,6 +247,30 @@ _ne_dns_stop() {
         kill "$(cat "$NE_PID" 2>/dev/null)" 2>/dev/null
         rm -f "$NE_PID"
     fi
+    return 0
+}
+
+# ★ 2026-12-16：拦截强度切换。slim=3.6万条(省12MB内存) / full=10万条(全量拦截)。
+# 全量文件不存在时在线下载 anti-AD 原版（刷机包已内置，OTA 升级机首次切全量需联网）。
+ne_adlevel_set() {
+    _lv=$1
+    case "$_lv" in slim|full) ;; *) return 1 ;; esac
+    if [ "$_lv" = "full" ] && [ ! -s "$NE_ADFULL" ]; then
+        _tmp=$NE_ADFULL.tmp
+        curl -sL -m 120 "$NE_ADURL" -o "$_tmp" 2>/dev/null || { rm -f "$_tmp"; return 1; }
+        _n=$(grep -c '^address=/' "$_tmp" 2>/dev/null)
+        case "$_n" in ''|*[!0-9]*) _n=0 ;; esac
+        [ "$_n" -lt 1000 ] && { rm -f "$_tmp"; return 1; }
+        sed -n 's|^address=/\([^/]*\)/$|address=/\1/0.0.0.0|p' "$_tmp" > "$NE_ADFULL" 2>/dev/null
+        rm -f "$_tmp"
+        [ -s "$NE_ADFULL" ] || return 1
+    fi
+    _ne_set adblock_level "$_lv"
+    _cur=$(_ne_adlist_cur)
+    _n=$(grep -c '^address=/' "$_cur" 2>/dev/null)
+    echo "$_n" > "$NE_ROOT/adblock.rules"
+    # 正在拦截则重载 dnsmasq 生效
+    [ "$(ne_dns_mode)" = "adblock" ] && _ne_dns_start >/dev/null 2>&1
     return 0
 }
 
@@ -325,8 +359,8 @@ ne_dns_status() {
     _m=$(ne_dns_mode)
     _run=0
     [ -f "$NE_PID" ] && kill -0 "$(cat "$NE_PID" 2>/dev/null)" 2>/dev/null && _run=1
-    printf '{"Mode":"%s","Running":%d,"Upstream":"%s","Adblock":%s,"Blocked":%s,"Rules":%s}' \
-        "$_m" "$_run" "$(ne_upstream)" "$(ne_adblock_on)" "$(_ne_blocked_count)" "$(ne_adlist_count)"
+    printf '{"Mode":"%s","Running":%d,"Upstream":"%s","Adblock":%s,"AdLevel":"%s","Blocked":%s,"Rules":%s}' \
+        "$_m" "$_run" "$(ne_upstream)" "$(ne_adblock_on)" "$(ne_adlevel)" "$(_ne_blocked_count)" "$(ne_adlist_count)"
 }
 
 # ============================================================
