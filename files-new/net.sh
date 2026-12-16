@@ -34,8 +34,9 @@ pdp_ensure() {
     done
     [ -n "$_ctx" ] || return 0
 
-    # APN：优先配置文件，其次 cmnet（移动/联通通用）
-    _apn=$(cat "$PDP_APN_CONF" 2>/dev/null | tr -d '\r\n ')
+    # APN：优先配置文件，其次按运营商自动推断（广电cbnet/电信ctnet/联通3gnet/移动cmnet）
+    [ -f "$FYAPP_LIB/apnctl.sh" ] && . "$FYAPP_LIB/apnctl.sh" 2>/dev/null
+    _apn=$(apn_auto_detect 2>/dev/null)
     [ -n "$_apn" ] || _apn=cmnet
     _cur=$(dbus-send --system --print-reply --dest=org.ofono "$_ctx" \
         org.ofono.ConnectionContext.GetProperties 2>/dev/null \

@@ -256,3 +256,30 @@ apn_delete() {
         objpath:"$_c" >/dev/null 2>&1
     return $?
 }
+
+# ★ 2026-12-16：按 SIM 运营商自动推断默认 APN（远程刷机发现广电卡无默认APN没网）。
+#   优先级由高到低：pdp_apn.conf → apn.conf 的 apn_name → 按 IMSI 推断。
+#   IMSI 前5位 = MCCMNC：46015广电→cbnet / 46011,46003电信→ctnet /
+#   46001,46006联通→3gnet / 46000,46002,46007,46008,46013移动→cmnet。
+apn_auto_detect() {
+    # 已保存的优先
+    _a=$(cat /mnt/data/pdp_apn.conf 2>/dev/null | tr -d '\r\n ')
+    [ -n "$_a" ] && { printf '%s' "$_a"; return 0; }
+    _a=$(_apn_conf_get apn_name 2>/dev/null)
+    [ -n "$_a" ] && { printf '%s' "$_a"; return 0; }
+    # 数据卡 IMSI
+    _ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
+        | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n1)
+    case "$_ril" in /ril_0|/ril_1) ;; *) _ril=/ril_0 ;; esac
+    _imsi=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" \
+        org.ofono.SimManager.GetProperties 2>/dev/null \
+        | grep -A1 'SubscriberIdentity' | sed -n 's/.*"\([0-9]\{5,\}\)".*/\1/p' | head -n1)
+    case "$_imsi" in
+        46015*)  _a=cbnet ;;
+        46011*|46003*|46005*) _a=ctnet ;;
+        46001*|46006*|46009*) _a=3gnet ;;
+        46000*|46002*|46004*|46007*|46008*|46013*|46014*) _a=cmnet ;;
+        *)       _a=cmnet ;;
+    esac
+    printf '%s' "$_a"
+}

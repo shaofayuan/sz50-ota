@@ -325,6 +325,23 @@ pdp_ensure() {
     case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
     [ $((_now - _last)) -lt 60 ] 2>/dev/null && return 0
     echo "$_now" > "$PDP_HEAL_MARK" 2>/dev/null
+    # ★ 2026-12-16：激活前回填 APN（广电卡无默认APN会起不来PDP）。
+    #   按运营商自动推断（广电cbnet/电信ctnet/联通3gnet/移动cmnet）。
+    if [ -f "$FYAPP_LIB/apnctl.sh" ]; then
+        . "$FYAPP_LIB/apnctl.sh" 2>/dev/null
+        _wantapn=$(apn_auto_detect 2>/dev/null)
+        [ -n "$_wantapn" ] || _wantapn=cmnet
+        _curapn=$(dbus-send --system --print-reply --dest=org.ofono "$_ril/context1" \
+            org.ofono.ConnectionContext.GetProperties 2>/dev/null \
+            | sed -n '/string "AccessPointName"/{n;s/.*string "\(.*\)".*/\1/p;}')
+        if [ "$_curapn" != "$_wantapn" ]; then
+            dbus-send --system --print-reply --dest=org.ofono "$_ril/context1" \
+                org.ofono.ConnectionContext.SetProperty \
+                string:AccessPointName variant:string:"$_wantapn" >/dev/null 2>&1
+            command -v logi >/dev/null 2>&1 && logi "PDP: 自动回填APN=$_wantapn (原=$_curapn)"
+        fi
+        apn_restore_auth >/dev/null 2>&1
+    fi
     # 激活 PDP（dbus 参数顺序：string:属性 variant:值）
     dbus-send --system --print-reply --dest=org.ofono "$_ril/context1" \
         org.ofono.ConnectionContext.SetProperty string:Active variant:boolean:true >/dev/null 2>&1

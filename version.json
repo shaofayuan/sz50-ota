@@ -1,13 +1,13 @@
 {
-  "version": "1.5.61",
+  "version": "1.5.62",
   "platform": "",
   "released": "2026-12-16",
-  "note": "修充电上限重启/延迟+fyapp入OTA",
+  "note": "广电APN自动推断",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
       "url": "files/apnctl.sh",
-      "sha256": "be10b1e894d2c2687f7ed92222b02d0072d752b56c8fd58ad8bc37081169caaa"
+      "sha256": "ccc05d6937be8b2645d8520f575e76886d00ae91212776aca0403d5a21a865cc"
     },
     {
       "path": "/webui/app.css",
@@ -42,7 +42,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "519d0c7da53ec13a3a4039bec179631ad4a469e44cd8d68a81c5c235089ad5f4"
+      "sha256": "e2b4240d5baee20386d7a330b59c286ba1cfb096cf3f811a5ea21b691a4cbd1a"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
@@ -87,7 +87,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files/net.sh",
-      "sha256": "310ab32d36b3e3b2ef80bb17ee5316c19a06310b8edee504ad4091a2cf762276"
+      "sha256": "3dee4a5f0d0e531ec67a91dc1453110adbbd6da4b7542dab9c62cfc9b38b835e"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",

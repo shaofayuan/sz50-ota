@@ -1,8 +1,8 @@
 {
-  "version": "1.5.61",
+  "version": "1.5.62",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "修充电上限重启/延迟",
+  "note": "广电APN自动推断",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "519d0c7da53ec13a3a4039bec179631ad4a469e44cd8d68a81c5c235089ad5f4"
+      "sha256": "e2b4240d5baee20386d7a330b59c286ba1cfb096cf3f811a5ea21b691a4cbd1a"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -37,7 +37,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files-new/net.sh",
-      "sha256": "fba7325c58fa9dd7365e93d9cb0f2c2d2e0c11886d35b5974401dcefb3779721"
+      "sha256": "f19e915d89143cf2a336355d667015cd17df73d6c518567a867721ddef1340e3"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
@@ -47,7 +47,7 @@
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
       "url": "files-new/apnctl.sh",
-      "sha256": "be10b1e894d2c2687f7ed92222b02d0072d752b56c8fd58ad8bc37081169caaa"
+      "sha256": "ccc05d6937be8b2645d8520f575e76886d00ae91212776aca0403d5a21a865cc"
     },
     {
       "path": "/home/root/sz50d.sh",
