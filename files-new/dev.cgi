@@ -360,14 +360,39 @@ _tech_label() {
 # 原先读的是 5/6（MBR），在 NSA/非 GBR 承载下恒为 0，所以面板「签约速率」一直显示 0。
 # 改为读 7/8：AMBR 是签约量（全网聚合上限），才是面板上「签约速率」该展示的值。
 # 单位 kbps，面板按 /1000 显示成 Mbps。
+_QOS_CACHE=/mnt/data/netenhance/qos.cache
 _cgeqosrdp() {
     # $1=内部槽号（默认当前活动槽）：签约信息只对活动数据卡有意义
     _slot=${1:-$(_active_slot)}
     _l=$(printf '%s' "$(_at_slot "$_slot" 'AT+CGEQOSRDP')" | grep -m1 '+CGEQOSRDP:' | sed 's/.*+CGEQOSRDP:[[:space:]]*//' | tr -d '\r" ')
-    [ -n "$_l" ] || { echo '{}'; return 0; }
-    _q=$(printf '%s' "$_l" | cut -d, -f2 | tr -dc '0-9')
-    _dl=$(printf '%s' "$_l" | cut -d, -f7 | tr -dc '0-9')
-    _ul=$(printf '%s' "$_l" | cut -d, -f8 | tr -dc '0-9')
+    _q=''; _dl=''; _ul=''
+    if [ -n "$_l" ]; then
+        # 字段数校验：标准返回8字段(cid,QCI,GBR×2,MBR×2,AMBR×2)。
+        # 5G SA 下部分固件返回字段数不同/QCI位无效，读到的值不可信。
+        _nf=$(printf '%s' "$_l" | awk -F, '{print NF}')
+        case "$_nf" in ''|*[!0-9]*) _nf=0 ;; esac
+        if [ "$_nf" -ge 8 ]; then
+            _q=$(printf '%s' "$_l" | cut -d, -f2 | tr -dc '0-9')
+            _dl=$(printf '%s' "$_l" | cut -d, -f7 | tr -dc '0-9')
+            _ul=$(printf '%s' "$_l" | cut -d, -f8 | tr -dc '0-9')
+        fi
+    fi
+    if [ -n "$_q" ]; then
+        # 读成功：写缓存（签约参数稳定，切5G后 AT 无返回时回显）
+        printf '%s,%s,%s\n' "$_q" "${_dl:-0}" "${_ul:-0}" > "$_QOS_CACHE" 2>/dev/null
+    else
+        # ★ 2026-12-16：5G SA 下 AT+CGEQOSRDP 常无 EPS QoS 返回（网络侧行为），
+        #   回显上次 LTE 时读到的签约参数——QCI/AMBR 是签约量，本就稳定不变。
+        _cached=$(cat "$_QOS_CACHE" 2>/dev/null | head -n1 | tr -d '\r')
+        case "$_cached" in
+            *,*,*)
+                _q=$(printf '%s' "$_cached" | cut -d, -f1)
+                _dl=$(printf '%s' "$_cached" | cut -d, -f2)
+                _ul=$(printf '%s' "$_cached" | cut -d, -f3)
+                ;;
+            *) echo '{}'; return 0 ;;
+        esac
+    fi
     [ -n "$_q" ] || { echo '{}'; return 0; }
     echo "{\"Qci\":${_q},\"DL\":${_dl:-0},\"UL\":${_ul:-0}}"
 }
@@ -590,8 +615,34 @@ api_update_url() {
     sed -n 's/^[[:space:]]*update_url[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '
 '
 }
+# ★ 2026-12-16：检查更新专用小清单 URL。
+#   原 check 直接下载 codeload 的 0.68MB zip，电信慢卡(12KB/s)需60s+，
+#   设备 httpd 的 CGI 超时先断连 → 浏览器 fetch 抛 "Failed to fetch"。
+#   改为从 update_url 派生 raw.githubusercontent 上的 version.json(几KB)，
+#   apply 仍用原 zip URL（异步，不受 CGI 超时影响）。
+api_update_checkurl() {
+    _cu=$(api_update_url)
+    case "$_cu" in
+        *codeload.github.com/*)
+            # 提取 owner/repo：codeload.github.com/<owner>/<repo>/zip/...
+            _rest=${_cu#*codeload.github.com/}
+            _owner=${_rest%%/*}
+            _rest2=${_rest#*/}
+            _repo=${_rest2%%/*}
+            # 分支：zip/refs/heads/<branch> → 取 branch，默认 main
+            _branch=main
+            case "$_cu" in */heads/*) _b=${_cu##*/heads/}; _branch=${_b%%/*} ;; esac
+            [ -n "$_owner" ] && [ -n "$_repo" ] || { printf '%s' "$_cu"; return 0; }
+            # 新机读 version-new.json，老机读 version.json（与 ota.sh 的 MANIFEST 同口径）
+            _mf=$(sed -n 's/^[[:space:]]*manifest[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '\r')
+            [ "$_mf" = "version-new.json" ] || _mf=version.json
+            printf 'https://raw.githubusercontent.com/%s/%s/%s/%s' "$_owner" "$_repo" "$_branch" "$_mf"
+            ;;
+        *) printf '%s' "$_cu" ;;
+    esac
+}
 api_update_check() {
-    _u=$(api_update_url)
+    _u=$(api_update_checkurl)
     [ -n "$_u" ] || { _err 1001 "未配置更新地址"; return 0; }
     [ -x "$OTA_SH" ] || { _err 1002 "设备缺少 ota.sh"; return 0; }
     _r=$("$OTA_SH" check "$_u" 2>&1)

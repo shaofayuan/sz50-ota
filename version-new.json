@@ -1,8 +1,8 @@
 {
-  "version": "1.5.38",
+  "version": "1.5.39",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "信号修复",
+  "note": "OTA检查用小清单+5G签约缓存+信号判据",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -22,7 +22,7 @@
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "cb52cfb1c4d58a6190e38fe0bd4388d8c5497b802364ed39f25b627b60caae72"
+      "sha256": "74df7d441bc61305e461a1fd842eedc414ca87ed1af8ed71f44f073d2cd228bb"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",

@@ -1,8 +1,8 @@
 {
-  "version": "1.5.38",
+  "version": "1.5.39",
   "platform": "",
   "released": "2026-12-16",
-  "note": "信号修复",
+  "note": "OTA检查用小清单+5G签约缓存+信号判据",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -27,7 +27,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "1303f7576ef586adfa3fe2897b37d9b2f2bce49ab5f4ff41eef2b03705028db2"
+      "sha256": "0cff4b1f0370efd7a640446c4ae46b58a13e918d95b0d70e9c2ce8b08431c735"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
