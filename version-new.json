@@ -1,13 +1,13 @@
 {
-  "version": "1.5.41",
+  "version": "1.5.42",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "新机禁用档位自愈修复SA邻区",
+  "note": "check异步化回退raw",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "802fd4770bb2eb0aa5b063e76f753e81052485b47949e0590a2f121e8544e090"
+      "sha256": "979b73d094e7bb571da1fdfb5fb27e18740de4c828fa1447dbbf23122f1322d8"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "26b258a8533c8a955d665d18402a8c906b87d4f5fc86df2229e096a000516ea3"
+      "sha256": "4934739dc88299d73dbf1c24128aebe36af856d40b8793e976064c79cf048332"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "74df7d441bc61305e461a1fd842eedc414ca87ed1af8ed71f44f073d2cd228bb"
+      "sha256": "b0c9326be3a4dd3f5fb6a750e3366fc2ab364bdc0e1a075b3ec063cc25dde31a"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",

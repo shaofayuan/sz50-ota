@@ -1,8 +1,8 @@
 {
-  "version": "1.5.41",
+  "version": "1.5.42",
   "platform": "",
   "released": "2026-12-16",
-  "note": "新机禁用档位自愈修复SA邻区",
+  "note": "check异步化回退raw",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -17,7 +17,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "96fb11db8055807c7dfb26892001ca430782d770c2c6a4de62dd3b180b78767e"
+      "sha256": "0dafbca862fc35b6a0432b9043be6fb91aa133218c8831a11cfe83dfb3aa5dac"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -27,7 +27,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "0cff4b1f0370efd7a640446c4ae46b58a13e918d95b0d70e9c2ce8b08431c735"
+      "sha256": "11914faa2214f6055cb026f885656257359f2f1d48cbf5a21cedb07204c7188f"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "26b258a8533c8a955d665d18402a8c906b87d4f5fc86df2229e096a000516ea3"
+      "sha256": "4934739dc88299d73dbf1c24128aebe36af856d40b8793e976064c79cf048332"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",

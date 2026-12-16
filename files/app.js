@@ -3086,33 +3086,57 @@
                 }
 
                 otaLoading('正在检查更新，请稍候…');
+                /* ★ 2026-12-16 二次修：check 异步化。后端立即返回，后台下载清单，
+                   前端轮询 checkresult。避免慢网络下 CGI 超时导致 Failed to fetch。 */
                 run(function () {
-                    return get('api/update/check').then(function (d) {
-                        d = d || {};
-                        var el = document.getElementById('otaInfo');
-                        if (el) el.textContent = '最新版本 ' + (d.remote || '--');
-                        var cur = otaVerCur() || (d.local && d.local !== '(未记录)' ? d.local : '--');
-                        var hasNew = otaVerNewer(d.remote, cur);
-                        var body = '<div style="color:#8a94a6;margin-bottom:6px">当前版本</div>' +
-                            '<div style="font-size:var(--fs-lg,16px);font-weight:600;margin-bottom:12px">' +
-                            otaEsc(cur) + '</div>' +
-                            '<div style="color:#8a94a6;margin-bottom:6px">最新版本 · 修复问题</div>' +
-                            '<div style="font-size:var(--fs-lg,16px);font-weight:700;color:var(--accent,#3b82f6);margin-bottom:6px">' +
-                            otaEsc(d.remote || '--') + '</div>' +
-                            '<div>' + otaEsc(d.note || '无说明') + '</div>';
-                        var btns = [];
-                        if (hasNew) {
-                            btns.push({ text: '立即更新', cls: 'primary sm', onClick: function () {
+                    return get('api/update/check').then(function () {
+                        var tries = 0;
+                        var poll = function () {
+                            tries++;
+                            return get('api/update/checkresult').then(function (d) {
+                                d = d || {};
+                                if (d.state === 'running') {
+                                    if (tries > 90) throw new Error('检查超时，请稍后重试');
+                                    otaLoading('正在检查更新（' + tries + 's）…');
+                                    return new Promise(function (r) { setTimeout(r, 1000); }).then(poll);
+                                }
+                                if (d.state !== 'success') throw new Error(d.msg || '检查失败');
+                                var el = document.getElementById('otaInfo');
+                                if (el) el.textContent = '最新版本 ' + (d.remote || '--');
+                                var cur = otaVerCur() || (d.local && d.local !== '(未记录)' ? d.local : '--');
+                                var hasNew = otaVerNewer(d.remote, cur);
+                                var body = '<div style="color:#8a94a6;margin-bottom:6px">当前版本</div>' +
+                                    '<div style="font-size:var(--fs-lg,16px);font-weight:600;margin-bottom:12px">' +
+                                    otaEsc(cur) + '</div>' +
+                                    '<div style="color:#8a94a6;margin-bottom:6px">最新版本 · 修复问题</div>' +
+                                    '<div style="font-size:var(--fs-lg,16px);font-weight:700;color:var(--accent,#3b82f6);margin-bottom:6px">' +
+                                    otaEsc(d.remote || '--') + '</div>' +
+                                    '<div>' + otaEsc(d.note || '无说明') + '</div>';
+                                var btns = [];
+                                if (hasNew) {
+                                    btns.push({ text: '立即更新', cls: 'primary sm', onClick: function () {
+                                        otaLoading('正在下发升级指令…');
+                                        run(function () {
+                                            return act('api/update/apply', {}).then(function () { otaPollStart(); });
+                                        });
+                                    }});
+                                }
+                                btns.push({ text: '关闭', cls: 'sm', onClick: otaCloseDialog });
+                                otaShowDialog(hasNew ? '发现新版本' : '已是最新版本', body, btns);
+                            });
+                        };
+                        return poll();
+                    }, function (e) {
+                        /* ★ 2026-12-18：检查失败时仍给"直接更新"入口，避免卡在坏版本。
+                           老版 check 用不可达域名时，用户无法靠 check 升到修复版。 */
+                        otaShowDialog('检查失败', '无法连接更新服务器：' + otaEsc(e.message || e) +
+                            '<br>若设备可联网，可直接尝试下载最新版。', [
+                            { text: '直接更新', cls: 'primary sm', onClick: function () {
                                 otaLoading('正在下发升级指令…');
                                 run(function () {
                                     return act('api/update/apply', {}).then(function () { otaPollStart(); });
                                 });
-                            }});
-                        }
-                        btns.push({ text: '关闭', cls: 'sm', onClick: otaCloseDialog });
-                        otaShowDialog(hasNew ? '发现新版本' : '已是最新版本', body, btns);
-                    }, function (e) {
-                        otaShowDialog('检查失败', '无法连接更新服务器：' + otaEsc(e.message || e), [
+                            }},
                             { text: '关闭', cls: 'sm', onClick: otaCloseDialog }
                         ]);
                     });

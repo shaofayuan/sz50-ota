@@ -615,48 +615,46 @@ api_update_url() {
     sed -n 's/^[[:space:]]*update_url[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '
 '
 }
-# ★ 2026-12-16：检查更新专用小清单 URL。
-#   原 check 直接下载 codeload 的 0.68MB zip，电信慢卡(12KB/s)需60s+，
-#   设备 httpd 的 CGI 超时先断连 → 浏览器 fetch 抛 "Failed to fetch"。
-#   改为从 update_url 派生 raw.githubusercontent 上的 version.json(几KB)，
-#   apply 仍用原 zip URL（异步，不受 CGI 超时影响）。
-api_update_checkurl() {
-    _cu=$(api_update_url)
-    case "$_cu" in
-        *codeload.github.com/*)
-            # 提取 owner/repo：codeload.github.com/<owner>/<repo>/zip/...
-            _rest=${_cu#*codeload.github.com/}
-            _owner=${_rest%%/*}
-            _rest2=${_rest#*/}
-            _repo=${_rest2%%/*}
-            # 分支：zip/refs/heads/<branch> → 取 branch，默认 main
-            _branch=main
-            case "$_cu" in */heads/*) _b=${_cu##*/heads/}; _branch=${_b%%/*} ;; esac
-            [ -n "$_owner" ] && [ -n "$_repo" ] || { printf '%s' "$_cu"; return 0; }
-            # 新机读 version-new.json，老机读 version.json（与 ota.sh 的 MANIFEST 同口径）
-            _mf=$(sed -n 's/^[[:space:]]*manifest[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '\r')
-            [ "$_mf" = "version-new.json" ] || _mf=version.json
-            printf 'https://raw.githubusercontent.com/%s/%s/%s/%s' "$_owner" "$_repo" "$_branch" "$_mf"
-            ;;
-        *) printf '%s' "$_cu" ;;
-    esac
-}
+# ★ 2026-12-16 二次修：check 必须异步。
+#   v1.5.38 改用 raw.githubusercontent.com 小清单，但设备网络(移动/电信)普遍
+#   解析/连接失败 → 两网都"无法连接服务器"。改回 codeload(已验证两网可达)，
+#   但后台跑避免 CGI 超时(同步下载0.68MB在慢卡会超httpd时限→Failed to fetch)。
 api_update_check() {
-    _u=$(api_update_checkurl)
+    _u=$(api_update_url)
     [ -n "$_u" ] || { _err 1001 "未配置更新地址"; return 0; }
     [ -x "$OTA_SH" ] || { _err 1002 "设备缺少 ota.sh"; return 0; }
-    _r=$("$OTA_SH" check "$_u" 2>&1)
+    rm -f /mnt/userdata/ota.check.done /mnt/userdata/ota.check.result 2>/dev/null
+    : > /mnt/userdata/ota.check.done 2>/dev/null
+    date +%s > /mnt/userdata/ota.check.start 2>/dev/null
+    setsid /bin/sh -c '"$1" check "$2" > "$3" 2>&1; echo $? > "$4"' \
+        sh "$OTA_SH" "$_u" /mnt/userdata/ota.check.result /mnt/userdata/ota.check.done \
+        >/dev/null 2>&1 </dev/null &
+    _res 0 "已开始检查"
+}
+
+# 检查更新结果（前端轮询）
+api_update_checkresult() {
+    _done=$(cat /mnt/userdata/ota.check.done 2>/dev/null)
+    case "$_done" in
+        0|1) ;;
+        *) _res 0 '{"state":"running"}'; return 0 ;;
+    esac
+    _r=$(cat /mnt/userdata/ota.check.result 2>/dev/null)
     _remote=$(printf '%s' "$_r" | grep -m1 '远程版本=' | awk '{print $1}' | cut -d= -f2)
     _note=$(printf '%s' "$_r" | grep -m1 '说明=' | sed 's/^说明=//' | tr -d '\r')
     _local=$(printf '%s' "$_r" | grep -m1 '本地版本=' | sed 's/^本地版本=//' | tr -d '\r')
     _total=$(printf '%s' "$_r" | grep -m1 '远程版本=' | sed 's/.*文件数=//' | awk '{print $1}' | tr -dc '0-9')
-    [ -n "$_remote" ] || { _err 1003 "无法解析更新信息"; return 0; }
-    [ -n "$_total" ] || _total=8
+    [ -n "$_total" ] || _total=0
     printf '%s' "$_total" > /mnt/userdata/ota.total 2>/dev/null
+    if [ "$_done" != "0" ] || [ -z "$_remote" ]; then
+        _res 0 '{"state":"failed","msg":"无法连接更新服务器或清单解析失败"}'
+        return 0
+    fi
     _has=0
     if [ -z "$_local" ] || [ "$_local" = "(未记录)" ] || [ "$_remote" != "$_local" ]; then _has=1; fi
-    _ok "{\"remote\":\"$(_jesc "$_remote")\",\"note\":\"$(_jesc "$_note")\",\"hasUpdate\":$_has,\"local\":\"$(_jesc "$_local")\"}"
+    _res 0 "{\"state\":\"success\",\"remote\":\"$(_jesc "$_remote")\",\"note\":\"$(_jesc "$_note")\",\"hasUpdate\":$_has,\"local\":\"$(_jesc "$_local")\"}"
 }
+
 api_update_apply() {
     _u=$(api_update_url)
     [ -n "$_u" ] || { _err 1001 "未配置更新地址"; return 0; }
@@ -4292,6 +4290,7 @@ fi
 case "$QUERY_STRING" in
     *p=api/get/sysinfo*)         api_sysinfo ;;
     *p=api/get/network*)         api_network ;;
+    *p=api/update/checkresult*)  api_update_checkresult ;;
     *p=api/update/check*)        api_update_check ;;
     *p=api/update/apply*)        api_update_apply ;;
     *p=api/update/rollback*)     api_update_rollback ;;
