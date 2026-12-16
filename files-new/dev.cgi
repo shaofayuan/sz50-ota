@@ -665,7 +665,10 @@ api_update_checkresult() {
     [ -n "$_total" ] || _total=0
     printf '%s' "$_total" > /mnt/userdata/ota.total 2>/dev/null
     if [ "$_done" != "0" ] || [ -z "$_remote" ]; then
-        _ok '{"state":"failed","msg":"无法连接更新服务器或清单解析失败"}'
+        # ★ 带出后端日志尾部，区分"网络超时/HTTP错误/解析失败"，不再笼统报错
+        _why=$(printf '%s' "$_r" | grep -iE '失败|错误|error|超时|timeout|curl|下载|curl:' | tail -n2 | tr '\n' ' ' | cut -c1-120)
+        [ -z "$_why" ] && _why="下载超时或网络不可达"
+        _ok "{\"state\":\"failed\",\"msg\":\"$(_jesc "$_why")\"}"
         return 0
     fi
     _has=0

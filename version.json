@@ -1,8 +1,8 @@
 {
-  "version": "1.5.47",
+  "version": "1.5.48",
   "platform": "",
   "released": "2026-12-16",
-  "note": "版本校验+两通道分开+ota.conf修复",
+  "note": "Gitee改raw逐文件+错误信息",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -27,7 +27,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "1d8dee9c38420dbef890815db72ad7bffcb96c38c525d3df4f455b9a0e693990"
+      "sha256": "98822a96d8822616fb6462e56956c3c10acee45bfc10a62b005c3fcd522fbdce"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "37a6980b19bb1a8218c0500844ec6e2d3b56e867dfa665ccf6674f99e8b4ec1f"
+      "sha256": "cbe97c69be585574be503d8d9c589b49efad662d8d660f5b0dc95c08d5a101bc"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
@@ -107,7 +107,7 @@
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files/ota.sh",
-      "sha256": "15366fb603fe5100a7c9e9be5930f1a00077d5db6609d50b1ef92bb6f4d00724"
+      "sha256": "f8b6f810e473708863a5a2c3af738c1cd1e8457a68f952b16ab3318284e3d3d5"
     }
   ]
 }

@@ -273,7 +273,13 @@ if [ "$1" = "apply" ]; then
         [ "$_got" = "$_sha" ] || die "SHA256 不匹配: $_rel (期望 $_sha 实际 $_got)"
         log "[$_i] 校验通过"
         progress $(( 35 + _i * 20 / _total ))
-        sleep 0.15
+        # ★ Gitee raw 逐文件下载有连续请求限流（实测第13个文件超时），
+        #   间隔1.5s避限流；GitHub zip模式不受影响。
+        if [ -z "$_pkg" ] && printf '%s' "$_eff" | grep -q 'gitee.com'; then
+            sleep 1.5
+        else
+            sleep 0.15
+        fi
     done < "$TMP/files.tsv"
 
     # 阶段3：覆盖（rootfs 默认 ro，必须先 remount rw；busybox 无 chmod --reference）
