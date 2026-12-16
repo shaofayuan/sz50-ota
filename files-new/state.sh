@@ -628,6 +628,42 @@ state_ident() {
 #   而用户点一下就盯着看的字段（ap_up / clients）全在 sysfs 段，与 AT 无关。
 #   把信号段（AT）留在 10s，其余提到 5s —— 既让面板跟手，又不违反单 AT 槽铁律
 #   （AT 频率翻倍会显著抬高 InProgress 死锁概率）。
+
+# ★ 2026-12-16：fast 拍轻量刷新「联网态」三字段（connected/state/percent）。
+#   背景：state_collect fast 每5s把整个signal段从旧快照原样搬来，联网态
+#   实际10s才更新一次 → 顶部"联网状态/信号格"显示历史数据（用户反馈）。
+#   这里只重查 connman State（dbus，不碰AT，不违反单AT槽），替换搬来的旧值；
+#   dbm/csq 等 AT 信号值仍保持10s节拍不变。
+_conn_fast() {
+    [ -n "$1" ] || return 0
+    _cfile="$1"
+    _aril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
+        | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n1)
+    [ -n "$_aril" ] || return 0
+    _aimsi=$(dbus-send --system --print-reply --dest=org.ofono "$_aril" \
+        org.ofono.SimManager.GetProperties 2>/dev/null \
+        | grep -A1 '"SubscriberIdentity"' | sed -n 's/.*"\([0-9]\{5,\}\)".*/\1/p' | head -n1)
+    [ -n "$_aimsi" ] || return 0
+    _svc=$(connmanctl services 2>&1 | grep 'cellular_' | grep "$_aimsi" | head -n1)
+    [ -n "$_svc" ] || return 0
+    _full=$(printf '%s' "$_svc" | awk '{print $NF}')
+    _det=$(connmanctl services "$_full" 2>&1)
+    _st=$(printf '%s' "$_det" | sed -n 's/^[[:space:]]*State[[:space:]]*=[[:space:]]*//p' | head -n1 | tr -d '\r ')
+    _pct=$(printf '%s' "$_det" | sed -n 's/^[[:space:]]*Strength[[:space:]]*=[[:space:]]*//p' | head -n1 | tr -dc '0-9')
+    case "$_st" in
+        online)                          _conn=2 ;;
+        ready|association|configuration) _conn=1 ;;
+        *)                               _conn=0 ;;
+    esac
+    [ -n "$_st" ] || return 0
+    # 改 JSON 文本本身（写入前），不是改旧文件——否则随后整份覆盖会丢掉
+    _json="$1"
+    _json=$(printf '%s' "$_json" | sed "0,/\"connected\": [0-9]*/s//\"connected\": $_conn/")
+    _json=$(printf '%s' "$_json" | sed "0,/\"state\": \"[^\"]*\"/s//\"state\": \"$_st\"/")
+    [ -n "$_pct" ] && _json=$(printf '%s' "$_json" | sed "0,/\"percent\": \"[^\"]*\"/s//\"percent\": \"$_pct\"/")
+    printf '%s' "$_json"
+}
+
 state_collect() {
     S_TS=$(date +%s)
     [ -n "$S_TS" ] || S_TS=0
@@ -641,6 +677,10 @@ state_collect() {
     if [ -z "$_sig_json" ]; then
         state_signal
         _sig_json=$(_state_signal_json)
+    else
+        # fast 拍：联网态从 connman 实时重查，避免顶部显示10s前的历史状态
+        _fresh=$(_conn_fast "$_sig_json")
+        [ -n "$_fresh" ] && _sig_json="$_fresh"
     fi
 
     state_power

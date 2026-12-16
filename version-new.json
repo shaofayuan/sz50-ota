@@ -1,8 +1,8 @@
 {
-  "version": "1.5.53",
+  "version": "1.5.54",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "PDP数据承载自愈",
+  "note": "顶部联网态实时刷新",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "dc595cbeb438c5caab35dd45bd0d534ac634ce86804e5cef34a93e4a95572802"
+      "sha256": "000ef7bc2da37137aacdb5c274df91121d44669cd0b4e4d569e8feae48176be0"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -27,7 +27,7 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files-new/state.sh",
-      "sha256": "ae67c4959ba6631c12a5a54f51c30ea466ff3fe943e441575f2eef8eca7d2271"
+      "sha256": "0c9174037c9c0b4e1b146647ae0642a4fd073853bb6ecde6558424b16457a219"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
