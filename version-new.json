@@ -1,8 +1,8 @@
 {
-  "version": "1.5.42",
+  "version": "1.5.43",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "check异步化回退raw",
+  "note": "Gitee主源+GitHub备源双源",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "4934739dc88299d73dbf1c24128aebe36af856d40b8793e976064c79cf048332"
+      "sha256": "59203e05dc4a14859a53807bfb9b4fe4215ebaf35188bd62a9077a8fc98edf56"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "b0c9326be3a4dd3f5fb6a750e3366fc2ab364bdc0e1a075b3ec063cc25dde31a"
+      "sha256": "a1e00f2f5577e541f53f5b0f6fe00fd28fd6da2b3d3fd0a040fb4810b48ab19f"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
@@ -97,7 +97,7 @@
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files-new/ota.sh",
-      "sha256": "4eddf783e2839effc0ce0e712c301b84faf17adcc8249e1e7857ea164ace9af0"
+      "sha256": "4996a94849b6bdaaab3a47330efd46a46347edf4c1896a1481b7329aeec51cc9"
     }
   ]
 }

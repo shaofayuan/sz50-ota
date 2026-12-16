@@ -1,8 +1,8 @@
 {
-  "version": "1.5.42",
+  "version": "1.5.43",
   "platform": "",
   "released": "2026-12-16",
-  "note": "check异步化回退raw",
+  "note": "Gitee主源+GitHub备源双源",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -27,7 +27,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "11914faa2214f6055cb026f885656257359f2f1d48cbf5a21cedb07204c7188f"
+      "sha256": "01e17e3fbcef05c33549af31c3924e2c0802549387ed69ceea6d1d31349e8211"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "4934739dc88299d73dbf1c24128aebe36af856d40b8793e976064c79cf048332"
+      "sha256": "59203e05dc4a14859a53807bfb9b4fe4215ebaf35188bd62a9077a8fc98edf56"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
@@ -107,7 +107,7 @@
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files/ota.sh",
-      "sha256": "4eddf783e2839effc0ce0e712c301b84faf17adcc8249e1e7857ea164ace9af0"
+      "sha256": "4996a94849b6bdaaab3a47330efd46a46347edf4c1896a1481b7329aeec51cc9"
     }
   ]
 }

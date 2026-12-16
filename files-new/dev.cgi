@@ -612,8 +612,10 @@ OTA_SH=/home/root/fyapp/ota.sh
 OTA_CONF=/home/root/fyapp/ota.conf
 
 api_update_url() {
-    sed -n 's/^[[:space:]]*update_url[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '
-'
+    # ★ 2026-12-16 双源：Gitee 主(国内快) / GitHub 备，ota.sh 内部自动切换
+    _u=$(sed -n 's/^[[:space:]]*update_url_gitee[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '\r')
+    [ -n "$_u" ] || _u=$(sed -n 's/^[[:space:]]*update_url[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '\r')
+    printf '%s' "$_u"
 }
 # ★ 2026-12-16 二次修：check 必须异步。
 #   v1.5.38 改用 raw.githubusercontent.com 小清单，但设备网络(移动/电信)普遍

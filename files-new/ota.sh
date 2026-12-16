@@ -19,6 +19,11 @@ BASE_URL=""
 TMP=/tmp/.ota.$$
 WORK=/mnt/userdata
 OTA_CONF=/home/root/fyapp/ota.conf
+# ★ 2026-12-16 双源：Gitee 主(国内快) / GitHub 备(全球可达)。
+#   ota.conf: update_url_gitee=<主>  update_url=<备>
+#   任一源失败自动切换另一源，清单与文件都从同一源取（避免混源sha不符）。
+URL_PRIMARY=$(sed -n 's/^[[:space:]]*update_url_gitee[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '\r')
+URL_BACKUP=$(sed -n 's/^[[:space:]]*update_url[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '\r')
 # 清单文件名：ota.conf 可写 manifest=version-new.json 指定新机专用清单，默认 version.json
 MANIFEST=$(sed -n 's/^[[:space:]]*manifest[[:space:]]*=[[:space:]]*//p' "$OTA_CONF" 2>/dev/null | head -n1 | tr -d '
 ')
@@ -81,6 +86,34 @@ _local_platform() {
     echo old
 }
 
+# ★ 双源清单获取：按 主(Gitee) → 备(GitHub) 顺序尝试。
+#   _get_manifest 成功会把结果放 $TMP/ver.json；失败时清理临时文件再试下一个源。
+#   注意：manifest 和后续文件必须来自同一源（BASE_URL 由成功的 URL 决定）。
+_get_manifest_multi() {
+    _given=${1:-}
+    # 调用方显式给了 URL 时：仍把另一源作为兜底（check/apply 从 dev.cgi 拿到的是主源）
+    if [ -n "$_given" ]; then
+        _first="$_given"
+        if [ "$_given" = "$URL_PRIMARY" ]; then _second="$URL_BACKUP"
+        elif [ "$_given" = "$URL_BACKUP" ]; then _second="$URL_PRIMARY"
+        else _second="$URL_BACKUP" ; fi
+    else
+        _first="$URL_PRIMARY"; _second="$URL_BACKUP"
+    fi
+    for _u in "$_first" "$_second"; do
+        [ -n "$_u" ] || continue
+        rm -f "$TMP/ver.json" "$TMP/pkg.zip" 2>/dev/null
+        rm -rf "$TMP/pkg" 2>/dev/null
+        if _get_manifest "$_u"; then
+            OTA_USED_URL="$_u"
+            log "更新源: $_u"
+            return 0
+        fi
+        log "更新源不可用，尝试备用: $_u"
+    done
+    return 1
+}
+
 # 取版本清单：URL 指向 zip(codeload) 时，下载 zip 并从包内读 version.json；
 # 否则直接下载 version.json。结果统一放 $TMP/ver.json，zip 留在 $TMP/pkg.zip 供 apply 用。
 _IS_ZIP=0   # 全局标记：来源是否为 zip（apply 据此决定从包内取文件）
@@ -121,7 +154,7 @@ if [ "$1" = "check" ]; then
     QUIET=1
     URL=${2:-}
     [ -n "$URL" ] || die "用法: ota.sh check <version.json|zip URL>"
-    _get_manifest "$URL" || die "下载版本清单失败"
+    _get_manifest_multi "$URL" || die "下载版本清单失败(主备源均不可用)"
     # 用 grep 提取关键字段（无 jq）
     _v=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/ver.json" | head -n1)
     _d=$(sed -n 's/.*"released"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/ver.json" | head -n1)
@@ -165,7 +198,7 @@ if [ "$1" = "apply" ]; then
     log "=== OTA 开始: $URL ==="
     progress 5
 
-    _get_manifest "$URL" || die "下载版本清单失败"
+    _get_manifest_multi "$URL" || die "下载版本清单失败(主备源均不可用)"
     _v=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/ver.json" | head -n1)
     [ -n "$_v" ] || die "版本清单格式错误"
     # 平台校验：清单标注了 platform 且与本机不符时拒绝，避免写错路径变砖
@@ -185,14 +218,16 @@ if [ "$1" = "apply" ]; then
     [ -s "$TMP/files.tsv" ] || die "清单里没有可更新文件"
 
     # 基准 URL = 清单 URL 去掉末尾文件名
-    BASE_URL=${URL%/*}
+    # ★ 双源：用实际成功的源作基准（Gitee逐文件 / GitHub zip）
+    _eff=${OTA_USED_URL:-$URL}
+    BASE_URL=${_eff%/*}
 
     # ★ zip 包模式（GitHub 用）：清单里有 "package": "<完整URL>" 时，
     #   只下载一个 zip（走 codeload.github.com，绕过被墙的 raw 域名），
     #   解压后从包内取文件。逐文件模式作为兼容保留。
     _pkg=$(sed -n 's/.*"package"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/ver.json" | head -n1)
     # URL 本身是 zip 时强制进 zip 分支（即使 manifest 没写 package 字段）
-    [ "$_IS_ZIP" = 1 ] && [ -z "$_pkg" ] && _pkg="$URL"
+    [ "$_IS_ZIP" = 1 ] && [ -z "$_pkg" ] && _pkg="$_eff"
     if [ -n "$_pkg" ]; then
         # 若 _get_manifest 已从 zip URL 下载并解压过，直接用；否则按 package URL 下载
         if [ ! -f "$TMP/pkg.zip" ]; then
