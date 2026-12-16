@@ -1,8 +1,8 @@
 {
-  "version": "1.5.51",
+  "version": "1.5.52",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "修otaVerCur作用域",
+  "note": "修老机APN保存按钮",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "3e691c80b2e35e791c4d461f899da8d1e570b9c152d41668fb15b9033fc028c5"
+      "sha256": "eb346ee490226f5ea534ed5dac4f397037c844629c1d939106a1e6c55ef2be4d"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",

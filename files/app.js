@@ -3075,6 +3075,31 @@
                     });
                 });
                 break;
+            /* ★ 老机单APN界面：保存/恢复默认按钮的事件处理。
+               之前界面有按钮但无case，点保存无反应（历史遗留bug）。 */
+            case 'apnSave':
+                run(function () {
+                    var name = ($('#apnName') || {}).value || '';
+                    var user = ($('#apnUser') || {}).value || '';
+                    var pass = ($('#apnPass') || {}).value || '';
+                    var auth = ($('#apnAuth') || {}).value || 'none';
+                    if (!name.trim()) { toast('APN 名称不能为空', 'warn'); return; }
+                    return act('api/apn/set', {
+                        name: name.trim(), user: user, pass: pass, auth: auth
+                    }).then(function () {
+                        toast('APN 已保存，正在重新注册网络…', 'ok');
+                        setTimeout(function () { pageApn(); }, 2500);
+                    });
+                });
+                break;
+            case 'apnReset':
+                run(function () {
+                    return act('api/apn/reset', {}).then(function () {
+                        toast('已恢复默认 APN (cmnet)，正在重新注册…', 'ok');
+                        setTimeout(function () { pageApn(); }, 2500);
+                    });
+                });
+                break;
             case 'apnSelect':
                 var selId = t.getAttribute('data-id');
                 if (!selId) break;
