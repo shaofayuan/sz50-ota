@@ -3652,7 +3652,8 @@ api_apn_create() {
     _pw=$(printf '%s' "$_body" | sed -n 's/.*"pass"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
     _a=$(printf '%s' "$_body" | sed -n 's/.*"auth"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
     _pr=$(printf '%s' "$_body" | sed -n 's/.*"proto"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-    case "$_id" in 1|2|3|4|5) ;; *) _err 1001 "invalid id"; return 0 ;; esac
+    # ★ 2026-12-16: 放宽id范围——apn_create用AddContext自动分配编号,id仅提示
+    case "$_id" in 1|2|3|4|5|6|7|8|9|10) ;; *) _err 1001 "invalid id"; return 0 ;; esac
     [ -n "$_apn" ] || { _err 1001 "APN不能为空"; return 0; }
     [ -n "$_n" ] || _n="$_apn"
     _apn_call "apn_create '$_id' '$_n' '$_apn' '$_u' '$_pw' '$_a' '$_pr' internet" >/dev/null 2>&1 \

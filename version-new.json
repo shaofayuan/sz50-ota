@@ -1,8 +1,8 @@
 {
-  "version": "1.5.57",
+  "version": "1.5.58",
   "platform": "new",
   "released": "2026-12-16",
-  "note": "修APN显示+多APN界面",
+  "note": "APN新建支持AddContext",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "d5587dfc8f2bd847ef2585d6b34ce52d2af64fc2a7ec19a4f87300a4cf7e56e4"
+      "sha256": "81d4f08ed4f9e8ea74f5adb0e507df382376882e0636dc76294ecf8d81fe1e4a"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "c3a9da92e22a00fe96930d11b6c4a5b7f13773b3a5ac45ae3fa4e1d6215737f5"
+      "sha256": "5f9d255db8cef6e1bc702287cc4646c136080454f39fb0722b3e0dbdcb796510"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
@@ -47,7 +47,7 @@
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
       "url": "files-new/apnctl.sh",
-      "sha256": "35f30dfad702f0b5ccb55cb391022cb7e3f13967bf5e6149166c119ebc67d256"
+      "sha256": "be10b1e894d2c2687f7ed92222b02d0072d752b56c8fd58ad8bc37081169caaa"
     },
     {
       "path": "/home/root/sz50d.sh",

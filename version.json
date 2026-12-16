@@ -1,13 +1,13 @@
 {
-  "version": "1.5.57",
+  "version": "1.5.58",
   "platform": "",
   "released": "2026-12-16",
-  "note": "修APN显示+多APN界面",
+  "note": "APN新建支持AddContext",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
       "url": "files/apnctl.sh",
-      "sha256": "35f30dfad702f0b5ccb55cb391022cb7e3f13967bf5e6149166c119ebc67d256"
+      "sha256": "be10b1e894d2c2687f7ed92222b02d0072d752b56c8fd58ad8bc37081169caaa"
     },
     {
       "path": "/webui/app.css",
@@ -27,7 +27,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "98822a96d8822616fb6462e56956c3c10acee45bfc10a62b005c3fcd522fbdce"
+      "sha256": "a9adfc72735e229391a555f95764c8e386d383f2841db01d10ba06154e7e60ea"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "d5587dfc8f2bd847ef2585d6b34ce52d2af64fc2a7ec19a4f87300a4cf7e56e4"
+      "sha256": "81d4f08ed4f9e8ea74f5adb0e507df382376882e0636dc76294ecf8d81fe1e4a"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",

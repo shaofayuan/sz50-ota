@@ -213,7 +213,6 @@ apn_select() {
 # 新建接入点：写入指定context槽（参数 id name apn user pass auth proto type）
 apn_create() {
     _id=$1; _name=$2; _apn=$3; _user=$4; _pass=$5; _auth=$6; _proto=$7; _type=$8
-    case "$_id" in 1|2|3|4|5|6|7|8|9|10) ;; *) return 1 ;; esac
     [ -n "$_apn" ] || return 1
     case "$_auth" in none|pap|chap) ;; *) _auth=none ;; esac
     case "$_proto" in IP|IPv6|IPV4V6|dual) ;; *) _proto=IP ;; esac
@@ -222,8 +221,15 @@ apn_create() {
         | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | head -n1)
     case "$_dc" in /ril_0|/ril_1) ;; *) _dc=/ril_0 ;; esac
     _c="$_dc/context$_id"
-    # 验证context真实存在(假槽会写入失败)
-    $APN_DBUS "$_c" org.ofono.ConnectionContext.GetProperties >/dev/null 2>&1 || return 1
+    # ★ 2026-12-16: 目标context不存在时用 ofono AddContext 创建
+    #   AddContext(string:type) -> object path；老机 ofono 支持此方法。
+    if ! $APN_DBUS "$_c" org.ofono.ConnectionContext.GetProperties >/dev/null 2>&1; then
+        _newpath=$($APN_DBUS "$_dc" org.ofono.ConnectionManager.AddContext \
+            string:"$_type" 2>/dev/null \
+            | sed -n 's/^[[:space:]]*object path "\([^"]*\)"$/\1/p' | head -n1)
+        [ -n "$_newpath" ] || return 1
+        _c="$_newpath"
+    fi
     _apn_set_prop "$_c" Name "$_name" || return 1
     _apn_set_prop "$_c" AccessPointName "$_apn" || return 1
     _apn_set_prop "$_c" Username "$_user"
