@@ -379,11 +379,11 @@ ttyd_ensure() {
 #   实测根因：SFUN=5→写SPFORCEFRQ锁→SFUN=4 后，modem 常停在 CEREG stat=2
 #   （搜网中但不再主动重注册）。此时发 AT+COPS=0（自动选网）能重新触发注册，
 #   且【保留锁列表】（CFUN=0→1 也会重注册但会清空锁，绝不能用）。
-#   策略：有锁 + CEREG 非1/5 → 每 15s 发一次 COPS=0 踢它重搜，坚持到连上锁定小区。
+#   策略：有锁 + CEREG 非1/5 → 每 90s 发一次 COPS=0 踢它重搜，坚持到连上锁定小区。
 #   全程不清锁、不解锁、不用 CFUN（CFUN=0→1 实测会清掉锁列表）。
 #   用户明确要求：锁上后持续搜网直到命中，绝不自动放弃/解锁。
 CELLLOCK_SEEK_LAST=/tmp/.celllock_seek_ts
-CELLLOCK_SEEK_CD=15
+CELLLOCK_SEEK_CD=90
 celllock_seek() {
     # 有无锁定：任一张锁表有条目
     _l12=$(/sbin/atcmd 'AT+SPFORCEFRQ=12,3' 2>/dev/null | tr -d '\r' | grep SPFORCEFRQ | head -n1)

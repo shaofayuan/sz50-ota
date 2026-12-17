@@ -1,8 +1,8 @@
 {
-  "version": "1.5.74",
+  "version": "1.5.75",
   "platform": "new",
   "released": "2026-12-17",
-  "note": "修锁小区显示消失",
+  "note": "COPS降频防AT堵塞",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "3dc7171f22df11b1e85a9e8b5d90abadccf0daafe72204163258d54825d995cd"
+      "sha256": "9fe92ec4c64d80e7847c275da636e38ece51d8c72f518e7a8bdc8ec30e56ca03"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -37,7 +37,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files-new/net.sh",
-      "sha256": "7f0f22618b10b3ac32ea02f24cbe48a6003001245ab9b7cdd5a8760e34b62010"
+      "sha256": "2e02727f3eff68e0fe90e0f2ea12ecb196995579a706f62a2dc27da29561d438"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
