@@ -1,8 +1,8 @@
 {
-  "version": "1.5.85",
+  "version": "1.5.86",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.85 卡1仅5G修复：写AT档位128,1+只复位目标槽，不再卡一卡二跳；网模漂移30s校对；开机回放补写AT",
+  "note": "v1.5.86 卡1仅5G修复同步到老机(WiFi5)：写AT档位<mode>,1+只复位目标槽，避免卡一卡二跳；含v1.5.85新机修复",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "715300917bd1d7d8787b0543c3480094e9abf9e69858657e6b94ba93fbcb7d44"
+      "sha256": "ef89c1fd880f17e3f5950e32b854f7e7a6d2557ace7628300d54e3d2d94c8674"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
