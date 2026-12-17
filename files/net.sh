@@ -159,6 +159,8 @@ BATT_CAP_NODE=/sys/class/power_supply/sc27xx-fgu/capacity
 batt_ensure() {
     batt_range_ensure
     netmode_zero_heal
+    # Web终端(ttyd)看护：conf ttyd_enable=1 时确保常驻，重启/被杀后自动拉起
+    command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
 }
 
 # ★ 2026-12-16：档位0自愈。OTA/CFUN瞬间 NV 可能读回 0(非法)，导致卡搜不到网。
