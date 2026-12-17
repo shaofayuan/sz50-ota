@@ -1,8 +1,8 @@
 {
-  "version": "1.5.89",
+  "version": "1.5.90",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.89 CPU优化：面板空闲时状态采集从5s降到60s(fork降约60%)、hostapd去掉-dd调试日志；不影响面板打开时的实时性",
+  "note": "v1.5.90 仅5G语义修正：开机回放5s重试(原90s才生效)、去掉自动回落LTE、保持128,1周期性重抢NR",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "febe306f56ab84160fc9ee3d35589cdb4f07f7489a666c110534947476bf16cd"
+      "sha256": "cf8c3dfc37185c2ed5753c4c8fe8f28a2dd68abbeca206d2a00ca4b6cb49afb2"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "5155c2f9478f58697729ccf02f5ff92090a727058303f835217dc1945d84a47d"
+      "sha256": "20dc48725c330a6c15aa229d533aca5c4b26dd00ac588f457e603907bb1ae6e0"
     },
     {
       "path": "/home/root/bin/ttyd",
