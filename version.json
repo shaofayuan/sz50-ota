@@ -1,8 +1,8 @@
 {
-  "version": "1.5.64",
+  "version": "1.5.65",
   "platform": "",
   "released": "2026-12-17",
-  "note": "重启强制数据卡自动",
+  "note": "修老机netenhance未加载",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -42,7 +42,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "08e28608884ce40baf4f3736a27df91ff5f585568112c44a54f1820aa86b067f"
+      "sha256": "42df1dca5975196c748349976b5ae2fbd0b963604bb759271751c403a56ca591"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
