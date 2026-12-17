@@ -1,8 +1,8 @@
 {
-  "version": "1.5.68",
+  "version": "1.5.69",
   "platform": "",
   "released": "2026-12-17",
-  "note": "Web终端修打不了字(-W)",
+  "note": "邻区band反推+多采样+锁失联自愈",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -27,7 +27,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "6bc7e8fc56e03eac601af6cfc2fe173cba161b946426201817ac158c9e2cc9ea"
+      "sha256": "8e19073580f4b10f4af0df0f8935d5af61860b27886cf027dd6b3d0b81bd12c2"
     },
     {
       "path": "/home/root/fyapp/fyapp",
@@ -42,7 +42,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "024f19c1fabbe2d69256824fbf09eb1f3912ddde008243ae3231cc030001e424"
+      "sha256": "369a1ab2217e3d8bbcb7a7f6e49bc21668f543bcfe0ca2121423177fa587c7aa"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
@@ -87,7 +87,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files/net.sh",
-      "sha256": "aa04ae2cf5416a9daaa1993162ef9e4062416ae83ad7477598d2dd6bdd959b74"
+      "sha256": "4b9cde23952745cd9a7d896ad105b61b07b7e964d22d5e343501d77ffa3ab490"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
@@ -112,7 +112,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files/sz50d.sh",
-      "sha256": "91b5fd4d28be242dc857dbcb1050fbb91bed343bb4c58e9cc3aa3d804f409035"
+      "sha256": "2cbb9c5d9ac00d487ddf53b9210ed05a50d7765727d8d75694dc4fc99f952144"
     },
     {
       "path": "/home/root/bin/ttyd",

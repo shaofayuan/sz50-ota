@@ -282,6 +282,8 @@ while true; do
     # PDP 数据承载看护：每30s一次，仅当无默认路由才重建承载（修能注册但传不了数据）
     if [ $((_tick % 6)) -eq 0 ]; then
         command -v pdp_ensure >/dev/null 2>&1 && pdp_ensure
+        # 锁小区失联自愈(锁后持续无服务3min自动解锁)
+        command -v celllock_heal >/dev/null 2>&1 && celllock_heal
     fi
 
     # 状态采集 + LED（我方全权控制）

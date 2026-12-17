@@ -300,6 +300,8 @@ while true; do
     # PDP数据承载自愈（已注册但无蜂窝IP时激活context1，30s巡检+60s冷却）
     if [ $((_tick % 6)) -eq 0 ]; then
         command -v pdp_ensure >/dev/null 2>&1 && pdp_ensure
+        # 锁小区失联自愈(锁后持续无服务3min自动解锁)
+        command -v celllock_heal >/dev/null 2>&1 && celllock_heal
     fi
     # 网络档位0自愈（60s冷却，读到非法0自动写回131/3）
     command -v netmode_zero_heal >/dev/null 2>&1 && netmode_zero_heal

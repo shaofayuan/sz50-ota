@@ -1,8 +1,8 @@
 {
-  "version": "1.5.68",
+  "version": "1.5.69",
   "platform": "new",
   "released": "2026-12-17",
-  "note": "Web终端修打不了字(-W)",
+  "note": "邻区band反推+多采样+锁失联自愈",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "024f19c1fabbe2d69256824fbf09eb1f3912ddde008243ae3231cc030001e424"
+      "sha256": "369a1ab2217e3d8bbcb7a7f6e49bc21668f543bcfe0ca2121423177fa587c7aa"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "b1b7c73c9733a6919ddebcfee12765c88d831d86f20c8253ad1f802b277164d5"
+      "sha256": "d659c2f41e91fe25ce289e46bc0b63905596d2f236f5a152ed80b925b3992b6f"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files-new/net.sh",
-      "sha256": "892bf41d031efdedeab3c9961b0c9c1a85faeff3d490b9b8e1dec06322022a54"
+      "sha256": "cd8fc49158aa6f9b3c76360d777658e1fdaa649600800ffcfc0c97d7a82b2d6b"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "cde914d2744fa1b888e714ca5896bbde8a95fd55bae4fd4f8d13554906f47a96"
+      "sha256": "8a9e147adeeb5405b2107554c3666ff46905417a42b7b63647b5dc78bf7302d8"
     },
     {
       "path": "/home/root/bin/ttyd",

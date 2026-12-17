@@ -2640,10 +2640,32 @@ _cells_json() {
 # 每个小区 20 多次 fork，一次冷扫描光 5G 这块就 50 多次；合并后固定 2 次。
 _nr_cells_json() {
     _r=$(_at_slot "${1:-$(_active_slot)}" 'AT+SPENGMD=0,14,2')
+    # ★2026-12-17：实测邻区测量是异步的，连续采样会出现"这次有4个、下次全0"。
+    #   单次采样正好落在测量间隙时面板就只显示服务小区或空。补采一次取小区多的。
+    _r2=$(_at_slot "${1:-$(_active_slot)}" 'AT+SPENGMD=0,14,2')
+    # 取有效小区数更多的一次：数逗号(每小区组内有逗号)，排除全0占位串
+    # (全0串逗号少且无大ARFCN；有效串有6位以上ARFCN)
+    _big1=$(printf '%s' "$_r"  | grep -oE '[0-9]{6,}' | wc -l)
+    _big2=$(printf '%s' "$_r2" | grep -oE '[0-9]{6,}' | wc -l)
+    [ "$_big2" -gt "$_big1" ] && _r="$_r2"
     printf '%s' "$_r" | awk '
     function digits(s) { gsub(/[^0-9]/, "", s); return s }
     function signed(s) { gsub(/[^0-9-]/, "", s); return s }
     function fmt(s) { return (s == "" ? "null" : sprintf("%.2f", s / 100)) }
+    # ★2026-12-17 跨频段兜底：回显Band为空/0时用NR-ARFCN反推(3GPP TS38.104)
+    #   N1:422000-434000 N3:361000-376000 N8:185000-192000 N28:151600-160600
+    #   N41:499200-537999 N77/N78:620000-680000 N79:693334-733333
+    function nrband(a,   n) {
+        n = a + 0
+        if (n >= 151600 && n <= 160600) return "28"
+        if (n >= 185000 && n <= 192000) return "8"
+        if (n >= 361000 && n <= 376000) return "3"
+        if (n >= 422000 && n <= 434000) return "1"
+        if (n >= 499200 && n <= 537999) return "41"
+        if (n >= 620000 && n <= 680000) return "78"
+        if (n >= 693334 && n <= 733333) return "79"
+        return ""
+    }
     /-/ && !seen {
         seen = 1
         p = $0
@@ -2668,6 +2690,9 @@ _nr_cells_json() {
             if (va == "" || va + 0 <= 0) continue
             # NR-ARFCN 从 10 万起，LTE 的 EARFCN 最多 6 万，据此判制式
             net = (va + 0 >= 100000) ? "5G" : "4G"
+            # ★Band为空/0时按ARFCN反推——modem有时只对服务小区报band，
+            #   邻区band留空，导致跨频段邻区(如N41)显示成空/当前频段。
+            if (vb == "" || vb + 0 == 0) vb = nrband(va)
             s = (i == 1) ? "true" : "false"
             o = o "{\"Network\":\"" net "\",\"Band\":\"" vb "\",\"Arfcn\":\"" va "\",\"Pci\":\"" vp "\",\"Rsrp\":" fmt(vr) ",\"Rsrq\":" fmt(vq) ",\"Sinr\":" fmt(vs) ",\"Serving\":" s "},"
         }
@@ -2698,6 +2723,9 @@ _nr_cells_json() {
 _lte_cells_json() {
     # $1=内部槽号（默认当前活动槽） $2=1 时把首项标为服务小区
     _r=$(_atval_slot "${1:-$(_active_slot)}" 'AT+SPQ4GNCELLEX=4,4' '+SPQ4GNCELL')
+    # ★2026-12-17：补采一次取更长的邻区串(异步测量间隙兜底)
+    _r2=$(_atval_slot "${1:-$(_active_slot)}" 'AT+SPQ4GNCELLEX=4,4' '+SPQ4GNCELL')
+    [ ${#_r2} -gt ${#_r} ] && _r="$_r2"
     [ -n "$_r" ] || { printf '[]'; return 0; }
     printf '%s' "$_r" | awk -v srv="${2:-0}" '
     BEGIN {
