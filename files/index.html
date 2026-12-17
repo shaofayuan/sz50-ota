@@ -8,13 +8,13 @@
 <!-- app.css / app.js 带版本号：busybox httpd 不发 Cache-Control，浏览器会按
      Last-Modified 启发式缓存，改了文件仍旧跑旧 JS（实测刷新后仍显示旧数据）。
      每次部署这两个文件后必须把 v 改掉，否则改动不生效。
-     ★ 版本号统一为 v1.5.84：改版时同步改这三处——
+     ★ 版本号统一为 v1.5.85：改版时同步改这三处——
          ① 下方 .bver 的显示文本（用户看到的版本号）
          ② 本页 app.css?v=
          ③ 本页 app.js?v=
        三者保持同一版本号，才能保证"看到的版本号" == "实际加载的代码"。
      （index.html 自身有 no-store，不会被缓存，所以版本文本总是最新的） -->
-<link rel="stylesheet" href="app.css?v=1.5.84">
+<link rel="stylesheet" href="app.css?v=1.5.85">
 <link rel="icon" href="favicon.ico">
 </head>
 <body>
@@ -33,7 +33,7 @@
         <div class="bname" id="devName">SZ50</div>
         <div class="bstat"><i class="dot" id="devDot"></i><span id="devStat">设备在线</span></div>
         <!-- 版本徽章：改版时同步改这里的文本 + 上面 app.css?v= 和下面 app.js?v= -->
-        <div class="bver" id="ver">v1.5.84</div>
+        <div class="bver" id="ver">v1.5.85</div>
     </div>
     <nav id="nav"></nav>
 </aside>
@@ -61,6 +61,6 @@
 
 <div id="toast"></div>
 
-<script src="app.js?v=1.5.84"></script>
+<script src="app.js?v=1.5.85"></script>
 </body>
 </html>
