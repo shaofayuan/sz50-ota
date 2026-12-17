@@ -294,14 +294,14 @@ while true; do
     # 网络增强巡检：DNS转发/广告拦截/IPv6端口转发（10s一次，与10s节拍对齐）
     if [ $((_tick % 2)) -eq 0 ]; then
         command -v ne_keep >/dev/null 2>&1 && ne_keep
+        # 锁小区持续搜网(有锁未注册时COPS=0踢重搜,15s冷却,不解锁)
+        command -v celllock_seek >/dev/null 2>&1 && celllock_seek
         # Web终端(ttyd)看护：conf开关控制，默认关闭
         command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
     fi
     # PDP数据承载自愈（已注册但无蜂窝IP时激活context1，30s巡检+60s冷却）
     if [ $((_tick % 6)) -eq 0 ]; then
         command -v pdp_ensure >/dev/null 2>&1 && pdp_ensure
-        # 锁小区失联自愈(锁后持续无服务3min自动解锁)
-        command -v celllock_heal >/dev/null 2>&1 && celllock_heal
     fi
     # 网络档位0自愈（60s冷却，读到非法0自动写回131/3）
     command -v netmode_zero_heal >/dev/null 2>&1 && netmode_zero_heal

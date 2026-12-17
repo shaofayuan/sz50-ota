@@ -1,8 +1,8 @@
 {
-  "version": "1.5.69",
+  "version": "1.5.70",
   "platform": "new",
   "released": "2026-12-17",
-  "note": "邻区band反推+多采样+锁失联自愈",
+  "note": "锁小区持续搜网不清锁",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "369a1ab2217e3d8bbcb7a7f6e49bc21668f543bcfe0ca2121423177fa587c7aa"
+      "sha256": "fae000aad52d02e7222302a46f565d7d2f05f0f87b533963ed28b1e107984d0e"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "d659c2f41e91fe25ce289e46bc0b63905596d2f236f5a152ed80b925b3992b6f"
+      "sha256": "c36729e7491160573b7ef49a3bc89f8e53ca873d59b075fb26ef8a245e5f733d"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files-new/net.sh",
-      "sha256": "cd8fc49158aa6f9b3c76360d777658e1fdaa649600800ffcfc0c97d7a82b2d6b"
+      "sha256": "7f0f22618b10b3ac32ea02f24cbe48a6003001245ab9b7cdd5a8760e34b62010"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "8a9e147adeeb5405b2107554c3666ff46905417a42b7b63647b5dc78bf7302d8"
+      "sha256": "a65fe987bdbbc31a7ac21ea875f452bdd9f9283ab9964696098554e35e5a3a9b"
     },
     {
       "path": "/home/root/bin/ttyd",

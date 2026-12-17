@@ -2929,6 +2929,9 @@ api_cell_lock() {
     _cell_clear 12
     _r=$(_at_slot "$(_act_slot)" "AT+SPFORCEFRQ=$_sel,2,$_arfcn,$_pci_v")
     _at_slot "$(_act_slot)" 'AT+SFUN=4' >/dev/null
+    # ★2026-12-17：SFUN=4上线后 modem 常停在 CEREG 2,2 不再注册；
+    #   COPS=0 触发重新选网注册，且保留锁列表（CFUN=0→1会清锁，禁用）。
+    _at_slot "$(_act_slot)" 'AT+COPS=0' >/dev/null
     if ! printf '%s' "$_r" | grep -q 'OK'; then
         _res 1 "锁定失败：$(printf '%s' "$_r" | tr '\n' ' ')"
         return 0

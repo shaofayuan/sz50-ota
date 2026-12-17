@@ -273,6 +273,8 @@ while true; do
         command -v net_ensure >/dev/null 2>&1 && net_ensure
         # 网络增强巡检：DNS转发/广告拦截/IPv6端口转发规则（10s一次足够）
         command -v ne_keep >/dev/null 2>&1 && ne_keep
+        # 锁小区持续搜网(有锁未注册时COPS=0踢重搜,15s冷却,不解锁)
+        command -v celllock_seek >/dev/null 2>&1 && celllock_seek
         # Web终端(ttyd)看护：conf开关控制，默认关闭
         command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
         _clear_dnat
@@ -282,8 +284,6 @@ while true; do
     # PDP 数据承载看护：每30s一次，仅当无默认路由才重建承载（修能注册但传不了数据）
     if [ $((_tick % 6)) -eq 0 ]; then
         command -v pdp_ensure >/dev/null 2>&1 && pdp_ensure
-        # 锁小区失联自愈(锁后持续无服务3min自动解锁)
-        command -v celllock_heal >/dev/null 2>&1 && celllock_heal
     fi
 
     # 状态采集 + LED（我方全权控制）

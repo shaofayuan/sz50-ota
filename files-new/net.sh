@@ -375,44 +375,33 @@ ttyd_ensure() {
 }
 
 
-# ★ 2026-12-17：锁小区失联自愈。
-#   现象：锁了一个本地不存在/信号已消失的小区后，modem 直接停止搜网
-#   （服务小区全0 / CSQ 99,99 / CEREG stat!=1），面板还显示有锁但彻底没网，
-#   只能手动解锁。这里检测到"有锁 + 持续无服务"超过 3 分钟就自动解锁恢复。
-#   刻意用长阈值(3min)，避免锁完正在重选的 10~25s 窗口被误判。
-CELLLOCK_HEAL_MARK=/tmp/.celllock_heal_ts
-CELLLOCK_HEAL_SEC=180
-celllock_heal() {
-    _slot=$(_active_slot 2>/dev/null)
-    [ -n "$_slot" ] || _slot=1
-    # 有无锁定：任一张锁表(12=LTE/16=NR)有内容即算有锁
+# ★ 2026-12-17：锁小区"持续搜网"看护（不解锁！）。
+#   实测根因：SFUN=5→写SPFORCEFRQ锁→SFUN=4 后，modem 常停在 CEREG stat=2
+#   （搜网中但不再主动重注册）。此时发 AT+COPS=0（自动选网）能重新触发注册，
+#   且【保留锁列表】（CFUN=0→1 也会重注册但会清空锁，绝不能用）。
+#   策略：有锁 + CEREG 非1/5 → 每 15s 发一次 COPS=0 踢它重搜，坚持到连上锁定小区。
+#   全程不清锁、不解锁、不用 CFUN（CFUN=0→1 实测会清掉锁列表）。
+#   用户明确要求：锁上后持续搜网直到命中，绝不自动放弃/解锁。
+CELLLOCK_SEEK_LAST=/tmp/.celllock_seek_ts
+CELLLOCK_SEEK_CD=15
+celllock_seek() {
+    # 有无锁定：任一张锁表有条目
     _l12=$(/sbin/atcmd 'AT+SPFORCEFRQ=12,3' 2>/dev/null | tr -d '\r' | grep SPFORCEFRQ | head -n1)
     _l16=$(/sbin/atcmd 'AT+SPFORCEFRQ=16,3' 2>/dev/null | tr -d '\r' | grep SPFORCEFRQ | head -n1)
     case "$_l12:$_l16" in
-        *",3,"*) : ;;   # 有锁条目
-        *) rm -f "$CELLLOCK_HEAL_MARK" 2>/dev/null; return 0 ;;
+        *",3,"*) : ;;   # 有锁
+        *) return 0 ;;
     esac
-    # 是否有服务：CEREG stat=1/5 且 CSQ 不是 99
+    # 已注册(stat 1/5) = 已连上，停手
     _st=$(/sbin/atcmd 'AT+CEREG?' 2>/dev/null | tr -d '\r' | grep CEREG | cut -d, -f2 | tr -dc '0-9')
-    _csq=$(/sbin/atcmd 'AT+CSQ' 2>/dev/null | tr -d '\r' | grep CSQ | sed -n 's/.*CSQ: *\([0-9]*\).*/\1/p')
-    case "$_st" in 1|5) _has_svc=1 ;; *) _has_svc=0 ;; esac
-    case "$_csq" in ''|99|9[0-9]) _has_svc=0 ;; esac
-    if [ "$_has_svc" = "1" ]; then
-        rm -f "$CELLLOCK_HEAL_MARK" 2>/dev/null
-        return 0
-    fi
-    # 无服务：开始/累计计时
+    case "$_st" in 1|5) return 0 ;; esac
+    # 未注册(2=搜网中/0=未注册/3=拒绝) + 有锁 → 冷却期内只踢一次 COPS=0
     _now=$(date +%s 2>/dev/null)
-    _first=$(cat "$CELLLOCK_HEAL_MARK" 2>/dev/null)
-    case "$_first" in ''|*[!0-9]*) _first=$_now; echo "$_now" > "$CELLLOCK_HEAL_MARK" 2>/dev/null ;; esac
-    [ $((_now - _first)) -lt "$CELLLOCK_HEAL_SEC" ] 2>/dev/null && return 0
-    # 持续 3 分钟无服务 → 自动解锁两张锁表
-    /sbin/atcmd 'AT+SFUN=5' >/dev/null 2>&1
-    sleep 1
-    /sbin/atcmd 'AT+SPFORCEFRQ=16,0' >/dev/null 2>&1
-    /sbin/atcmd 'AT+SPFORCEFRQ=12,0' >/dev/null 2>&1
-    /sbin/atcmd 'AT+SFUN=4' >/dev/null 2>&1
-    rm -f "$CELLLOCK_HEAL_MARK" /tmp/.devcg_locks.json 2>/dev/null
-    command -v logi >/dev/null 2>&1 && logi "锁小区自愈: 锁定后持续无服务 ${CELLLOCK_HEAL_SEC}s，已自动解锁恢复搜网"
+    _last=$(cat "$CELLLOCK_SEEK_LAST" 2>/dev/null)
+    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+    [ $((_now - _last)) -lt "$CELLLOCK_SEEK_CD" ] 2>/dev/null && return 0
+    echo "$_now" > "$CELLLOCK_SEEK_LAST" 2>/dev/null
+    /sbin/atcmd 'AT+COPS=0' >/dev/null 2>&1
+    command -v logi >/dev/null 2>&1 && logi "锁小区看护: 有锁但未注册(CEREG=$_st)，已触发 COPS=0 重新搜网（保留锁定）"
     return 0
 }
