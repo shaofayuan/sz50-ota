@@ -24,6 +24,16 @@ _CMD="${1:-}"
 NODE=${ATCMD_NODE:-}
 TMO=${AT_CMD_TIMEOUT:-${ATCMD_TMO:-8}}
 LOCK=/tmp/.sz50_at_global.lock
+# 重试节奏：InProgress 是 ofono AT 会话忙的瞬时态。原来 sleep 2 × 10 = 20s，
+# 一次撞上就把整个锁小区事务拖到 20s+，还让 Web 线程/看护排队；改为短间隔
+# 快速重试（12 × 0.3s ≈ 3.6s），配合全局 flock 后基本不会走到重试上限。
+RETRY_MAX=${AT_RETRY_MAX:-12}
+RETRY_INT=${AT_RETRY_INT:-0.3}
+# ★ 显式指定节点（ATCMD_NODE=/ril_x，来自 dev.cgi 的按槽操作）时，
+#   绝不能"换槽兜底"：以前超时/错误会改发另一个 ril，把锁写进另一张卡，
+#   导致回读本槽为空 → 面板误报「写入失败」。只有自动跟随数据卡时允许兜底。
+EXPLICIT=0
+[ -n "$NODE" ] && EXPLICIT=1
 
 # 没显式指定节点 → 跟随当前数据卡（GetDataCard），读不到退回 /ril_0。
 if [ -z "$NODE" ]; then
@@ -34,32 +44,35 @@ if [ -z "$NODE" ]; then
 fi
 
 _send_one() {
+    # 2>&1：ofono 的 InProgress 等错误走 stderr，必须一起抓回来才能识别并重试
     dbus-send --system --print-reply --reply-timeout="$((TMO * 1000))" \
-        --dest=org.ofono "$1" org.ofono.Modem.SendAtcmd string:"$_CMD" 2>/dev/null
+        --dest=org.ofono "$1" org.ofono.Modem.SendAtcmd string:"$_CMD" 2>&1
 }
 
 # 在实际发命令（已持锁）的上下文里执行：InProgress 重试 + 换槽兜底 + 剥 D-Bus 外壳
 _do_at() {
     _out=""
     _try=0
-    # InProgress 可能是守护刚发的 COPS=0 让 ofono 忙(实测几十秒)。
-    # 最多等 10 次 × 2s = 20s，覆盖典型忙窗口；正常有 flock 时不会走到这。
-    while [ "$_try" -lt 10 ]; do
+    # InProgress 可能是 modem 内部/其它客户端占用 AT 会话；短间隔重试到预算上限。
+    while [ "$_try" -lt "$RETRY_MAX" ]; do
         _out=$(_send_one "$NODE")
         case "$_out" in
             *InProgress*)
-                _try=$((_try + 1)); sleep 2; continue ;;
+                _try=$((_try + 1)); [ "$_try" -lt "$RETRY_MAX" ] && sleep "$RETRY_INT"; continue ;;
         esac
         break
     done
-    # 超时/节点无响应 → 试另一个 ril（切卡后数据卡落到另一槽能自愈）
-    case "$_out" in
-        ''|*Error*|*error*)
-            _alt=/ril_0; [ "$NODE" = /ril_0 ] && _alt=/ril_1
-            _o2=$(_send_one "$_alt")
-            case "$_o2" in ''|*Error*|*error*) : ;; *) _out=$_o2 ;; esac
-            ;;
-    esac
+    # 超时/无响应 → 仅自动跟随模式允许试另一个 ril（切卡后数据卡落到另一槽能自愈）；
+    # 显式指定槽位时禁止换槽，避免跨卡误写。
+    if [ "$EXPLICIT" != 1 ]; then
+        case "$_out" in
+            ''|*Error*|*error*)
+                _alt=/ril_0; [ "$NODE" = /ril_0 ] && _alt=/ril_1
+                _o2=$(_send_one "$_alt")
+                case "$_o2" in ''|*Error*|*error*) : ;; *) _out=$_o2 ;; esac
+                ;;
+        esac
+    fi
     if [ -z "$_out" ] || printf '%s\n' "$_out" | grep -qiE '^Error |org.freedesktop.DBus.Error'; then
         printf 'error\n'
         return 0
