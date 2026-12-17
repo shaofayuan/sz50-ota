@@ -81,6 +81,15 @@ _netmode_restore() {
     _new=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.RadioSettings.GetProperties 2>/dev/null \
            | sed -n '/string "TechnologyPreference"/{n;s/.*string "\(.*\)".*/\1/p;}')
     if [ "$_new" = "$_pref" ]; then
+        # ★ 2026-12-18：只设 ofono 偏好不够——实测它会把 AT 档位写成 128,0（让位0）
+        #   导致 CEREG 2,8 无服务。用户选「仅5G」时必须补写已验证的 128,1 并只复位
+        #   目标槽（不碰数据卡/不对面槽 CFUN），卡1才能拿到 SA NR。
+        if [ "$_pref" = "NR 5G only" ]; then
+            /sbin/atcmd 'AT+SPTESTMODE=128,1' >/dev/null 2>&1
+            ATCMD_NODE=$_ril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
+            sleep 1
+            ATCMD_NODE=$_ril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+        fi
         logi "网模回放: $_ril $_cur -> $_pref"
         return 0
     fi
@@ -268,10 +277,12 @@ while true; do
     # Web终端(ttyd)看护放循环最前：不依赖 AP 启动结果，开机/重启后第一时间拉起
     command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
 
-    # 网模回放：开机早期 ofono 未就绪会失败，每 30s 重试直到成功（成功后不再动，
-    # 不干扰用户手动切换——用户切换会更新 conf，值一致时 _netmode_restore 直接返回 0）
-    if [ "$NETMODE_OK" = "0" ] && [ $((_tick % 6)) -eq 0 ]; then
-        _netmode_restore && NETMODE_OK=1
+    # 网模校对（2026-12-18）：RIL 会在开机后延迟把 TechnologyPreference 冲回自己的 NV 值，
+    # 曾出现开机时 ofono 短暂报 auto→回放判成功→随后被 RIL 改成 5G only→设备脱网且不再重试。
+    # 现在每 30s 以 conf 为准校对一次：只在与 conf 不一致时才 SetProperty，不写 AT、不碰另一槽；
+    # 用户面板改档会同步更新 conf，因此不会和用户选择打架。
+    if [ $((_tick % 6)) -eq 0 ]; then
+        _netmode_restore >/dev/null 2>&1 && NETMODE_OK=1
     fi
 
     # 每 10s：压制 wpa + AP 看护 + 桥看护 + Web 看护 + NAT + 清门户 DNAT
