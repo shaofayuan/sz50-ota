@@ -1,8 +1,8 @@
 {
-  "version": "1.5.71",
+  "version": "1.5.72",
   "platform": "",
   "released": "2026-12-17",
-  "note": "联网状态反映真实数据面",
+  "note": "锁小区态信号兜底",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -27,7 +27,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "ff9466d332a5c292a1f60e1591bbecf1731d204c635258312483aceec9815f8b"
+      "sha256": "cd5a642a5c04f23817349e43a12337a1910d972ae426c07908edecdc6831f7fc"
     },
     {
       "path": "/home/root/fyapp/fyapp",
@@ -42,7 +42,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "e41afcb016dc326d1b09044a6d8ceb80ce08a830235221037dd6ce1c2c58c6cb"
+      "sha256": "7d0cbba4a965ccd517068772f3127a3397e6635be5a549398cc33b718c13b7c2"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",

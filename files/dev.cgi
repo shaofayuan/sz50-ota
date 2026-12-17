@@ -2641,6 +2641,36 @@ _cells_json() {
 # 每个小区 20 多次 fork，一次冷扫描光 5G 这块就 50 多次；合并后固定 2 次。
 _nr_cells_json() {
     _r=$(_at_slot "${1:-$(_active_slot)}" 'AT+SPENGMD=0,14,2')
+    # ★2026-12-17：锁小区后 modem 对 14,2(邻区测量)停报全0，但 14,1(服务详情)
+    #   仍准确返回 "78-633984-806,0--10656--818-..."(Band-ARFCN-PCI,RSRP,RSRQ)。
+    #   没有 14,2 有效数据时用 14,1 兜底出服务小区，避免锁定态信号/频段全空。
+    _hasbig=$(printf '%s' "$_r" | grep -oE '[0-9]{6,}' | wc -l)
+    if [ "$_hasbig" -eq 0 ] 2>/dev/null; then
+        _r1=$(_at_slot "${1:-$(_active_slot)}" 'AT+SPENGMD=0,14,1')
+        _fb=$(printf '%s' "$_r1" | awk '
+            function digits(s){gsub(/[^0-9]/,"",s);return s}
+            function signed(s){gsub(/[^0-9-]/,"",s);return s}
+            function fmt(s){return (s==""?"null":sprintf("%.2f",s/100))}
+            /-/ && !seen {
+                seen=1; p=$0; gsub(/\r/,"",p); gsub(/ /,"",p)
+                # 取首个 "Band-ARFCN-PCI" 段（逗号前）
+                split(p, seg, ",")
+                split(seg[1], F, "-")
+                vb=digits(F[1]); va=digits(F[2]); vp=digits(F[3])
+                if (va+0>0) {
+                    # RSRP/RSRQ 在后续段里：找第一个以 "--" 开头含负数的段
+                    vr=""; vq=""
+                    for(i=2;i<=8 && i<=length(seg);i++){
+                        t=seg[i]; gsub(/^[0-9]+-/,"",t)
+                        if (t ~ /^-[0-9]+/) { if(vr==""){vr=signed(t)} else if(vq==""){vq=signed(t)} }
+                    }
+                    net=(va+0>=100000)?"5G":"4G"
+                    printf "[{\"Network\":\"%s\",\"Band\":\"%s\",\"Arfcn\":\"%s\",\"Pci\":\"%s\",\"Rsrp\":%s,\"Rsrq\":%s,\"Sinr\":null,\"Serving\":true}]", net, vb, va, vp, fmt(vr), fmt(vq)
+                }
+            }
+            END{if(!seen)printf "[]"}')
+        [ -n "$_fb" ] && { printf '%s' "$_fb"; return 0; }
+    fi
     # ★2026-12-17：实测邻区测量是异步的，连续采样会出现"这次有4个、下次全0"。
     #   单次采样正好落在测量间隙时面板就只显示服务小区或空。补采一次取小区多的。
     _r2=$(_at_slot "${1:-$(_active_slot)}" 'AT+SPENGMD=0,14,2')

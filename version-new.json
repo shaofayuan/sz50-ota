@@ -1,8 +1,8 @@
 {
-  "version": "1.5.71",
+  "version": "1.5.72",
   "platform": "new",
   "released": "2026-12-17",
-  "note": "联网状态反映真实数据面",
+  "note": "锁小区态信号兜底",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "e41afcb016dc326d1b09044a6d8ceb80ce08a830235221037dd6ce1c2c58c6cb"
+      "sha256": "7d0cbba4a965ccd517068772f3127a3397e6635be5a549398cc33b718c13b7c2"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "c36729e7491160573b7ef49a3bc89f8e53ca873d59b075fb26ef8a245e5f733d"
+      "sha256": "6b598c29b416573eb2e5425c8e4b977278ae94f20bc05bb9c811595030637282"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
