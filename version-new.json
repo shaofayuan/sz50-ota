@@ -1,8 +1,8 @@
 {
-  "version": "1.5.75",
+  "version": "1.5.76",
   "platform": "new",
   "released": "2026-12-17",
-  "note": "COPS降频防AT堵塞",
+  "note": "邻区4次重试修显示",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "9fe92ec4c64d80e7847c275da636e38ece51d8c72f518e7a8bdc8ec30e56ca03"
+      "sha256": "7cdafeb8cf2fcaf4edf67d8e1d689088e12517d2846eca9f5f503fb1a4124c8f"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "d5278c6823542f8830b07b33dc0d495cdba7d909dd3a1ddba05a14d59f319610"
+      "sha256": "6c44a9c700189a908f7d66ab700b8bf955802519298c541d4af9eb7111db7ac9"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",

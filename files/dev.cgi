@@ -2640,12 +2640,23 @@ _cells_json() {
 # 整条解析放在一个 awk 里：原来是「sed 切组 + 每字段 cut|tr + 每数值 awk」，
 # 每个小区 20 多次 fork，一次冷扫描光 5G 这块就 50 多次；合并后固定 2 次。
 _nr_cells_json() {
-    _r=$(_at_slot "${1:-$(_active_slot)}" 'AT+SPENGMD=0,14,2')
-    # ★2026-12-17：锁小区后 modem 对 14,2(邻区测量)停报全0，但 14,1(服务详情)
-    #   仍准确返回 "78-633984-806,0--10656--818-..."(Band-ARFCN-PCI,RSRP,RSRQ)。
-    #   没有 14,2 有效数据时用 14,1 兜底出服务小区，避免锁定态信号/频段全空。
-    _hasbig=$(printf '%s' "$_r" | grep -oE '[0-9]{6,}' | wc -l)
+    # ★2026-12-17 修「邻区总显示1个」：实测 modem 14,2 邻区测量是异步的，
+    #   同位置连续读数在 0~4 个小区间跳。原厂面板每次 API 连发 4 轮 14,1/14,2
+    #   取丰富那次所以稳定显示多个；我们原来第一次读到0就用 14,1 单小区兜底
+    #   并写缓存 → 面板长期只显示1个。改为：连采4次取小区数最多的。
+    _slot_x="${1:-$(_active_slot)}"
+    _r=""
+    _best=0
+    for _try in 1 2 3 4; do
+        _rt=$(_at_slot "$_slot_x" 'AT+SPENGMD=0,14,2')
+        _nb=$(printf '%s' "$_rt" | grep -oE '[0-9]{6,}' | wc -l)
+        if [ "$_nb" -gt "$_best" ] 2>/dev/null; then _best=$_nb; _r="$_rt"; fi
+        [ "$_best" -ge 3 ] && break
+    done
+    _hasbig=$_best
     if [ "$_hasbig" -eq 0 ] 2>/dev/null; then
+        # 4次全0（多为锁小区/无覆盖）才用 14,1 服务详情兜底出1个服务小区
+        _r=$(_at_slot "$_slot_x" 'AT+SPENGMD=0,14,2')
         _r1=$(_at_slot "${1:-$(_active_slot)}" 'AT+SPENGMD=0,14,1')
         _fb=$(printf '%s' "$_r1" | awk '
             function digits(s){gsub(/[^0-9]/,"",s);return s}
@@ -2671,14 +2682,6 @@ _nr_cells_json() {
             END{if(!seen)printf "[]"}')
         [ -n "$_fb" ] && { printf '%s' "$_fb"; return 0; }
     fi
-    # ★2026-12-17：实测邻区测量是异步的，连续采样会出现"这次有4个、下次全0"。
-    #   单次采样正好落在测量间隙时面板就只显示服务小区或空。补采一次取小区多的。
-    _r2=$(_at_slot "${1:-$(_active_slot)}" 'AT+SPENGMD=0,14,2')
-    # 取有效小区数更多的一次：数逗号(每小区组内有逗号)，排除全0占位串
-    # (全0串逗号少且无大ARFCN；有效串有6位以上ARFCN)
-    _big1=$(printf '%s' "$_r"  | grep -oE '[0-9]{6,}' | wc -l)
-    _big2=$(printf '%s' "$_r2" | grep -oE '[0-9]{6,}' | wc -l)
-    [ "$_big2" -gt "$_big1" ] && _r="$_r2"
     printf '%s' "$_r" | awk '
     function digits(s) { gsub(/[^0-9]/, "", s); return s }
     function signed(s) { gsub(/[^0-9-]/, "", s); return s }
