@@ -1,8 +1,8 @@
 {
-  "version": "1.5.72",
+  "version": "1.5.73",
   "platform": "new",
   "released": "2026-12-17",
-  "note": "锁小区态信号兜底",
+  "note": "修老机WiFi账号显示",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "7d0cbba4a965ccd517068772f3127a3397e6635be5a549398cc33b718c13b7c2"
+      "sha256": "9ea844934fe4b342538787827cfbd73a9b3e87d7a80f2897802c74138d242410"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",

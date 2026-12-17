@@ -3124,7 +3124,15 @@ api_wifi_info() {
     # 按当前频段选配置（5G=hostapd_compat.conf / 2.4G=hostapd_2g.conf），
     # 优先从实际生效的 hostapd 配置读，保证面板显示 = 真实 AP 参数。
     _hmode_conf=$(_conf_get hotspot_mode)
-    if [ "$_hmode_conf" = "2.4G" ] || [ "$_hmode_conf" = "2.4" ]; then
+    # ★2026-12-17 修：老机(有atcmd)的 AP 实际配置在 /var/run/fyapp_hostapd.conf，
+    #   不是新机的 /mnt/data/hostapd_compat.conf。之前硬编码新机路径导致老机
+    #   面板读不到真实SSID/密码(用户报「WiFi账号被改/显示不出来」)。
+    #   SSID 持久源是 /var/lib/connman/settings 的 Tethering.Identifier，
+    #   hotspot.sh 据此生成 /var/run/fyapp_hostapd.conf 供 hostapd 实际使用。
+    if ! _wifi6_is_new; then
+        _HAP=/var/run/fyapp_hostapd.conf
+        [ -f "$_HAP" ] || _HAP=/etc/hostapd.conf
+    elif [ "$_hmode_conf" = "2.4G" ] || [ "$_hmode_conf" = "2.4" ]; then
         _HAP=/mnt/data/hostapd_2g.conf
         [ -f "$_HAP" ] || _HAP=/mnt/data/hostapd_compat.conf
     else
