@@ -132,7 +132,8 @@ _ap_start() {
     rm -f "$AP_PID" 2>/dev/null
     ifconfig "$IFACE" down 2>/dev/null
     sleep 1
-    /usr/sbin/hostapd -s -B "$AP_CONF" -i "$IFACE" -P "$AP_PID" -dd >/dev/null 2>&1
+    # 去掉 -dd：ACS/状态调试日志曾把 syslogd 顶到 ~10% CPU，功能无影响
+    /usr/sbin/hostapd -s -B "$AP_CONF" -i "$IFACE" -P "$AP_PID" >/dev/null 2>&1
     # ★ 必须等真正 ENABLED（ACS 选信道可能要十几秒），只看 PID 存活会"假成功"
     _i=0
     while [ "$_i" -lt 25 ]; do
@@ -347,10 +348,15 @@ while true; do
     fi
 
     # 状态采集 + LED（我方全权控制）
-    # ★ 2026-12-15 回滚：撤销 fast 优化，恢复每拍完整采集。
-    #   fast 模式信号段从旧快照搬运，导致顶部信号不刷新/对不上；
-    #   面板很少打开，CPU 不是瓶颈，以数据准确为优先。
-    command -v state_collect >/dev/null 2>&1 && state_collect
+    # ★ 2026-12-18 fork 优化：实测一次 state_collect 会产生约 400 个短进程，
+    #   每 5s 无条件跑 = 80+ fork/s、loadavg 2.5（CPU 空闲但队列很长）。
+    #   面板有请求时(REQ_STAMP 20s 内)仍每拍全量采，保证 UI 实时；
+    #   没人看面板时降到每 60s 一次，LED/状态最多滞后 60s，不影响体验。
+    _wts=$(cat /tmp/.devcg_lastreq 2>/dev/null)
+    case "$_wts" in ''|*[!0-9]*) _wts=0 ;; esac
+    if [ $(( $(date +%s) - _wts )) -le 20 ] || [ $((_tick % 12)) -eq 0 ]; then
+        command -v state_collect >/dev/null 2>&1 && state_collect
+    fi
     command -v led_update >/dev/null 2>&1 && led_update
     [ $((_tick % 3)) -eq 0 ] && command -v clients_update >/dev/null 2>&1 && clients_update
 
