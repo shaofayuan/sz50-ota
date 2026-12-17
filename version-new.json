@@ -1,8 +1,8 @@
 {
-  "version": "1.5.78",
+  "version": "1.5.79",
   "platform": "new",
   "released": "2026-12-17",
-  "note": "联网状态实时+锁网提速",
+  "note": "解锁快速返回防崩溃",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "84ee04038d754141218c65247ed7b430f510e9bab1296a3537664fa3a5e8d752"
+      "sha256": "88d859cf780b40e21ebfbd505dc2761e6f0d02a4c898d9d5ef9bf2505073593f"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "9b8ffca68b25ca4580912fb3052deb48df5bc26b39d323d97c1a6b04985bc9aa"
+      "sha256": "0166df3c510c14965b9d55417d30f9193b5c2d2adbdea870f73a00881e0eef8b"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files-new/net.sh",
-      "sha256": "2e02727f3eff68e0fe90e0f2ea12ecb196995579a706f62a2dc27da29561d438"
+      "sha256": "64441932782603c5c06951917e958534bfaf87e292b2b4cd32b73c59fc6295de"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "a65fe987bdbbc31a7ac21ea875f452bdd9f9283ab9964696098554e35e5a3a9b"
+      "sha256": "c31c15f0cbffed08d1b8be7df078fdd67fd60b03ad9443ec1814f9f8f8c47557"
     },
     {
       "path": "/home/root/bin/ttyd",

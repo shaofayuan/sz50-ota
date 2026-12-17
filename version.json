@@ -1,8 +1,8 @@
 {
-  "version": "1.5.78",
+  "version": "1.5.79",
   "platform": "",
   "released": "2026-12-17",
-  "note": "联网状态实时+锁网提速",
+  "note": "解锁快速返回防崩溃",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -42,7 +42,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "b3bb3d4bdadae8438145bd2234b32703d4f0a3cc468909ee2121f8cfd1cd153f"
+      "sha256": "01be7cdcd95f3c642e6d459279e4b655496908bc9828de2156e336361dc31ddf"
     },
     {
       "path": "/home/root/fyapp/fyapp",
@@ -57,7 +57,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "84ee04038d754141218c65247ed7b430f510e9bab1296a3537664fa3a5e8d752"
+      "sha256": "88d859cf780b40e21ebfbd505dc2761e6f0d02a4c898d9d5ef9bf2505073593f"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
