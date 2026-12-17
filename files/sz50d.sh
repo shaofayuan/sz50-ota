@@ -294,6 +294,8 @@ while true; do
     # 网络增强巡检：DNS转发/广告拦截/IPv6端口转发（10s一次，与10s节拍对齐）
     if [ $((_tick % 2)) -eq 0 ]; then
         command -v ne_keep >/dev/null 2>&1 && ne_keep
+        # Web终端(ttyd)看护：conf开关控制，默认关闭
+        command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
     fi
     # PDP数据承载自愈（已注册但无蜂窝IP时激活context1，30s巡检+60s冷却）
     if [ $((_tick % 6)) -eq 0 ]; then

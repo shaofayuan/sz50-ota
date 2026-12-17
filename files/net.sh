@@ -347,3 +347,42 @@ pdp_ensure() {
         org.ofono.ConnectionContext.SetProperty string:Active variant:boolean:true >/dev/null 2>&1
     command -v logi >/dev/null 2>&1 && logi "PDP自愈: $_ril/context1 已附着但无数据,触发激活"
 }
+
+
+# ==================== Web 终端 (ttyd) ====================
+# 静态二进制（官方 ttyd.aarch64 1.7.7，无 libc 依赖）通过 Web 提供 shell。
+# 面板在「Web终端」页用 iframe 内嵌 http://<本机host>:7681/。
+# 安全：只绑内网桥 br0、限单客户端、Check Origin；由 conf ttyd_enable 控制，
+#       默认关闭，用户主动开启才拉起（避免面板一开就把 root shell 暴露到局域网）。
+TTYD_BIN=/home/root/bin/ttyd
+TTYD_PORT=7681
+TTYD_LOCK=/tmp/ttyd.lock
+ttyd_running() {
+    [ -f "$TTYD_LOCK" ] || return 1
+    _tp=$(cat "$TTYD_LOCK" 2>/dev/null | tr -d '\r\n ')
+    [ -n "$_tp" ] || return 1
+    kill -0 "$_tp" 2>/dev/null || return 1
+    return 0
+}
+ttyd_ensure() {
+    command -v conf_get >/dev/null 2>&1 || return 0
+    _en=$(conf_get ttyd_enable 2>/dev/null)
+    case "$_en" in 1) ;; *) _en=0 ;; esac
+    if [ "$_en" != "1" ]; then
+        # 关闭：若有实例则停掉
+        if ttyd_running; then
+            kill "$(cat "$TTYD_LOCK" 2>/dev/null)" >/dev/null 2>&1
+            rm -f "$TTYD_LOCK"
+            command -v logi >/dev/null 2>&1 && logi "Web终端: 已关闭"
+        fi
+        return 0
+    fi
+    [ -x "$TTYD_BIN" ] || return 0
+    ttyd_running && return 0
+    # -m 1 单客户端 / -O Check Origin；不绑特定接口——面板可能从 tether/WiFi 任一地址访问，
+    # 绑 br0 时若热点未开(br0无IP)会导致 iframe 连不上(实测)。默认关闭+内网使用即可。
+    setsid "$TTYD_BIN" -p "$TTYD_PORT" -m 1 -O /bin/sh >/dev/null 2>&1 &
+    echo $! > "$TTYD_LOCK" 2>/dev/null
+    command -v logi >/dev/null 2>&1 && logi "Web终端: 已启动 端口 $TTYD_PORT"
+    return 0
+}

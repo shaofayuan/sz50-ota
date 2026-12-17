@@ -808,6 +808,7 @@
         { id: 'task', name: '定时任务', icon: 'clock', title: '定时任务', render: pageTask },
         { id: 'apn', name: 'APN设置', icon: 'sim', title: 'APN 设置', render: pageApn },
         { id: 'netenh', name: '网络增强', icon: 'globe', title: '网络增强', render: pageNetenh },
+        { id: 'ttyd', name: 'Web终端', icon: 'code', title: 'Web 终端', render: pageTtyd },
         { id: 'wall', name: '壁纸', icon: 'image', title: '壁纸', render: pageWall },
         { id: 'debug', name: '改串•调试', icon: 'code', title: '改串与调试', render: pageDebug },
         { id: 'sys', name: '系统•管理', icon: 'power', title: '系统管理', render: pageSys }
@@ -1985,6 +1986,40 @@
             }) + '</div>';
     }
 
+
+    /* ==================== Web 终端 (ttyd) ==================== */
+    function pageTtyd() {
+        return run(function () {
+            return get('api/ttyd/get').catch(function () { return {}; }).then(function (d) {
+                d = d || {};
+                var en = Number(d.Enable) || 0;
+                var run = Number(d.Running) || 0;
+                var av = Number(d.Available) || 0;
+                var toggles = '<button class="btn sm' + (en ? ' primary' : '') + '" data-act="ttydToggle" data-en="1"' + (av ? '' : ' disabled') + '>开启</button>' +
+                    '<button class="btn sm' + (en ? '' : ' primary') + '" data-act="ttydToggle" data-en="0">关闭</button>';
+                var stateLine = field('服务状态',
+                    (av ? tag('已安装', 'green') : tag('未安装', 'red')) + ' ' +
+                    (en ? tag('已开启', 'green') : tag('已关闭', 'gray')) + ' ' +
+                    (run ? tag('运行中', 'green') : tag('未运行', 'gray')) +
+                    '<span style="color:#8a94a6;font-size:12px;margin-left:8px">端口 7681</span>');
+                var ctrlLine = field('开关', toggles);
+                var iframeHtml = en && av
+                    ? '<iframe src="' + esc(location.protocol + '//' + location.hostname + ':7681/') +
+                      '" style="width:100%;height:520px;border:1px solid var(--line);border-radius:10px;background:#000" ' +
+                      'allow="clipboard-read; clipboard-write" loading="lazy"></iframe>'
+                    : '<div class="empty" style="padding:40px 10px;color:#8a94a6">' +
+                      (av ? 'Web 终端已关闭，点击上方「开启」后在此显示终端。' : 'ttyd 未安装，请先刷入含 Web 终端的固件。') + '</div>';
+                $('#view').innerHTML =
+                    card({
+                        title: 'Web 终端', sub: '在浏览器中直接使用设备 shell', icon: 'code', color: 'c-blue', grad: 'g-blue',
+                        body: stateLine + ctrlLine +
+                            alertBox('终端以 root 权限运行，仅限设备内网使用。开启后同网段任何人可访问 7681 端口。', 'warn')
+                    }) +
+                    '<div style="margin-top:12px">' + iframeHtml + '</div>';
+            });
+        });
+    }
+
     /* ==================== 网络增强：DNS转发 / 广告拦截 / IPv6端口转发 ==================== */
     function pageNetenh() {
         return run(function () {
@@ -3085,6 +3120,15 @@
                 break;
             case 'taskReload':
                 run(pageTask);
+                break;
+            case 'ttydToggle':
+                var ttydEn = Number(t.getAttribute('data-en')) || 0;
+                run(function () {
+                    return act('api/ttyd/set', { enable: ttydEn }).then(function () {
+                        toast(ttydEn ? 'Web 终端已开启' : 'Web 终端已关闭', 'ok');
+                        pageTtyd();
+                    });
+                });
                 break;
             case 'neDns':
                 var neMode = t.getAttribute('data-mode');

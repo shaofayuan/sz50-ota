@@ -273,6 +273,8 @@ while true; do
         command -v net_ensure >/dev/null 2>&1 && net_ensure
         # 网络增强巡检：DNS转发/广告拦截/IPv6端口转发规则（10s一次足够）
         command -v ne_keep >/dev/null 2>&1 && ne_keep
+        # Web终端(ttyd)看护：conf开关控制，默认关闭
+        command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
         _clear_dnat
         _clear_qos
     fi

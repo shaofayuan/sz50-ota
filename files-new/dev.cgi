@@ -3629,6 +3629,30 @@ api_netenhance_adreset() {
     _ok '{"ok":true}'
 }
 
+
+# ---- Web终端 (ttyd) ----
+_ttyd_bin=/home/root/bin/ttyd
+_ttyd_call() {
+    FYAPP_HOME=/home/root/fyapp /bin/sh -c '. /home/root/fyapp/lib/common.sh; . /home/root/fyapp/lib/net.sh; '"$1" 2>/dev/null
+}
+api_ttyd_get() {
+    _en=$(_conf_get ttyd_enable)
+    case "$_en" in 1) _en=1 ;; *) _en=0 ;; esac
+    [ -x "$_ttyd_bin" ] && _av=1 || _av=0
+    _run=0
+    _ttyd_call 'ttyd_running' >/dev/null 2>&1 && _run=1
+    _ok "{\"Enable\":$_en,\"Running\":$_run,\"Available\":$_av,\"Port\":7681}"
+}
+api_ttyd_set() {
+    _body=$(_read_body)
+    _en=$(printf '%s' "$_body" | sed -n 's/.*"enable"[[:space:]]*:[[:space:]]*\([01]\).*/\1/p')
+    case "$_en" in 0|1) ;; *) _err 1001 "invalid enable"; return 0 ;; esac
+    [ -x "$_ttyd_bin" ] || { _err 2001 "ttyd 未安装"; return 0; }
+    _conf_set ttyd_enable "$_en"
+    _ttyd_call 'ttyd_ensure' >/dev/null 2>&1
+    _ok "{\"ok\":true,\"Enable\":$_en}"
+}
+
 # ---- APN 设置 ----
 _apn_lib=/home/root/fyapp/lib/apnctl.sh
 _apn_call() {
@@ -4373,6 +4397,8 @@ case "$QUERY_STRING" in
     *p=api/netenhance/adreset*)  api_netenhance_adreset ;;
     *p=api/netenhance/adlevel*)  api_netenhance_adlevel ;;
     *p=api/netenhance/ad*)       api_netenhance_ad ;;
+    *p=api/ttyd/get*)            api_ttyd_get ;;
+    *p=api/ttyd/set*)            api_ttyd_set ;;
     *p=api/apn/list*)            api_apn_list ;;
     *p=api/apn/select*)          api_apn_select ;;
     *p=api/apn/create*)          api_apn_create ;;

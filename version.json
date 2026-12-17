@@ -1,8 +1,8 @@
 {
-  "version": "1.5.66",
+  "version": "1.5.67",
   "platform": "",
   "released": "2026-12-17",
-  "note": "sz50d入OTA+修重启判据",
+  "note": "Web终端ttyd集成",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -17,7 +17,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "e8044f487d5fb9957fc63074a6d58e10b5d95805014fab7f19f2cbddc9f3965d"
+      "sha256": "7eb8b5d0398f371c3605be8c97bce13512f4deff595d3511c1a4e1e07b53e7d1"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -27,7 +27,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "a9adfc72735e229391a555f95764c8e386d383f2841db01d10ba06154e7e60ea"
+      "sha256": "6bc7e8fc56e03eac601af6cfc2fe173cba161b946426201817ac158c9e2cc9ea"
     },
     {
       "path": "/home/root/fyapp/fyapp",
@@ -87,7 +87,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files/net.sh",
-      "sha256": "3dee4a5f0d0e531ec67a91dc1453110adbbd6da4b7542dab9c62cfc9b38b835e"
+      "sha256": "643f6739fae4d0d2374e2d9c81d673c1c9ad425bd91f19f8d4d43a54c7ccd46a"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
@@ -112,7 +112,12 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files/sz50d.sh",
-      "sha256": "773af3530d336557b5c1eef98a4bb258c02e16a301756f3a1ca72cfca93fc529"
+      "sha256": "91b5fd4d28be242dc857dbcb1050fbb91bed343bb4c58e9cc3aa3d804f409035"
+    },
+    {
+      "path": "/home/root/bin/ttyd",
+      "url": "files/ttyd",
+      "sha256": "b38acadd89d1d396a0f5649aa52c539edbad07f4bc7348b27b4f4b7219dd4165"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
