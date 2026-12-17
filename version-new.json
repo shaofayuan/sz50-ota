@@ -1,8 +1,8 @@
 {
-  "version": "1.5.76",
+  "version": "1.5.77",
   "platform": "new",
   "released": "2026-12-17",
-  "note": "邻区4次重试修显示",
+  "note": "AT全局串行化",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "7cdafeb8cf2fcaf4edf67d8e1d689088e12517d2846eca9f5f503fb1a4124c8f"
+      "sha256": "0bd6ac0c1fe1f9ecdb525f4d571b9fdf145dc73a448d4a70cba24e6c32dda5f2"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "6c44a9c700189a908f7d66ab700b8bf955802519298c541d4af9eb7111db7ac9"
+      "sha256": "e43f3bc072c6646a7a250edbadb059e659b58ade1e30d7501a9ec95a82681a0b"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
@@ -58,6 +58,11 @@
       "path": "/home/root/bin/ttyd",
       "url": "files-new/ttyd",
       "sha256": "b38acadd89d1d396a0f5649aa52c539edbad07f4bc7348b27b4f4b7219dd4165"
+    },
+    {
+      "path": "/sbin/atgate",
+      "url": "files-new/atgate",
+      "sha256": "49e1eef9f3e2e7a10844b1d6d7fa89d24fa4a418e7d4c8ebae67ec84686dbc19"
     },
     {
       "path": "/mnt/data/netenhance/bin/dnsmasq",

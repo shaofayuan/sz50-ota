@@ -1,8 +1,8 @@
 {
-  "version": "1.5.76",
+  "version": "1.5.77",
   "platform": "",
   "released": "2026-12-17",
-  "note": "邻区4次重试修显示",
+  "note": "AT全局串行化",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -20,6 +20,21 @@
       "sha256": "7eb8b5d0398f371c3605be8c97bce13512f4deff595d3511c1a4e1e07b53e7d1"
     },
     {
+      "path": "/sbin/atcmd",
+      "url": "files/atcmd",
+      "sha256": "ba243fa77ebb715e4e76b054e588b1968ecae49d65a18324bd7c78f966e6ea39"
+    },
+    {
+      "path": "/sbin/atcmd.direct",
+      "url": "files/atcmd.direct",
+      "sha256": "bae0396b7daa939fd7f987e2ac6a3bc61bc7164d2e7e738d15bf3b6e7843d36f"
+    },
+    {
+      "path": "/sbin/atgate",
+      "url": "files/atgate",
+      "sha256": "49e1eef9f3e2e7a10844b1d6d7fa89d24fa4a418e7d4c8ebae67ec84686dbc19"
+    },
+    {
       "path": "/usr/local/bin/cpu_tune.sh",
       "url": "files/cpu_tune.sh",
       "sha256": "3b6048d3b7366b2740501de0cb3cb13752a92c2c49606b5849f5ae56bd38ca72"
@@ -27,7 +42,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "48b50a2f55a278d538e0a3808105b9d838c3f11ceaaddadf2ec89d33382c1de7"
+      "sha256": "df0ab245918f0055094dc7c5176917ff82a30572ea3322e41c090ea7d5f7e26a"
     },
     {
       "path": "/home/root/fyapp/fyapp",
@@ -42,7 +57,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "7cdafeb8cf2fcaf4edf67d8e1d689088e12517d2846eca9f5f503fb1a4124c8f"
+      "sha256": "0bd6ac0c1fe1f9ecdb525f4d571b9fdf145dc73a448d4a70cba24e6c32dda5f2"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",

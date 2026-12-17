@@ -1,0 +1,83 @@
+#!/bin/sh
+# atgate - 全局串行化 AT 网关（2026-12-17）
+#
+# 背景：ofono 的 org.ofono.Modem.SendAtcmd 是【全局单槽】——整个系统同一时刻
+# 只允许一条 AT 在跑。面板 CGI / sz50d 守护 / state 采集 / pdp 自愈 / 锁小区看护
+# 各自发 AT，并发时后到者收到 org.ofono.Error.InProgress。旧代码把 InProgress
+# 当"失败/空"，于是出现一连串误判：锁小区报"写入失败"、邻区显示1个、
+# 联网状态不刷新……补丁越打越多。
+#
+# 本网关从根上解决：所有 AT 经此一处，用 flock 全局互斥排队，同一时刻只发一条。
+#   - 事务持有者（如 api_cell_lock）可设置 AT_TXN_FD=<fd> 复用已持有的锁，
+#     使整段 AT 序列原子执行、守护无法插队（见 dev.cgi api_cell_lock）。
+#   - 内置 InProgress/超时重试（保险，兼容绕过本网关的遗留调用）。
+#   - 输出契约与旧 atcmd 完全一致：AT 对话文本（含 OK/ERROR），传输失败回 "error"。
+#
+# 用法（与 atcmd 相同）：
+#   atgate 'AT+CSQ'
+#   ATCMD_NODE=/ril_1 atgate 'AT+COPS?'
+#   AT_CMD_TIMEOUT=15 atgate 'AT+COPS=0'   # 慢命令放宽超时(秒)
+
+_CMD="${1:-}"
+[ -n "$_CMD" ] || { echo "usage: atgate 'AT+CMD'" >&2; exit 2; }
+
+NODE=${ATCMD_NODE:-}
+TMO=${AT_CMD_TIMEOUT:-${ATCMD_TMO:-8}}
+LOCK=/tmp/.sz50_at_global.lock
+
+# 没显式指定节点 → 跟随当前数据卡（GetDataCard），读不到退回 /ril_0。
+if [ -z "$NODE" ]; then
+    NODE=$(dbus-send --system --print-reply --dest=org.ofono / \
+           org.ofono.Manager.GetDataCard 2>/dev/null \
+           | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
+    [ -n "$NODE" ] || NODE=/ril_0
+fi
+
+_send_one() {
+    dbus-send --system --print-reply --reply-timeout="$((TMO * 1000))" \
+        --dest=org.ofono "$1" org.ofono.Modem.SendAtcmd string:"$_CMD" 2>/dev/null
+}
+
+# 在实际发命令（已持锁）的上下文里执行：InProgress 重试 + 换槽兜底 + 剥 D-Bus 外壳
+_do_at() {
+    _out=""
+    _try=0
+    # InProgress 可能是守护刚发的 COPS=0 让 ofono 忙(实测几十秒)。
+    # 最多等 10 次 × 2s = 20s，覆盖典型忙窗口；正常有 flock 时不会走到这。
+    while [ "$_try" -lt 10 ]; do
+        _out=$(_send_one "$NODE")
+        case "$_out" in
+            *InProgress*)
+                _try=$((_try + 1)); sleep 2; continue ;;
+        esac
+        break
+    done
+    # 超时/节点无响应 → 试另一个 ril（切卡后数据卡落到另一槽能自愈）
+    case "$_out" in
+        ''|*Error*|*error*)
+            _alt=/ril_0; [ "$NODE" = /ril_0 ] && _alt=/ril_1
+            _o2=$(_send_one "$_alt")
+            case "$_o2" in ''|*Error*|*error*) : ;; *) _out=$_o2 ;; esac
+            ;;
+    esac
+    if [ -z "$_out" ] || printf '%s\n' "$_out" | grep -qiE '^Error |org.freedesktop.DBus.Error'; then
+        printf 'error\n'
+        return 0
+    fi
+    printf '%s\n' "$_out" | sed '1d' \
+        | sed '1s/^[[:space:]]*string "//' \
+        | sed '$s/"$//'
+}
+
+# 事务模式：调用方已在 fd 上持有 flock（AT_TXN_FD），本进程直接发、不再加锁。
+if [ -n "${AT_TXN_FD:-}" ]; then
+    _do_at
+    exit 0
+fi
+
+# 普通模式：全局 flock 排队。用子 shell + fd 锁，命令结束自动释放。
+(
+    flock -x 9
+    _do_at
+) 9>"$LOCK"
+exit 0

@@ -1,0 +1,8 @@
+#!/bin/sh
+# atcmd - 兼容入口（2026-12-17）
+# 原实现直连 ofono D-Bus，但 SendAtcmd 是全局单槽，面板/守护/采集并发会撞
+# org.ofono.Error.InProgress，导致锁小区误报失败、邻区显示1个等一连串问题。
+# 现统一转发到 atgate（flock 全局串行 + InProgress 重试）。
+# 对外契约不变：AT 对话文本 / "error"，仍支持 ATCMD_NODE、ATCMD_TMO。
+# 原始直连版备份在 /sbin/atcmd.direct（atgate 异常时可改回）。
+exec /sbin/atgate "$@"

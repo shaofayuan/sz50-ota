@@ -1393,16 +1393,11 @@ _prop_of() {
 _at_slot() {
     _slot=$1
     shift
-    _out=$(_dbus "$(_ril_of "$_slot")" org.ofono.Modem.SendAtcmd string:"$*" \
-        | sed '1d' \
-        | sed '1s/^[[:space:]]*string "//' \
-        | sed '$s/"$//')
-    # dbus 链失败特征：空输出，或 dbus-send 的错误文本（"Error org.freedesktop..."）。
-    # 大小写敏感：合法 AT 响应里的 "+CME ERROR"（全大写）不会误触发兜底。
-    case "$_out" in
-        ""|*Error*|*error*) /sbin/atcmd "$*" 2>/dev/null ;;
-        *) printf '%s\n' "$_out" ;;
-    esac
+    _node=$(_ril_of "$_slot")
+    # ★2026-12-17 整体改造：所有 AT 统一经 /sbin/atgate（全局 flock 串行 +
+    #   InProgress 重试），彻底消除多进程并发撞 AT 单槽的问题。
+    #   事务持有者（api_cell_lock 等）用 AT_TXN_FD 复用已持有的锁，整段原子。
+    ATCMD_NODE="$_node" /sbin/atgate "$*"
 }
 
 # 取指定卡槽某条 AT 响应里 +XXX: 之后的内容
@@ -2893,7 +2888,19 @@ _cell_locks_json() {
 _serv_cell() {
     case "$1" in
         2)
-            # 5G：SPENGMD=0,14,2 的组2=ARFCN、组3=PCI，首项即服务小区
+            # ★2026-12-17 修「锁小区后判未生效」：锁定态下 14,2(邻区测量)停报全0，
+            #   但 14,1(服务详情)仍准(格式 78-633984-806,... = Band-ARFCN-PCI)。
+            #   优先用 14,1 读服务小区，读不到再退回 14,2。
+            _r1=$(_at_slot "$(_act_slot)" 'AT+SPENGMD=0,14,1')
+            _sv=$(printf '%s' "$_r1" | awk '
+                function digits(s){gsub(/[^0-9]/,"",s);return s}
+                /78-[0-9]/ {
+                    p=$0; gsub(/\r/,"",p); gsub(/ /,"",p)
+                    split(p,F,"-")
+                    a=digits(F[2]); c=F[3]; sub(/,.*/,"",c); c=digits(c)
+                    if (a+0>0) { printf "%s,%s", a, c; exit }
+                }')
+            if [ -n "$_sv" ]; then printf '%s' "$_sv"; return 0; fi
             _r=$(_at_slot "$(_act_slot)" 'AT+SPENGMD=0,14,2')
             printf '%s' "$_r" | awk '
             function digits(s) { gsub(/[^0-9]/, "", s); return s }
@@ -2941,6 +2948,11 @@ _cell_clear() {
 }
 
 api_cell_lock() {
+    # ★2026-12-17 原子事务：整段 AT 序列持全局锁，守护 COPS=0 无法插队。
+    #   atgate 见 AT_TXN_FD=1 时跳过内部加锁、直接发（复用本进程的 fd 9 锁）。
+    exec 9>/tmp/.sz50_at_global.lock
+    flock -x 9
+    export AT_TXN_FD=1
     _body=$(_read_body)
     _rat=$(_jnum "$_body" rat)
     _type=$(_jnum "$_body" type)
@@ -3011,15 +3023,31 @@ api_cell_lock() {
     if [ "$_hit" = "1" ]; then
         _res 0 "锁定成功：已驻留在${_desc}（制式 $_rat，实测服务小区 $_srv）"
     elif [ -z "$_srv" ]; then
-        # 读到空 = 模块根本没服务。多半是锁了一个本地不存在的小区：
-        # 模块会直接停止搜网（CSQ 0,99 / COPS 0 / CEREG 2,0），表现为「彻底没网」。
-        _res 1 "锁定未生效：${_desc} 在本地不存在，模块已停止搜网（服务小区为空）。请从邻区列表里挑真实小区，或点「解除锁定」恢复。"
+        # ★2026-12-17：锁定过程 SFUN=5/4 会重启射频，14,1/14,2 在重选窗口内
+        #   常读空，并不等于「小区不存在」。再等 10s 复查一次，避免误报。
+        sleep 10
+        _srv2=$(_serv_cell "$_rat")
+        if [ -n "$_srv2" ]; then
+            case "$_srv2" in
+                "$_arfcn,$_pci_v"|"$_arfcn,"*)
+                    _res 0 "锁定成功：已驻留在${_desc}（复查服务小区 $_srv2）"; return 0 ;;
+            esac
+            _res 0 "已写入锁定：${_desc}，当前驻留 $_srv2（未在目标小区，可稍后刷新）"
+        else
+            # 复查仍空：锁已写入但暂时无服务（可能真不存在，也可能还在搜网）。
+            # 用中性措辞，不再断言「本地不存在」——锁列表已写成功是事实。
+            _res 0 "已写入锁定：${_desc}，模块正在搜网驻留中（服务小区暂为空）。celllock_seek 会持续重搜，请稍后刷新查看。"
+        fi
     else
         _res 0 "已写入锁定：${_desc}，当前仍驻留 $_srv（重选未完成，可稍后刷新查看）"
     fi
 }
 
 api_cell_unlock() {
+    # ★2026-12-17 原子事务（同 api_cell_lock）
+    exec 9>/tmp/.sz50_at_global.lock
+    flock -x 9
+    export AT_TXN_FD=1
     _at_slot "$(_act_slot)" 'AT+SFUN=5' >/dev/null
     sleep 1
     _cell_clear 16
