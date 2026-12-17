@@ -1,8 +1,8 @@
 {
-  "version": "1.5.82",
+  "version": "1.5.83",
   "platform": "",
   "released": "2026-12-17",
-  "note": "v1.5.80 附近邻区10秒缓存+手机端邻区表遮挡修复；v1.5.81 锁小区提速与偶发写入失败误报修复；v1.5.82 Web写后旧数据不自动刷新修复",
+  "note": "v1.5.83 锁小区后页面卡死修复(删COPS=0兜底)+Web紧贴刷新；WiFi6新机适配(ttyd看护/atgate串行/开机同秒拉起)；刷机包权限与netenhance固化",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -42,7 +42,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "2632c2b94e204d66162aa40c3c8fef639eb7902eddd7b2541d5e101ed97d7b86"
+      "sha256": "03bcb7c93aa8e19ac38432043faa58a5f2c1a505069b112b0e600362c9cd7853"
     },
     {
       "path": "/home/root/fyapp/fyapp",
@@ -57,7 +57,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "72f29b40e887d82b935c6c5498b449c24a39ad4f56aa0d067157c2285b0a8100"
+      "sha256": "0b8611342fe985473cc488b934b7f925213dc1aa5678201ed1a1e3e537184043"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
@@ -102,7 +102,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files/net.sh",
-      "sha256": "64441932782603c5c06951917e958534bfaf87e292b2b4cd32b73c59fc6295de"
+      "sha256": "3f2ea9446899ece7f10676e0e3a1d0ffb9abfdebac1f05f4ffe607c5ec467241"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
