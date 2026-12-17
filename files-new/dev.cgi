@@ -2337,7 +2337,10 @@ _api_netmode_at() {
         _n1=$_amode
         case "$_amode" in
             3)   _n2=$_c2 ;;
-            128) _n2=1 ;;   # ★ 仅5G SA：另一槽让位1(无偏好)，不用3，否则SA注册冲突
+            # ★ 2026-12-18：卡1要拿 NR 时，对面让位值用 1(无偏好)而不是 3(仅4G)。
+            #   实测 131,3 时卡1只注册 LTE；131,1 + 目标槽单独 CFUN 后卡1拿到 SA NR
+            #   (n41 504990/287)，且不碰数据卡、不会卡一卡二跳。
+            128|131|134|900) _n2=1 ;;
             *)   _n2=3 ;;
         esac
     else
@@ -2363,13 +2366,23 @@ _api_netmode_at() {
     # 记住用户选择（与 dbus 路径同口径：modem NV 不跨重启保留档位，落 conf 供回放/回显）
     _conf_set netmode_pref "$_aname"
     _conf_set netmode_ril "$(_ril_of "$_aslot")"
-    # ★ 2026-12-17 修「仅5G切档导致卡一卡二跳」：
-    #   旧序列在让位槽和目标槽都做 CFUN=0/1，并把数据卡临时借到对面再切回 ——
-    #   ofono 实测 radio self-powered off! + SIM 重新枚举(46013)，面板活动卡来回跳；
-    #   CFUN 复位本身还打断 SA 搜网。现在取消所有 CFUN / 数据卡借用 / 对另一槽的操作，
-    #   只做轻量落定：读回档位不一致就补写，两张 SIM 全程不重新枚举。
+    # ★ 2026-12-18「卡1拿5G」优化：
+    #   取消旧的「两槽都 CFUN + 借数据卡」序列（会 SIM 重枚举、卡一卡二跳），
+    #   也**不能**整槽 Powered=false（实测 ofono 后续无法恢复、连 AT/数据卡一起丢）。
+    #   改为：目标槽档位含 NR 时，只对目标槽做一次 CFUN=0/1（显式 ATCMD_NODE，不换槽、
+    #   不借卡、不碰对面槽），让 RIL 重新分配 NR；随后轻量回读补写。
+    #   实测卡1 131,1 + 目标槽 CFUN 可拿到 n41 SA NR，radio-off 只发生在目标槽。
     _nmpair="$_n1,$_n2"
+    _tril=$(_ril_of "$_aslot")
+    _need_nr=0
+    case "$_amode" in 128|131|134|900) _need_nr=1 ;; esac
     setsid sh -c "
+        if [ '$_need_nr' = '1' ]; then
+            sleep 2
+            ATCMD_NODE=$_tril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
+            sleep 1
+            ATCMD_NODE=$_tril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+        fi
         _i=0
         while [ \$_i -lt 4 ]; do
             sleep 2
@@ -2539,8 +2552,30 @@ api_set_netmode() {
     # 由开机脚本 v510_startup_shell.sh 回放（见该脚本 netmode_pref）。
     _conf_set netmode_pref "$_name"
     _conf_set netmode_ril "$_ril"
+    # ★ 2026-12-18 卡1抢 NR：dbus 路径原本不写 AT 档位，卡1长期停在 131,3/LTE。
+    #   实测「显式写 131,1 + 只复位目标槽」能让卡1拿到 n41 SA NR，且不碰数据卡、
+    #   不对对面槽做 CFUN、不借卡，避免卡一卡二跳。仅卡1 + 带 NR 的档位执行。
+    _do_nr_grab=0
+    if [ "$_islot" = "1" ]; then
+        case "$_mode" in
+            131|134|900)
+                _do_nr_grab=1
+                _tril1=$(_ril_of "$_islot")
+                # 等 ofono SetProperty 完全落定后再写 AT 档位并只复位目标槽；
+                # 与 _netmode_settle 并发会被 RIL 把档位冲回去（实测 131,1 变回 LTE）。
+                setsid sh -c "
+                    sleep 8
+                    /sbin/atcmd 'AT+SPTESTMODE=$_mode,1' >/dev/null 2>&1
+                    ATCMD_NODE=$_tril1 /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
+                    sleep 1
+                    ATCMD_NODE=$_tril1 /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+                " >/dev/null 2>&1 &
+                ;;
+        esac
+    fi
     # 原厂那套「读→比→重设，5 次 × 5s」的落定循环丢后台，接口不阻塞 25s（见 _netmode_settle）。
-    _netmode_settle "$_islot" "$_name"
+    # 卡1抢 NR 已由上面的显式 AT+CFUN 序列接管，跳过 settle 避免并发打架。
+    [ "$_do_nr_grab" = "1" ] || _netmode_settle "$_islot" "$_name"
     # 把写入的档位一起返回，前端拿到就能立刻把选中的按钮画上，不必等回读
     _nm="卡槽 $_slot 已设为 $(_netmode_name "$_mode")（正在重新选网，通常几秒内恢复上网）"
     _ok "{\"ok\":true,\"msg\":\"$(_jesc "$_nm")\",\"Mode\":$_mode,\"Slot\":$_slot,\"Reselect\":true}"
