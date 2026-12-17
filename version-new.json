@@ -1,8 +1,8 @@
 {
-  "version": "1.5.82",
+  "version": "1.5.83",
   "platform": "new",
   "released": "2026-12-17",
-  "note": "v1.5.80 附近邻区10秒缓存+手机端邻区表遮挡修复；v1.5.81 锁小区提速与偶发写入失败误报修复；v1.5.82 Web写后旧数据不自动刷新修复",
+  "note": "v1.5.83 锁小区后页面卡死修复(删COPS=0兜底)+Web紧贴刷新；WiFi6新机适配(ttyd看护/atgate串行/开机同秒拉起)；刷机包权限与netenhance固化",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "72f29b40e887d82b935c6c5498b449c24a39ad4f56aa0d067157c2285b0a8100"
+      "sha256": "0b8611342fe985473cc488b934b7f925213dc1aa5678201ed1a1e3e537184043"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "9b6eb2b2c95b6df6a58958f05467578d67b596ed8910f909c5b1f1ca934eb771"
+      "sha256": "36283d75c63793318272ce3edd4248786f966bc5aeffbdbbd2638f1be182194f"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files-new/net.sh",
-      "sha256": "64441932782603c5c06951917e958534bfaf87e292b2b4cd32b73c59fc6295de"
+      "sha256": "acf6758b8a4992e4d484832ce0df7e2fc37ebfd92eef79c83cae8f1824a85738"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "c31c15f0cbffed08d1b8be7df078fdd67fd60b03ad9443ec1814f9f8f8c47557"
+      "sha256": "f438a2ed458fd6a9fe1f33bbcf9d1adfe5a746343d462dd251b01c6f4b864730"
     },
     {
       "path": "/home/root/bin/ttyd",
@@ -63,6 +63,16 @@
       "path": "/sbin/atgate",
       "url": "files-new/atgate",
       "sha256": "c933fdc0577dc2b80c9904a149a65d83ec6dffd6f4681e0cc27bc34f93287288"
+    },
+    {
+      "path": "/sbin/atcmd",
+      "url": "files-new/atcmd",
+      "sha256": "ba243fa77ebb715e4e76b054e588b1968ecae49d65a18324bd7c78f966e6ea39"
+    },
+    {
+      "path": "/sbin/atcmd.direct",
+      "url": "files-new/atcmd.direct",
+      "sha256": "bae0396b7daa939fd7f987e2ac6a3bc61bc7164d2e7e738d15bf3b6e7843d36f"
     },
     {
       "path": "/mnt/data/netenhance/bin/dnsmasq",
