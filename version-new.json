@@ -1,8 +1,8 @@
 {
-  "version": "1.5.70",
+  "version": "1.5.71",
   "platform": "new",
   "released": "2026-12-17",
-  "note": "锁小区持续搜网不清锁",
+  "note": "联网状态反映真实数据面",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "fae000aad52d02e7222302a46f565d7d2f05f0f87b533963ed28b1e107984d0e"
+      "sha256": "e41afcb016dc326d1b09044a6d8ceb80ce08a830235221037dd6ce1c2c58c6cb"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -27,7 +27,7 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files-new/state.sh",
-      "sha256": "0c9174037c9c0b4e1b146647ae0642a4fd073853bb6ecde6558424b16457a219"
+      "sha256": "a345447b7206c4901363a52a8034c6089776e4e6a2a171823f7f1de9f71af29e"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
