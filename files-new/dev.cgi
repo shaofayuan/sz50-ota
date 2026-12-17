@@ -2848,14 +2848,17 @@ _cell_locks_json() {
         esac
     fi
     _o=""
+    _readfail=0
     for _s in 12 16; do
         _q=$(_atval_slot "$(_act_slot)" "AT+SPFORCEFRQ=$_s,3" SPFORCEFRQ)
         case "$_q" in
             "$_s,3") continue ;;
             "$_s,3,"*) _q=${_q#$_s,3,} ;;
-            *) continue ;;
+            # ★2026-12-17：AT读失败(空/error)不能当成"无锁"——否则一张表偶发失败
+            #   就会写出 [] 覆盖缓存，面板显示"没锁小区"(用户报明明锁了却显示没锁)。
+            *) _readfail=1; continue ;;
         esac
-        [ -n "$_q" ] || continue
+        [ -n "$_q" ] || { _readfail=1; continue; }
         _rat=1
         [ "$_s" = "16" ] && _rat=2
         _o="$_o$(printf '%s' "$_q" | awk -F, -v r="$_rat" '{
@@ -2870,6 +2873,11 @@ _cell_locks_json() {
     done
     _o=${_o%,}
     _o="[$_o]"
+    # AT读失败时保留上次有效缓存（哪怕过期），绝不写空 [] 误导面板
+    if [ "$_readfail" = "1" ]; then
+        _oldj=$(sed -n '2p' "$_f" 2>/dev/null)
+        [ -n "$_oldj" ] && { printf '%s' "$_oldj"; return 0; }
+    fi
     { printf '%s\n%s\n' "$_now" "$_o"; } > "$_f" 2>/dev/null
     printf '%s' "$_o"
 }

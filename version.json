@@ -1,8 +1,8 @@
 {
-  "version": "1.5.73",
+  "version": "1.5.74",
   "platform": "",
   "released": "2026-12-17",
-  "note": "修老机WiFi账号显示",
+  "note": "修锁小区显示消失",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -27,7 +27,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "232c44a29204b76f7653b75c61f90cafb30d6ec02c01171d2004d2190e2aa19d"
+      "sha256": "66d037cf87920d8ccf676e4015b80bad137761f6209e9bd099ea0033c806c8f8"
     },
     {
       "path": "/home/root/fyapp/fyapp",
@@ -42,7 +42,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "9ea844934fe4b342538787827cfbd73a9b3e87d7a80f2897802c74138d242410"
+      "sha256": "3dc7171f22df11b1e85a9e8b5d90abadccf0daafe72204163258d54825d995cd"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
