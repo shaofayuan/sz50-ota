@@ -1,8 +1,8 @@
 {
-  "version": "1.5.67",
+  "version": "1.5.68",
   "platform": "",
   "released": "2026-12-17",
-  "note": "Web终端ttyd集成",
+  "note": "Web终端修打不了字(-W)",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -42,7 +42,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "42df1dca5975196c748349976b5ae2fbd0b963604bb759271751c403a56ca591"
+      "sha256": "024f19c1fabbe2d69256824fbf09eb1f3912ddde008243ae3231cc030001e424"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
@@ -87,7 +87,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files/net.sh",
-      "sha256": "643f6739fae4d0d2374e2d9c81d673c1c9ad425bd91f19f8d4d43a54c7ccd46a"
+      "sha256": "aa04ae2cf5416a9daaa1993162ef9e4062416ae83ad7477598d2dd6bdd959b74"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",

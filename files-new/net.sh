@@ -364,9 +364,11 @@ ttyd_ensure() {
     fi
     [ -x "$TTYD_BIN" ] || return 0
     ttyd_running && return 0
-    # -m 1 单客户端 / -O Check Origin；不绑特定接口——面板可能从 tether/WiFi 任一地址访问，
-    # 绑 br0 时若热点未开(br0无IP)会导致 iframe 连不上(实测)。默认关闭+内网使用即可。
-    setsid "$TTYD_BIN" -p "$TTYD_PORT" -m 1 -O /bin/sh >/dev/null 2>&1 &
+    # ★ 2026-12-17 血泪三参数：
+    #   -W 必须加：ttyd 1.7.7 默认 readonly，不加则键盘输入全被丢弃(打不了字)。
+    #   不加 -O：iframe里 Origin(父页host:8080)与Host(host:7681)不符→WS 1006。
+    #   不加 -m 1：浏览器reconnect/残留连接占满名额→新连接被拒。不绑br0(无IP时连不上)。
+    setsid "$TTYD_BIN" -p "$TTYD_PORT" -W /bin/sh >/dev/null 2>&1 &
     echo $! > "$TTYD_LOCK" 2>/dev/null
     command -v logi >/dev/null 2>&1 && logi "Web终端: 已启动 端口 $TTYD_PORT"
     return 0

@@ -1,8 +1,8 @@
 {
-  "version": "1.5.67",
+  "version": "1.5.68",
   "platform": "new",
   "released": "2026-12-17",
-  "note": "Web终端ttyd集成",
+  "note": "Web终端修打不了字(-W)",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "42df1dca5975196c748349976b5ae2fbd0b963604bb759271751c403a56ca591"
+      "sha256": "024f19c1fabbe2d69256824fbf09eb1f3912ddde008243ae3231cc030001e424"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -37,7 +37,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files-new/net.sh",
-      "sha256": "7e8ea9f4124fe2ea503e7e296e4377b47f60aff0e85199fca3da61350b330388"
+      "sha256": "892bf41d031efdedeab3c9961b0c9c1a85faeff3d490b9b8e1dec06322022a54"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
