@@ -57,12 +57,19 @@ command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
 # 开机时 RIL 常把它冲回 "LTE only"，导致配置写 5G 但实际跑 4G。
 # 仅当不一致时设置，避免反复触发重附着。
 _netmode_restore() {
-    # ★ 2026-12-17：开机数据卡一律强制「自动131」，不回放关机前档位（新机走 ofono，不写 AT 档位）。
-    _pref="NR 5G/LTE auto"
-    conf_set netmode_pref "$_pref" 2>/dev/null
+    # ★ 2026-12-17 23:30：回放用户实际选择的档位（含「仅5G SA」）。
+    #   早先一律强制「自动131」是为了绕开开机时 RIL 把偏好冲回 LTE only 的问题；
+    #   但会让用户选的「仅5G」重启后丢失。现在无跳卡补丁已去掉 CFUN/借卡，SA 能正常注册，
+    #   所以开机改为回放 conf 里合法档位；只有 conf 缺失/非法才兜底「自动131」。
+    _pref=$(conf_get netmode_pref 2>/dev/null)
+    case "$_pref" in
+        "NR 5G only"|"NR 5G/LTE auto"|"NR 5G/LTE/GSM/WCDMA auto"|"LTE only"|"NSA only") ;;
+        *) _pref="NR 5G/LTE auto"; conf_set netmode_pref "$_pref" 2>/dev/null ;;
+    esac
     _ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
            | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
-    [ -n "$_ril" ] || _ril=/ril_0
+    [ -n "$_ril" ] || _ril=$(conf_get netmode_ril 2>/dev/null)
+    case "$_ril" in /ril_0|/ril_1) ;; *) _ril=/ril_0 ;; esac
     _cur=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.RadioSettings.GetProperties 2>/dev/null \
            | sed -n '/string "TechnologyPreference"/{n;s/.*string "\(.*\)".*/\1/p;}')
     # ofono/modem 未就绪时 _cur 为空 → 返回 1，交给循环稍后重试（开机早期常发生）
