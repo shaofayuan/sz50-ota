@@ -1,8 +1,8 @@
 {
-  "version": "1.5.65",
+  "version": "1.5.66",
   "platform": "new",
   "released": "2026-12-17",
-  "note": "修老机netenhance未加载",
+  "note": "sz50d入OTA+修重启判据",
   "files": [
     {
       "path": "/srv/www/app.js",

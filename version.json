@@ -1,8 +1,8 @@
 {
-  "version": "1.5.65",
+  "version": "1.5.66",
   "platform": "",
   "released": "2026-12-17",
-  "note": "修老机netenhance未加载",
+  "note": "sz50d入OTA+修重启判据",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -110,9 +110,14 @@
       "sha256": "0c9174037c9c0b4e1b146647ae0642a4fd073853bb6ecde6558424b16457a219"
     },
     {
+      "path": "/home/root/sz50d.sh",
+      "url": "files/sz50d.sh",
+      "sha256": "773af3530d336557b5c1eef98a4bb258c02e16a301756f3a1ca72cfca93fc529"
+    },
+    {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files/ota.sh",
-      "sha256": "858871715e5418521a91abe7059fd6818b7a8469dde60ded2636798be73eea52"
+      "sha256": "9815d0d88d274c514790cb5bb829fcb0cc1bac0d2b51f3cf02079731ce59ee41"
     }
   ]
 }
