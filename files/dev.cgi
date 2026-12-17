@@ -3137,19 +3137,10 @@ api_cell_lock() {
         _res 1 "锁定失败：锁列表未写入（回读 $_sel,3 = ${_q:-空}；写入回显：$(printf '%s' "$_r" | tr '\n' ' ')）"
         return 0
     fi
-    # ★ SFUN=4 上线后通常 1~3s 自注册（实测 t+2s 即 CEREG 2,1），不再同步等 COPS=0：
-    #   COPS=0 实测 3.9s~8s（搜网时 dbus 还可能超时），会把接口拖到 8s+，且期间 AT 单槽
-    #   被占住，导致面板邻区轮询跟着卡。改为后台兜底：4s 后仍未注册才补发一次 COPS=0
-    #   （保留锁列表）。子进程必须关掉继承的 fd9 事务锁并清 AT_TXN_FD，避免把全局锁带走。
-    (
-        exec 9>&-
-        unset AT_TXN_FD
-        sleep 4
-        _st=$(_atval_slot "$_slot" 'AT+CEREG?' '+CEREG' | cut -d, -f2 | tr -dc '0-9')
-        [ -n "$_st" ] || _st=$(_atval_slot "$_slot" 'AT+CGREG?' '+CGREG' | cut -d, -f2 | tr -dc '0-9')
-        case "$_st" in 1|5) exit 0 ;; esac
-        _at_slot "$_slot" 'AT+COPS=0' >/dev/null 2>&1
-    ) >/dev/null 2>&1 &
+    # ★ 2026-12-17 再修：删掉 4s 后的后台 COPS=0 兜底。
+    #   实测锁到弱邻区(100/56, RSRP -105/RSRQ -21)时模块无法驻留注册，COPS=0 不但救不回来，
+    #   还会让 sprd-ril 长时间占用 AT 单槽（约 40~180s），期间面板邻区/状态接口全部超时，
+    #   表现为「锁完页面打不开、一直转圈」。SFUN=4 上线后正常小区 1~3s 自注册，无需踢网。
     rm -f /tmp/.devcg_locks.json 2>/dev/null
     _res 0 "已写入锁定：${_desc}（锁列表已确认）。模块正在重选驻留，稍后刷新查看"
 }
