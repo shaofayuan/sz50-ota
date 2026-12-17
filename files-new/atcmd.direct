@@ -1,0 +1,69 @@
+#!/bin/sh
+# atcmd - AT command front-end for fyapp + panel user-AT feature
+#
+# 2026-10-25 rework (device 97755174100913 / SZ50 fyapp gen):
+#   With the REAL factory sprdrild running, rild holds every /dev/stty_lteN
+#   serial port, so opening a raw serial AT channel collides with rild and
+#   returns garbage (e.g. AT+CFUN? echoing a +CSQ line). The factory data path
+#   is ofono D-Bus -- exactly what fyapp's _at_node() already uses for the live
+#   signal panel (operator/csq/reg/act/nr). This wrapper routes all bare-atcmd
+#   callers (state_ident IMEI refresh every 5 min, and the panel's user-AT
+#   command box) through org.ofono.Modem.SendAtcmd, eliminating the contention.
+#   No fyapp logic changes are required.
+#
+# Usage:  atcmd 'AT+CGSN'
+#         ATCMD_NODE=/ril_1 atcmd 'AT+CSQ'
+#         atcmd 'AT+COPS=1,2,"46000"'
+#
+# Output: the modem's AT dialogue text (including the final OK/ERROR line),
+#         or "error" on transport failure -- matching the old serial binary's
+#         contract so callers like _atcmd() degrade gracefully.
+#
+# Rollback: the previous raw-serial wrapper is kept at /sbin/atcmd.serial.
+
+NODE=${ATCMD_NODE:-}
+TMO=${ATCMD_TMO:-8}
+[ $# -ge 1 ] || { echo "usage: atcmd 'AT+CMD'" >&2; exit 2; }
+_CMD="$*"
+
+# 没有显式指定节点时，跟随当前数据卡（GetDataCard）；取不到再退回 /ril_0。
+# 新机双卡可能切换数据卡，写死 /ril_0 会把 AT 发到非数据槽导致读回异常。
+if [ -z "$NODE" ]; then
+    NODE=$(dbus-send --system --print-reply --dest=org.ofono / \
+           org.ofono.Manager.GetDataCard 2>/dev/null \
+           | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
+    [ -n "$NODE" ] || NODE=/ril_0
+fi
+
+# SendAtcmd returns the whole AT dialogue wrapped in one D-Bus string:
+#   method return time=... sender=...
+#      string "
+#   +CSQ: 28,7
+#
+#   OK
+#   "
+# Mirror fyapp _at_node(): drop the first (method return) line, strip the
+# leading 'string "' and the trailing closing '"'.
+_send() {
+    dbus-send --system --print-reply --reply-timeout="$((TMO * 1000))" \
+        --dest=org.ofono "$1" org.ofono.Modem.SendAtcmd string:"$_CMD" 2>/dev/null
+}
+
+_out=$(_send "$NODE")
+# 失败时（超时/节点无响应）自动试另一个 ril——切卡后数据卡落到另一槽时能自愈。
+case "$_out" in
+    ''|*Error*|*error*)
+        _alt=/ril_0; [ "$NODE" = /ril_0 ] && _alt=/ril_1
+        _o2=$(_send "$_alt" 2>/dev/null)
+        case "$_o2" in ''|*Error*|*error*) : ;; *) _out=$_o2 ;; esac
+        ;;
+esac
+if [ -z "$_out" ] || echo "$_out" | grep -qiE '^Error |org.freedesktop.DBus.Error'; then
+    echo error
+    exit 0
+fi
+printf '%s\n' "$_out" \
+    | sed '1d' \
+    | sed '1s/^[[:space:]]*string "//' \
+    | sed '$s/"$//'
+exit 0
