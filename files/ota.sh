@@ -323,23 +323,19 @@ if [ "$1" = "apply" ]; then
     cleanup
 
     # ★ 重启守护使新代码生效（延迟 2s 让 CGI 先返回）。
-    #   2026-12-17 修：老机也有 /tmp/sz50d.lock，旧判据会把老机误判成新机、
-    #   只重启 sz50d 不重启 fyapp。改用 _local_platform()（基于 MANIFEST，可靠）。
-    #   且两个守护都重启：sz50d.sh 已加入 OTA 清单，两平台都需它生效；
-    #   fyapp 承载 PDP/充电/网模自愈，也必须重载。用 setsid 脱离 CGI 会话。
+    #   必须按平台分别处理：老机(913/fyapp gen)守护是 fyapp __daemon，
+    #   新机(WiFi6)才是 sz50d.sh。旧实现只重启 sz50d → 老机 OTA 后改动不生效。
+    #   用 setsid 脱离会话，避免随 CGI 进程被回收。
     (sleep 2
-     # 1) 重启 sz50d（两平台都有）
-     if [ -f /tmp/sz50d.lock ]; then
+     if [ -x /home/root/sz50d.sh ] && [ -f /tmp/sz50d.lock ]; then
+         # 新机
          for p in $(cat /tmp/sz50d.lock 2>/dev/null); do kill "$p" 2>/dev/null; done
          rm -f /tmp/sz50d.lock
-     fi
-     if [ -x /home/root/sz50d.sh ]; then
          setsid /bin/sh /home/root/sz50d.sh >/dev/null 2>&1 </dev/null &
-     fi
-     # 2) 重启 fyapp（老机 __daemon / 新机由 rc 拉起，统一按本机实际进程处理）
-     for p in $(ps | grep '[f]yapp __daemon' | awk '{print $1}'); do kill "$p" 2>/dev/null; done
-     sleep 2
-     if [ "$(_local_platform)" = "old" ]; then
+     else
+         # 老机：kill + 手动拉起，必须写 pidfile（今天踩过的坑：不写会误报守护未运行）
+         for p in $(ps | grep '[f]yapp __daemon' | awk '{print $1}'); do kill "$p" 2>/dev/null; done
+         sleep 2
          setsid /bin/sh /home/root/fyapp/fyapp __daemon >/dev/null 2>&1 </dev/null &
          echo $! > /tmp/fyapp.pid
      fi
