@@ -73,6 +73,10 @@
     /* ==================== 接口 ==================== */
 
     function api(path, opt) {
+        opt = opt || {};
+        /* 禁用浏览器 HTTP 缓存：部分手机浏览器/WebView 会把 GET 结果缓存住，
+           表现为数据改了页面还是上一拍的值，手动刷新才变。 */
+        if (!opt.cache) opt.cache = 'no-store';
         return fetch(BASE + path, opt).then(function (r) {
             if (!r.ok) throw new Error('HTTP ' + r.status);
             return r.json();
@@ -100,11 +104,13 @@
         'api/get/sys': 1000,
         'api/get/sysinfo': 5000,
         'api/get/band/info': 2000,
-        'api/traffic/get': 20000,
-        'api/task/list': 20000,
-        'api/dhcp/get': 20000,
-        'api/wall/list': 30000,
-        'api/get/sms': 20000
+        /* 这些页面的数据变化不频繁，但以前 20~30s TTL 让外部改动很久不出现；
+           现在只在「当前页」轮询（PAGE_SRC），降到 5~8s 兼顾实时与设备负载。 */
+        'api/traffic/get': 5000,
+        'api/task/list': 5000,
+        'api/dhcp/get': 5000,
+        'api/wall/list': 5000,
+        'api/get/sms': 8000
     };
     /* 不缓存：小区扫描是用户点「开始扫描」主动触发的，必须给实时结果。
        带 &fresh=1 的那条是锁定页每秒自动刷新用的，服务端会跳过缓存重扫。 */
@@ -114,6 +120,8 @@
     var CACHE = {};      // path -> {t: 数据落地时间, d: 数据}
     var INFLIGHT = {};   // path -> Promise，同一接口并发时复用，避免重复打设备
     var REPAINT_T = null;
+    /* 数据版本号：只有接口返回内容真的变了才 +1，供正文按需重绘（防止无变化空刷）。 */
+    var DATA_REV = 0;
     /* 保存类操作后置 true：下一次 #view 重画强制整块替换（见 afterAction）。 */
     var HARD_RENDER = false;
 
@@ -210,6 +218,21 @@
        表现就是「勾好频段、还没点锁定，方块自己就灭了」，也就是用户说的
        「锁频功能没法用」。所以这些页面只更新顶部统计卡，绝不重绘正文。 */
     var NO_REPAINT = { lock: 1, sim: 1, wifi: 1, mac: 1, flow: 1, task: 1, dhcp: 1, wall: 1, debug: 1, sms: 1 };
+    /* lock 页的邻区表由独立 2s 定时器维护、重绘会打断扫描，永久不自动重绘；
+       其余原 NO_REPAINT 页改为「脏态保护」：用户正在输入/已改动控件时不重绘，
+       没在编辑时只要有新数据就增量重绘——外部/后台数据变化不再要手动刷新。 */
+    var NEVER_AUTO_REPAINT = { lock: 1 };
+    var PAGE_DIRTY = {};
+    var PAINTED_REV = {};
+    function pageEditing() {
+        if (PAGE_DIRTY[current]) return true;
+        var a = document.activeElement;
+        if (a && a !== document.body && $('#view') && $('#view').contains(a)) {
+            var tg = (a.tagName || '').toLowerCase();
+            if (tg === 'input' || tg === 'textarea' || tg === 'select') return true;
+        }
+        return false;
+    }
 
     /* 后台刷新落地后重绘当前页。60ms 内的多次刷新合并成一次；
        注意不能走 refreshPage()——那会把视图重置成「正在加载…」闪一下。
@@ -220,7 +243,13 @@
         REPAINT_T = setTimeout(function () {
             REPAINT_T = null;
             paintStats();
-            if (NO_REPAINT[current]) return;
+            if (NEVER_AUTO_REPAINT[current]) return;
+            if (NO_REPAINT[current]) {
+                if (pageEditing()) return;
+                /* 原 NO_REPAINT 页只在数据真变了时重绘（节流 + 不空刷） */
+                if (PAINTED_REV[current] === DATA_REV) return;
+            }
+            PAINTED_REV[current] = DATA_REV;
             pageOf(current).render();
         }, 60);
     }
@@ -269,7 +298,22 @@
             if (a.value !== b.value) { try { a.value = b.value; } catch (e) {} }
             return true;
         }
-        if (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') return true;
+        if (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA') {
+            /* 输入框：用户正在输入 / 当前页有未提交改动时绝不覆盖（防止打断输入、
+               冲掉勾选）；其余时候同步新值，否则外部/后台数据变化后输入框会一直
+               显示上一拍的旧值，必须手动刷新页面才变。 */
+            if (a !== document.activeElement && !PAGE_DIRTY[current]) {
+                var ty = (a.getAttribute('type') || '').toLowerCase();
+                if (a.tagName === 'TEXTAREA') {
+                    if (a.value !== b.value) a.value = b.value;
+                } else if (ty === 'checkbox' || ty === 'radio') {
+                    if (a.checked !== b.checked) a.checked = b.checked;
+                } else if (ty !== 'file') {
+                    if (a.value !== b.value) a.value = b.value;
+                }
+            }
+            return true;
+        }
         syncAttr(a, b);
         var ac = a.childNodes, bc = b.childNodes;
         if (ac.length !== bc.length) return false;
@@ -323,7 +367,13 @@
             var _gen = CACHE_GEN;
             INFLIGHT[path] = api(path).then(function (d) {
                 delete INFLIGHT[path];
-                if (_gen === CACHE_GEN) CACHE[path] = { t: Date.now(), d: d };
+                if (_gen === CACHE_GEN) {
+                    var _old = CACHE[path];
+                    try {
+                        if (!_old || JSON.stringify(_old.d) !== JSON.stringify(d)) DATA_REV++;
+                    } catch (e) { DATA_REV++; }
+                    CACHE[path] = { t: Date.now(), d: d };
+                }
                 return d;
             }, function (e) {
                 delete INFLIGHT[path];
@@ -356,7 +406,11 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(obj || {})
-        }).then(function (d) { dropCache(); return d; });
+        }).then(function (d) {
+            dropCache();
+            PAGE_DIRTY[current] = false;   /* 提交成功：解除脏态，允许后台重绘 */
+            return d;
+        });
     }
     /* 修改类：Data.ok=false 视为失败，成功弹提示 */
     function act(path, obj, silent) {
@@ -844,7 +898,10 @@
         var p = pageOf(id);
         stopCellAuto();   // 切走锁定页先停邻区自动扫描
         if (!force && current === p.id) { refreshPage(); return; }
+        clearAfterTimers();
         current = p.id;
+        PAGE_DIRTY[p.id] = false;
+        PAINTED_REV[p.id] = DATA_REV;
         if (location.hash !== '#' + p.id) location.hash = p.id;
         $$('.nav-item').forEach(function (n) {
             n.classList.toggle('on', n.getAttribute('data-page') === p.id);
@@ -864,7 +921,10 @@
     /* 手动刷新：先清缓存强制重取，否则点了刷新还是缓存里的旧数据 */
     function refreshPage() {
         stopCellAuto();
+        clearAfterTimers();
         dropCache();
+        PAGE_DIRTY[current] = false;
+        PAINTED_REV[current] = DATA_REV;
         $('#view').innerHTML = '<div class="empty loading">正在加载…</div>';
         pageOf(current).render();
     }
@@ -1443,7 +1503,7 @@
             box.innerHTML = alertBox(esc(d.Msg || '本次扫描没有解析到小区记录。'), 'warn');
             return;
         }
-        box.innerHTML = '<table class="tb"><thead><tr><th>网络</th><th>BAND</th><th>ARFCN</th>' +
+        box.innerHTML = '<table class="tb cells"><thead><tr><th>网络</th><th>BAND</th><th>ARFCN</th>' +
             '<th>PCI</th><th>RSRP</th><th>RSRQ</th><th>SINR</th><th>操作</th></tr></thead><tbody>' +
             cells.map(function (c) {
                 var net = String(c.Network || '') === '5G' ? '5G' : '4G';
@@ -2141,6 +2201,10 @@
 
     function paintWall(wl) {
         wl = wl || {};
+        /* 主题/透明度以接口返回值为准：以前 paintWall 只读全局 themeNow/alphaNow，
+           外部改动后重绘仍用旧全局值，滑块与选中芯片不更新。 */
+        if (wl.Theme) applyTheme(wl.Theme);
+        if (wl.CardAlpha != null) applyCardAlpha(wl.CardAlpha);
         var items = wl.Items || [], cur = String(wl.Current || '');
 
         /* 当前壁纸预览：找到选中项的图片地址 */
@@ -2706,19 +2770,31 @@
           故 3s 后再整块重画一次兜底（等效于用户点一次刷新）。
        NO_REPAINT 页面平时后台不重画正文，只有这里会补画一次——刚点完保存，
        用户不会正在输入，冲掉正在填的控件的风险很低。 */
+    var AFTER_TIMERS = [];
+    function clearAfterTimers() {
+        for (var i = 0; i < AFTER_TIMERS.length; i++) clearTimeout(AFTER_TIMERS[i]);
+        AFTER_TIMERS = [];
+    }
     function afterAction(reload) {
         return function () {
             if (!reload) return;
             var _pg = current;
-            dropCache();
-            HARD_RENDER = true;
-            reload();
-            setTimeout(function () {
-                if (current !== _pg) return;   // 已经切到别的页就别再画了
-                dropCache();
-                HARD_RENDER = true;
-                reload();
-            }, 3000);
+            clearAfterTimers();
+            PAGE_DIRTY[_pg] = false;
+            /* 写操作完成后按逐渐拉长的间隔多补画几次（覆盖设备端即时补采 ~1.5s
+               与守护 5s/10s 快照节拍），避免 3s 时快照还没更新、之后又不重绘，
+               用户不得不手动刷新页面才看到真实数据。 */
+            var delays = [0, 1200, 2800, 5000, 8000, 12000];
+            for (var i = 0; i < delays.length; i++) {
+                (function (ms) {
+                    AFTER_TIMERS.push(setTimeout(function () {
+                        if (current !== _pg) return;   // 已经切到别的页就别再画了
+                        dropCache();
+                        HARD_RENDER = true;
+                        reload();
+                    }, ms));
+                })(delays[i]);
+            }
         };
     }
 
@@ -3488,16 +3564,17 @@
     var PAGE_SRC = {
         home:  ['api/get/state', 'api/get/sys', 'api/wifi/info', 'api/get/network'],
         sim:   ['api/get/state', 'api/get/sim', 'api/get/network'],
-        apn:  ['api/apn/get'],
-        lock:  ['api/get/state', 'api/get/network'],
+        apn:  ['api/apn/get', 'api/apn/list'],
+        lock:  ['api/get/state', 'api/get/network', 'api/get/band/info'],
         wifi:  ['api/get/state', 'api/wifi/info'],
         mac:   ['api/get/state'],
-        flow:  ['api/get/state', 'api/get/sys'],
-        task:  ['api/get/state'],
-        dhcp:  ['api/get/state'],
+        flow:  ['api/get/state', 'api/get/sys', 'api/traffic/get', 'api/cloud/status'],
+        task:  ['api/get/state', 'api/task/list'],
+        dhcp:  ['api/get/state', 'api/dhcp/get'],
         netenh: ['api/netenhance/get'],
-        wall:  ['api/get/state'],
+        wall:  ['api/get/state', 'api/wall/list'],
         debug: ['api/get/state', 'api/get/sim'],
+        sms:   ['api/get/sms', 'api/get/smsfwd'],
         sys:   ['api/get/state', 'api/get/sys']
     };
     /* 有本地快照（S.xxx）的接口要用 loadXxx 走一遍，否则后台拿回来的新数据
@@ -3507,7 +3584,9 @@
         'api/get/sys': loadSys,
         'api/get/sim': loadSim,
         'api/get/network': loadNet,
-        'api/wifi/info': loadWifi
+        'api/wifi/info': loadWifi,
+        'api/get/sms': loadSms,
+        'api/get/smsfwd': loadSmsfwd
     };
 
     /* 刷一路接口。get() 内部按 TTL 判断该不该真的发请求，
@@ -3601,6 +3680,16 @@
             if (window.innerWidth > 820) setMenu(false);
         });
         $('#view').addEventListener('click', onViewClick);
+        /* 用户改过当前页的输入控件就标脏：后台刷新不重绘正文，防止把正在填的
+           SSID/密码/频段选择冲掉；提交成功后 post()/afterAction 会清掉。 */
+        function _markDirty(e) {
+            var t = e.target;
+            if (!t) return;
+            var tg = (t.tagName || '').toLowerCase();
+            if (tg === 'input' || tg === 'textarea' || tg === 'select') PAGE_DIRTY[current] = true;
+        }
+        $('#view').addEventListener('input', _markDirty, true);
+        $('#view').addEventListener('change', _markDirty, true);
         $('#refreshBtn').addEventListener('click', function () { refreshPage(); statsTick(true); });
         window.addEventListener('hashchange', onHash);
 
@@ -3622,7 +3711,9 @@
             }
         }, 1000);
         document.addEventListener('visibilitychange', function () {
-            if (!document.hidden) { tickPage(); statsTick(true); }
+            /* 回到前台强制作废前端缓存：否则 TTL 没到就不会重新拉，
+               切回页面仍显示离开前的旧数据。 */
+            if (!document.hidden) { dropCache(); tickPage(); statsTick(true); }
         });
 
         /* 首屏先把 sys/sim 拉一次，供统计卡与设备信息页使用 */
