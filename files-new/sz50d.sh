@@ -284,12 +284,13 @@ while true; do
     # 曾出现开机时 ofono 短暂报 auto→回放判成功→随后被 RIL 改成 5G only→设备脱网且不再重试。
     # 现在每 30s 以 conf 为准校对一次：只在与 conf 不一致时才 SetProperty，不写 AT、不碰另一槽；
     # 用户面板改档会同步更新 conf，因此不会和用户选择打架。
-    if [ $((_tick % 6)) -eq 0 ]; then
+    # 开机早期 ofono 未就绪时每拍(5s)重试，成功后才降为每 30s 校对；
+    # 实测原逻辑要 ~90s 才把「仅5G」回放下去，这段窗口机器实际跑在默认自动档。
+    if [ "$NETMODE_OK" = "0" ] || [ $((_tick % 6)) -eq 0 ]; then
         _netmode_restore >/dev/null 2>&1 && NETMODE_OK=1
-        # ★ 2026-12-18「有基站但没网」两段式保护：
-        #   SA-only 且 CEREG 非 1/5 时，先在 ~90s 后重发 128,1 + 只复位目标槽抢一次 NR；
-        #   若之后仍注册不上（累计 ~3min），回落自动 131 保 LTE 数据。避免弱 NR 下
-        #   一直 emergency 完全断网，也不会一有抖动就放弃 5G。
+        # ★ 2026-12-18「仅5G」语义保持：绝不自动回落 LTE。
+        #   SA-only 且 CEREG 非 1/5 时，只周期性重发 128,1 + 只复位目标槽重新抢 NR；
+        #   是否退出「仅5G」只能由用户在面板明确选择。
         _npref=$(conf_get netmode_pref 2>/dev/null)
         if [ "$_npref" = "NR 5G only" ]; then
             _cst=$(/sbin/atcmd 'AT+CEREG?' 2>/dev/null | sed -n 's/^+CEREG: *//p' | cut -d, -f2 | tr -dc '0-9')
@@ -309,16 +310,9 @@ while true; do
                 NR_REGRAB=1
                 logi "仅5G未注册，已重抢NR(128,1+目标槽复位)"
             elif [ "$NR_FAIL" -ge 6 ]; then
-                # 第二段：仍无 NR → 回落自动档，保证 LTE 数据
-                conf_set netmode_pref "NR 5G/LTE auto" 2>/dev/null
-                dbus-send --system --print-reply --dest=org.ofono "$_fril" org.ofono.RadioSettings.SetProperty \
-                    string:TechnologyPreference 'variant:string:NR 5G/LTE auto' >/dev/null 2>&1
-                /sbin/atcmd 'AT+SPTESTMODE=131,1' >/dev/null 2>&1
-                ATCMD_NODE=$_fril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
-                sleep 1
-                ATCMD_NODE=$_fril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
-                NR_FAIL=0; NR_REGRAB=0
-                logi "仅5G持续未注册，已回落自动档保数据"
+                # 仍无 SA 注册：打开下一轮重抢窗口（间隔约 3min），档位始终是 128,1
+                NR_REGRAB=0
+                logi "仅5G仍未注册，保持128,1并准备下一轮重抢"
             fi
         else
             NR_FAIL=0; NR_REGRAB=0
