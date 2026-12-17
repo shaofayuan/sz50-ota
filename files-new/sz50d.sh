@@ -53,8 +53,11 @@ logi "sz50d FULL-TAKEOVER v2 started pid=$$"
 # 开机时 RIL 常把它冲回 "LTE only"，导致配置写 5G 但实际跑 4G。
 # 仅当不一致时设置，避免反复触发重附着。
 _netmode_restore() {
-    _pref=$(conf_get netmode_pref)
-    [ -n "$_pref" ] || _pref="NR 5G/LTE auto"
+    # ★ 2026-12-17：开机数据卡一律强制「自动131」，不回放关机前档位。
+    #   用户要求「无论关机前是什么，当前卡重启后都变自动」。副卡让位3(仅4G)。
+    #   同步纠正 conf 为 auto，避免面板/其它脚本读到旧档位又回放回去。
+    _pref="NR 5G/LTE auto"
+    conf_set netmode_pref "$_pref" 2>/dev/null
     _ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
            | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
     [ -n "$_ril" ] || _ril=/ril_0
@@ -62,6 +65,38 @@ _netmode_restore() {
            | sed -n '/string "TechnologyPreference"/{n;s/.*string "\(.*\)".*/\1/p;}')
     # ofono/modem 未就绪时 _cur 为空 → 返回 1，交给循环稍后重试（开机早期常发生）
     [ -n "$_cur" ] || return 1
+
+    # ★ 2026-12-16 修「重启后变仅4G」：RIL 开机常把两槽档位冲乱，
+    #   只回放 ofono TechPref 不够——真正决定 NR 让位的是 AT+SPTESTMODE(硬件层)。
+    #   必须按「数据卡在哪槽」写正确的让位对：数据卡槽=目标档位码，另一槽=3(仅4G让位)。
+    #   同刻只一路带 NR(两槽都设131会 +CME ERROR:4)，另一槽必须让位。
+    case "$_ril" in
+        /ril_1) _slot=2 ;;
+        *)      _slot=1 ;;
+    esac
+    # 目标档位码
+    case "$_pref" in
+        "NR 5G only")                  _mode=128 ;;
+        "NR 5G/LTE/GSM/WCDMA auto")    _mode=134 ;;
+        "NSA only")                    _mode=900 ;;
+        "LTE only")                    _mode=3 ;;
+        *)                             _mode=131 ;;   # NR 5G/LTE auto
+    esac
+    if [ "$_mode" = 3 ]; then
+        # 目标本就是仅4G：数据卡槽=3，另一槽维持原样(不强行改)
+        case "$_slot" in 1) _pair="3,131" ;; *) _pair="131,3" ;; esac
+    else
+        # 目标带NR：数据卡槽=目标码，另一槽=3 让位
+        case "$_slot" in 1) _pair="$_mode,3" ;; *) _pair="3,$_mode" ;; esac
+    fi
+    # 读当前AT档位，只在不一致时写(避免每次开机重复触发重附着)
+    _atnp=$(/sbin/atcmd 'AT+SPTESTMODE?' 2>/dev/null | sed -n 's/^+SPTESTMODE: *//p' | tr -d '\r' | sed -n '1p')
+    _atcur=$(printf '%s' "$_atnp" | cut -d, -f1-2)
+    if [ -n "$_atcur" ] && [ "$_atcur" != "$_pair" ]; then
+        /sbin/atcmd "AT+SPTESTMODE=$_pair" >/dev/null 2>&1
+        logi "网模回放(AT): 槽$_slot 数据卡, 档位 $_atcur -> $_pair ($_pref)"
+    fi
+
     [ "$_cur" = "$_pref" ] && return 0
     dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.RadioSettings.SetProperty \
         string:TechnologyPreference "variant:string:$_pref" >/dev/null 2>&1
@@ -69,7 +104,7 @@ _netmode_restore() {
     _new=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.RadioSettings.GetProperties 2>/dev/null \
            | sed -n '/string "TechnologyPreference"/{n;s/.*string "\(.*\)".*/\1/p;}')
     if [ "$_new" = "$_pref" ]; then
-        logi "网模回放: $_ril $_cur -> $_pref"
+        logi "网模回放(ofono): $_ril $_cur -> $_pref"
         return 0
     fi
     return 1
@@ -97,7 +132,6 @@ _ap_start() {
     [ -f "$AP_CONF" ] || { loge "AP 配置不存在: $AP_CONF"; return 1; }
     # 若 hostapd 已真正 ENABLED，直接复用，避免无谓 down/up 导致 WiFi 抖动
     if _ap_alive && hostapd_cli -p /mnt/data -i "$IFACE" status 2>/dev/null | grep -q '^state=ENABLED'; then
-        : > "$BEACON_MISS"
         return 0
     fi
     _wifi_ko_ensure
@@ -127,30 +161,8 @@ _ap_start() {
     return 0
 }
 
-# ★ 2026-12-15 修「hostapd 假活」：进程在、state=ENABLED，但 beacon 不发(tx_packets=0)。
-#   根因：反复重载驱动后 hostapd 卡在半死态；原 _ap_alive 只看进程存在，永不重启。
-#   对策：用 tx_packets 增量判活。beacon 约 2 个/秒，连续 2 次巡检(20s)无增长才判假活，
-#   避免刚启动时短暂 0 的误判。用文件记录上次计数 + 失败次数。
-BEACON_LAST=/tmp/.ap_beacon_last
-BEACON_MISS=/tmp/.ap_beacon_miss
-_ap_beacon_ok() {
-    [ -d /sys/class/net/"$IFACE" ] || return 1
-    _tx=$(cat /sys/class/net/"$IFACE"/statistics/tx_packets 2>/dev/null)
-    [ -n "$_tx" ] || return 1
-    _last=$(cat "$BEACON_LAST" 2>/dev/null)
-    if [ -n "$_last" ] && [ "$_tx" -gt "$_last" ] 2>/dev/null; then
-        : > "$BEACON_MISS"; printf '%s' "$_tx" > "$BEACON_LAST"
-        return 0
-    fi
-    printf '%s' "$_tx" > "$BEACON_LAST"
-    _miss=$(cat "$BEACON_MISS" 2>/dev/null); case "$_miss" in ''|*[!0-9]*) _miss=0 ;; esac
-    _miss=$((_miss + 1)); printf '%s' "$_miss" > "$BEACON_MISS"
-    [ "$_miss" -lt 2 ] && return 0   # 首次无增长宽容，第二次才判死
-    return 1
-}
 _ap_alive() {
-    [ -f "$AP_PID" ] && kill -0 "$(cat "$AP_PID" 2>/dev/null)" 2>/dev/null || return 1
-    _ap_beacon_ok
+    [ -f "$AP_PID" ] && kill -0 "$(cat "$AP_PID" 2>/dev/null)" 2>/dev/null
 }
 
 # WiFi 总开关：hotspot_autostart=0 时守护不拉起 AP（面板开关用）
@@ -271,25 +283,28 @@ while true; do
         fi
         _web_ensure
         command -v net_ensure >/dev/null 2>&1 && net_ensure
-        # 网络增强巡检：DNS转发/广告拦截/IPv6端口转发规则（10s一次足够）
-        command -v ne_keep >/dev/null 2>&1 && ne_keep
-        # 锁小区持续搜网(有锁未注册时COPS=0踢重搜,15s冷却,不解锁)
-        command -v celllock_seek >/dev/null 2>&1 && celllock_seek
-        # Web终端(ttyd)看护：conf开关控制，默认关闭
-        command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
         _clear_dnat
         _clear_qos
-    fi
-
-    # PDP 数据承载看护：每30s一次，仅当无默认路由才重建承载（修能注册但传不了数据）
-    if [ $((_tick % 6)) -eq 0 ]; then
-        command -v pdp_ensure >/dev/null 2>&1 && pdp_ensure
     fi
 
     # 状态采集 + LED（我方全权控制）
     # ★ 2026-12-15 回滚：撤销 fast 优化，恢复每拍完整采集。
     #   fast 模式信号段从旧快照搬运，导致顶部信号不刷新/对不上；
     #   面板很少打开，CPU 不是瓶颈，以数据准确为优先。
+    # 网络增强巡检：DNS转发/广告拦截/IPv6端口转发（10s一次，与10s节拍对齐）
+    if [ $((_tick % 2)) -eq 0 ]; then
+        command -v ne_keep >/dev/null 2>&1 && ne_keep
+        # 锁小区持续搜网(有锁未注册时COPS=0踢重搜,15s冷却,不解锁)
+        command -v celllock_seek >/dev/null 2>&1 && celllock_seek
+        # Web终端(ttyd)看护：conf开关控制，默认关闭
+        command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
+    fi
+    # PDP数据承载自愈（已注册但无蜂窝IP时激活context1，30s巡检+60s冷却）
+    if [ $((_tick % 6)) -eq 0 ]; then
+        command -v pdp_ensure >/dev/null 2>&1 && pdp_ensure
+    fi
+    # 网络档位0自愈（60s冷却，读到非法0自动写回131/3）
+    command -v netmode_zero_heal >/dev/null 2>&1 && netmode_zero_heal
     command -v state_collect >/dev/null 2>&1 && state_collect
     command -v led_update >/dev/null 2>&1 && led_update
     [ $((_tick % 3)) -eq 0 ] && command -v clients_update >/dev/null 2>&1 && clients_update
