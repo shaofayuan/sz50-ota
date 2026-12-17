@@ -125,28 +125,19 @@ state_signal() {
         _det=$(connmanctl services "$_full" 2>&1)
         S_SIG_PCT=$(printf '%s' "$_det" | sed -n 's/^[[:space:]]*Strength[[:space:]]*=[[:space:]]*//p' | head -n 1 | tr -dc '0-9')
         S_STATE=$(_jesc "$(printf '%s' "$_det" | sed -n 's/^[[:space:]]*State[[:space:]]*=[[:space:]]*//p' | head -n 1 | tr -d '\r ')")
-        case "$S_STATE" in
-            online)                        S_CONN=2 ;;   # 已连接且在线
-            ready|association|configuration) S_CONN=1 ;; # 已连接（链路已建立，尚未连通）
-            *)                             S_CONN=0 ;;
+        # ★2026-12-17 单一数据源：联网态由 fast 拍 ping 校验写入 /tmp/.fy_wan_conn，
+        #   完整采集拍直接读它，不再各判各的（两拍打架是"显示旧网络"的根因）。
+        _shared_conn=$(cat /tmp/.fy_wan_conn 2>/dev/null)
+        case "$_shared_conn" in
+            0|1|2) S_CONN=$_shared_conn ;;
+            *)
+                case "$S_STATE" in
+                    online)                        S_CONN=2 ;;
+                    ready|association|configuration) S_CONN=1 ;;
+                    *)                             S_CONN=0 ;;
+                esac
+                ;;
         esac
-        # ★2026-12-17：数据面假活标记（由 fast 拍 ping 校验写入）。
-        #   完整采集拍也读它，避免两拍交替时 connected 在 2/0 之间跳。
-        if [ "$S_CONN" = 2 ]; then
-            _deadts=$(cat /tmp/.fy_wan_dead 2>/dev/null)
-            case "$_deadts" in
-                ''|*[!0-9]*) : ;;
-                *)
-                    _dnow=$(date +%s 2>/dev/null)
-                    if [ $((_dnow - _deadts)) -lt 60 ] 2>/dev/null; then
-                        S_CONN=0
-                        S_STATE="online(no-internet)"
-                    else
-                        rm -f /tmp/.fy_wan_dead 2>/dev/null
-                    fi
-                    ;;
-            esac
-        fi
         _rm=$(printf '%s' "$_det" | sed -n 's/^[[:space:]]*Roaming[[:space:]]*=[[:space:]]*//p' | head -n 1 | tr -d '\r ')
         case "$_rm" in True) S_ROAM=1 ;; esac
         S_OPERATOR=$(_jesc "$(printf '%s' "$_det" | sed -n 's/^[[:space:]]*Name[[:space:]]*=[[:space:]]*//p' | head -n 1 | tr -d '\r ')")
@@ -667,54 +658,59 @@ _conn_fast() {
     _det=$(connmanctl services "$_full" 2>&1)
     _st=$(printf '%s' "$_det" | sed -n 's/^[[:space:]]*State[[:space:]]*=[[:space:]]*//p' | head -n1 | tr -d '\r ')
     _pct=$(printf '%s' "$_det" | sed -n 's/^[[:space:]]*Strength[[:space:]]*=[[:space:]]*//p' | head -n1 | tr -dc '0-9')
-    case "$_st" in
-        online)                          _conn=2 ;;
-        ready|association|configuration) _conn=1 ;;
-        *)                               _conn=0 ;;
-    esac
-    # ★2026-12-17：数据面真实性校验——connman State=online 可能是假活
-    #   （PDP/运营商侧断了但 connman 没察觉，用户报「没网了还显示已联网」）。
-    #   每15s ping 一次蜂窝口公网，连续2次失败才把 connected 降为0（避免抖动误判）。
-    #   有蜂窝IP(10.x/11.x)才测；没IP时 connman 自己会报非 online。
-    if [ "$_conn" = 2 ]; then
-        _wanip=$(ip addr 2>/dev/null | grep -oE 'inet (10|11)\.[0-9]+\.[0-9]+\.[0-9]+' | head -n1 | awk '{print $2}')
-        if [ -n "$_wanip" ]; then
-            _probe_ts=$(cat /tmp/.fy_wan_probe_ts 2>/dev/null)
-            case "$_probe_ts" in ''|*[!0-9]*) _probe_ts=0 ;; esac
-            _pnow=$(date +%s 2>/dev/null)
-            if [ $((_pnow - _probe_ts)) -ge 15 ] 2>/dev/null; then
-                echo "$_pnow" > /tmp/.fy_wan_probe_ts 2>/dev/null
-                if ping -I "$_wanip" -c 2 -W 2 223.5.5.5 >/dev/null 2>&1; then
-                    echo 0 > /tmp/.fy_wan_probe_fail 2>/dev/null
-                    rm -f /tmp/.fy_wan_dead 2>/dev/null
-                else
-                    _f=$(cat /tmp/.fy_wan_probe_fail 2>/dev/null)
-                    case "$_f" in ''|*[!0-9]*) _f=0 ;; esac
-                    _f=$((_f + 1))
-                    echo "$_f" > /tmp/.fy_wan_probe_fail 2>/dev/null
-                    # 连续2次(30s)失败 → 判数据面假活，写共享标记供完整采集拍读取
-                    [ "$_f" -ge 2 ] && {
-                        _conn=0; _st="online(no-internet)"
-                        date +%s > /tmp/.fy_wan_dead 2>/dev/null
-                    }
-                fi
+    # ★2026-12-17 实时性重构：connman State 不可靠（PDP 重建后常卡在 ready，
+    #   但数据其实通；或反过来 State=online 但数据断）。改以【数据面 ping 为准】：
+    #   有蜂窝IP + ping通 → connected=2；连续2次失败(6s) → connected=0。
+    #   connman State 只作兜底（无IP/无服务时）。
+    _wanip=$(ip addr 2>/dev/null | grep -oE 'inet (10|11)\.[0-9]+\.[0-9]+\.[0-9]+' | head -n1 | awk '{print $2}')
+    if [ -n "$_wanip" ]; then
+        _probe_ts=$(cat /tmp/.fy_wan_probe_ts 2>/dev/null)
+        case "$_probe_ts" in ''|*[!0-9]*) _probe_ts=0 ;; esac
+        _pnow=$(date +%s 2>/dev/null)
+        if [ $((_pnow - _probe_ts)) -ge 3 ] 2>/dev/null; then
+            echo "$_pnow" > /tmp/.fy_wan_probe_ts 2>/dev/null
+            if ping -I "$_wanip" -c 1 -W 1 223.5.5.5 >/dev/null 2>&1 \
+                   || ping -I "$_wanip" -c 1 -W 1 223.6.6.6 >/dev/null 2>&1; then
+                echo 0 > /tmp/.fy_wan_probe_fail 2>/dev/null
+                rm -f /tmp/.fy_wan_dead 2>/dev/null
+                _conn=2; _st=online
             else
-                # 非探测拍：沿用上次的失败计数
                 _f=$(cat /tmp/.fy_wan_probe_fail 2>/dev/null)
                 case "$_f" in ''|*[!0-9]*) _f=0 ;; esac
-                [ "$_f" -ge 2 ] && { _conn=0; _st="online(no-internet)"; }
+                _f=$((_f + 1))
+                echo "$_f" > /tmp/.fy_wan_probe_fail 2>/dev/null
+                if [ "$_f" -ge 2 ]; then
+                    _conn=0; _st="no-internet"
+                    date +%s > /tmp/.fy_wan_dead 2>/dev/null
+                else
+                    _conn=1
+                fi
             fi
+        else
+            _f=$(cat /tmp/.fy_wan_probe_fail 2>/dev/null)
+            case "$_f" in ''|*[!0-9]*) _f=0 ;; esac
+            if [ "$_f" -ge 2 ]; then _conn=0; _st="no-internet"
+            elif [ "$_f" = 1 ]; then _conn=1
+            else _conn=2; _st=online; fi
         fi
     else
-        # 非 online 状态清失败计数，避免残留影响恢复
+        # 无蜂窝IP：以 connman State 兜底
+        case "$_st" in
+            online)                          _conn=2 ;;
+            ready|association|configuration) _conn=1 ;;
+            *)                               _conn=0 ;;
+        esac
         echo 0 > /tmp/.fy_wan_probe_fail 2>/dev/null
     fi
     [ -n "$_st" ] || return 0
+    # ★单一数据源：把判定结果写共享文件，供完整采集拍(state_signal)直接读取，
+    #   消除 fast 拍与完整拍各判各的导致 connected 在 2/1/0 之间跳。
+    printf '%s' "$_conn" > /tmp/.fy_wan_conn 2>/dev/null
     # 改 JSON 文本本身（写入前），不是改旧文件——否则随后整份覆盖会丢掉
     _json="$1"
-    _json=$(printf '%s' "$_json" | sed "0,/\"connected\": [0-9]*/s//\"connected\": $_conn/")
-    _json=$(printf '%s' "$_json" | sed "0,/\"state\": \"[^\"]*\"/s//\"state\": \"$_st\"/")
-    [ -n "$_pct" ] && _json=$(printf '%s' "$_json" | sed "0,/\"percent\": \"[^\"]*\"/s//\"percent\": \"$_pct\"/")
+    _json=$(printf '%s' "$_json" | sed "s/\"connected\": [0-9]*/\"connected\": $_conn/")
+    _json=$(printf '%s' "$_json" | sed "s/\"state\": \"[^\"]*\"/\"state\": \"$_st\"/")
+    [ -n "$_pct" ] && _json=$(printf '%s' "$_json" | sed "s/\"percent\": \"[^\"]*\"/\"percent\": \"$_pct\"/")
     printf '%s' "$_json"
 }
 

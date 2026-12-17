@@ -49,7 +49,7 @@ NET_STAMP=/tmp/.devcg_net.ts
 # 单次冷算 1.2s、小区缓存热时 0.83s，所以缓存不能省。
 # TTL 由 3s 放宽到 8s：快照现在由 fyapp 守护进程按 ~5s 节拍强制重算（见 __collect），
 # 面板请求基本只做一次 cat；TTL 只要盖住采集节拍与抖动即可，偶尔算漏就自行冷算补上。
-NET_TTL=8
+NET_TTL=6
 
 SIM_CACHE=/tmp/.devcg_sim.json
 SIM_STAMP=/tmp/.devcg_sim.ts
@@ -57,7 +57,7 @@ SIM_STAMP=/tmp/.devcg_sim.ts
 # SimManager.GetProperties 三次 dbus + CIMI/CREG/CSQ/CNUM/制式 若干 AT）。
 # 缓存 15s（约 1.5 倍采集节拍），理由同 NET_TTL。切卡/飞行/改串/网络模式等写操作
 # 会主动删缓存，写后立刻能看到新值。
-SIM_TTL=15
+SIM_TTL=10
 # 写操作后丢弃双卡缓存与网络缓存（这些写操作都会改变网络信息），面板立刻看到新值
 _sim_cache_drop() { rm -f "$SIM_CACHE" "$SIM_STAMP" "$NET_CACHE" "$NET_STAMP" 2>/dev/null; }
 
@@ -80,7 +80,7 @@ _sim_switch_end()   { rm -f "$SWITCH_LOCK"; _sim_cache_drop; }
 
 SYS_CACHE=/tmp/.devcg_sys.json
 SYS_STAMP=/tmp/.devcg_sys.ts
-SYS_TTL=15
+SYS_TTL=8
 
 # ---- 常驻采集快照 ----
 # 每次 CGI 请求 touch 一下 REQ_STAMP；fyapp 守护进程只在「最近 20s 内有人请求」
@@ -509,7 +509,7 @@ api_network() {
     # 服务小区（BAND / ARFCN / PCI / RSRP / RSRQ / SINR）：取自 _cells_json 的第一项，
     # 与「网络锁定」页邻区表里标 * 的那一行是同一份数据。_cells_json 里 NR 排在 4G 前面，
     # 所以有 NR 时第一项是 5G 小区，纯 LTE 时才是 4G 小区。
-    _cells=$(_cells_json "$_slot_now")
+    _cells=$(_cells_json "$_slot_now" 1)
     _sc=$(printf '%s' "$_cells" | sed -n 's/^\[\({[^}]*}\).*/\1/p')
     [ -n "$_sc" ] || _sc=null
 
@@ -2592,7 +2592,8 @@ _cells_json() {
         [ $((_now - _ts)) -lt "$CELL_TTL" ] && { cat "$_cc"; return 0; }
     fi
 
-    _nr=$(_nr_cells_json "$_slot")
+    # $2=fast(1=首页快速模式:邻区只采1次;0/空=锁定页完整模式:4次重试)
+    _nr=$(_nr_cells_json "$_slot" "${2:-0}")
     # NR 数组为空时（纯 LTE / 无 NR 覆盖）4G 首项才是服务小区
     case "$_nr" in
         ''|'[]') _lte=$(_lte_cells_json "$_slot" 1) ;;
@@ -2639,6 +2640,9 @@ _nr_cells_json() {
     #   取丰富那次所以稳定显示多个；我们原来第一次读到0就用 14,1 单小区兜底
     #   并写缓存 → 面板长期只显示1个。改为：连采4次取小区数最多的。
     _slot_x="${1:-$(_active_slot)}"
+    _fast="${2:-0}"
+    _maxtry=4
+    [ "$_fast" = 1 ] && _maxtry=1
     _r=""
     _best=0
     for _try in 1 2 3 4; do
@@ -2646,6 +2650,7 @@ _nr_cells_json() {
         _nb=$(printf '%s' "$_rt" | grep -oE '[0-9]{6,}' | wc -l)
         if [ "$_nb" -gt "$_best" ] 2>/dev/null; then _best=$_nb; _r="$_rt"; fi
         [ "$_best" -ge 3 ] && break
+        [ "$_try" -ge "$_maxtry" ] && break
     done
     _hasbig=$_best
     if [ "$_hasbig" -eq 0 ] 2>/dev/null; then
@@ -2998,48 +3003,26 @@ api_cell_lock() {
             ;;
     esac
 
-    # 再等它真的 camp 上去。实测重选耗时 10~25s；每 5s 采一次，最多 20s。
-    # 注意这 20s 是 CGI 同步等待，前端 fetch 超时要 >25s。
-    _srv=""
-    _i=0
-    while [ "$_i" -lt 4 ]; do
-        sleep 5
-        _srv=$(_serv_cell "$_rat")
-        if [ "$_type" = "1" ]; then
-            [ "$_srv" = "$_arfcn,$_pci_v" ] && break
-        else
-            case "$_srv" in "$_arfcn,"*) break ;; esac
-        fi
-        _i=$((_i + 1))
-    done
-
+    # ★2026-12-17 性能优化：锁小区原先同步等 4×5s+10s=31s，前端 fetch 超时、
+    #   用户觉得「锁网非常慢」。改为【快速返回】：只等 2s 读一次服务小区，
+    #   命中目标就报锁定成功；否则报「已写入、正在驻留」立即返回。
+    #   后续驻留由 celllock_seek 守护持续重搜，面板轮询会显示最新服务小区。
+    sleep 2
+    _srv=$(_serv_cell "$_rat")
+    _hit=0
     if [ "$_type" = "1" ]; then
-        case "$_srv" in "$_arfcn,$_pci_v") _hit=1 ;; *) _hit=0 ;; esac
+        [ "$_srv" = "$_arfcn,$_pci_v" ] && _hit=1
     else
-        case "$_srv" in "$_arfcn,"*) _hit=1 ;; *) _hit=0 ;; esac
+        case "$_srv" in "$_arfcn,"*) _hit=1 ;; esac
     fi
 
     rm -f /tmp/.devcg_locks.json 2>/dev/null
     if [ "$_hit" = "1" ]; then
-        _res 0 "锁定成功：已驻留在${_desc}（制式 $_rat，实测服务小区 $_srv）"
-    elif [ -z "$_srv" ]; then
-        # ★2026-12-17：锁定过程 SFUN=5/4 会重启射频，14,1/14,2 在重选窗口内
-        #   常读空，并不等于「小区不存在」。再等 10s 复查一次，避免误报。
-        sleep 10
-        _srv2=$(_serv_cell "$_rat")
-        if [ -n "$_srv2" ]; then
-            case "$_srv2" in
-                "$_arfcn,$_pci_v"|"$_arfcn,"*)
-                    _res 0 "锁定成功：已驻留在${_desc}（复查服务小区 $_srv2）"; return 0 ;;
-            esac
-            _res 0 "已写入锁定：${_desc}，当前驻留 $_srv2（未在目标小区，可稍后刷新）"
-        else
-            # 复查仍空：锁已写入但暂时无服务（可能真不存在，也可能还在搜网）。
-            # 用中性措辞，不再断言「本地不存在」——锁列表已写成功是事实。
-            _res 0 "已写入锁定：${_desc}，模块正在搜网驻留中（服务小区暂为空）。celllock_seek 会持续重搜，请稍后刷新查看。"
-        fi
+        _res 0 "锁定成功：已驻留在${_desc}（实测服务小区 $_srv）"
+    elif [ -n "$_srv" ]; then
+        _res 0 "已写入锁定：${_desc}（锁列表已确认）。当前驻留 $_srv，正在重选到目标小区，稍后刷新查看。"
     else
-        _res 0 "已写入锁定：${_desc}，当前仍驻留 $_srv（重选未完成，可稍后刷新查看）"
+        _res 0 "已写入锁定：${_desc}（锁列表已确认）。模块正在搜网驻留，celllock_seek 会持续重搜，稍后刷新查看。"
     fi
 }
 

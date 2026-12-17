@@ -1,13 +1,13 @@
 {
-  "version": "1.5.77",
+  "version": "1.5.78",
   "platform": "new",
   "released": "2026-12-17",
-  "note": "AT全局串行化",
+  "note": "联网状态实时+锁网提速",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "267f8644f418bc563550af35f6f735bdc0498456e7beb328c2f6ba1116e33428"
+      "sha256": "dd1c119c1d453695c0d40006565b2773f959eea8ccb14f1d393236a27d6b0ae7"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,17 +17,17 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "0bd6ac0c1fe1f9ecdb525f4d571b9fdf145dc73a448d4a70cba24e6c32dda5f2"
+      "sha256": "84ee04038d754141218c65247ed7b430f510e9bab1296a3537664fa3a5e8d752"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "e43f3bc072c6646a7a250edbadb059e659b58ade1e30d7501a9ec95a82681a0b"
+      "sha256": "9b8ffca68b25ca4580912fb3052deb48df5bc26b39d323d97c1a6b04985bc9aa"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files-new/state.sh",
-      "sha256": "a345447b7206c4901363a52a8034c6089776e4e6a2a171823f7f1de9f71af29e"
+      "sha256": "18a4875344815a4d3711228c8660a75f1c2346a4ce76a6e95aa1bec2a4129119"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",

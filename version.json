@@ -1,8 +1,8 @@
 {
-  "version": "1.5.77",
+  "version": "1.5.78",
   "platform": "",
   "released": "2026-12-17",
-  "note": "AT全局串行化",
+  "note": "联网状态实时+锁网提速",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -17,7 +17,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "7eb8b5d0398f371c3605be8c97bce13512f4deff595d3511c1a4e1e07b53e7d1"
+      "sha256": "b361146a5ada3891ba51f7f1a3605fd878f66e8493f1510239c26ce3c43297ee"
     },
     {
       "path": "/sbin/atcmd",
@@ -42,7 +42,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "df0ab245918f0055094dc7c5176917ff82a30572ea3322e41c090ea7d5f7e26a"
+      "sha256": "b3bb3d4bdadae8438145bd2234b32703d4f0a3cc468909ee2121f8cfd1cd153f"
     },
     {
       "path": "/home/root/fyapp/fyapp",
@@ -57,7 +57,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "0bd6ac0c1fe1f9ecdb525f4d571b9fdf145dc73a448d4a70cba24e6c32dda5f2"
+      "sha256": "84ee04038d754141218c65247ed7b430f510e9bab1296a3537664fa3a5e8d752"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
@@ -122,7 +122,7 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files/state.sh",
-      "sha256": "a345447b7206c4901363a52a8034c6089776e4e6a2a171823f7f1de9f71af29e"
+      "sha256": "18a4875344815a4d3711228c8660a75f1c2346a4ce76a6e95aa1bec2a4129119"
     },
     {
       "path": "/home/root/sz50d.sh",

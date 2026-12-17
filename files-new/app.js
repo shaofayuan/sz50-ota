@@ -94,12 +94,12 @@
        主因。3s 兼顾「信号值刷新够快」与「别把 2 核打满」。 */
     var TTL = {
         'api/get/state': 1000,
-        'api/get/sim': 10000,
+        'api/get/sim': 3000,
         'api/get/network': 3000,
-        'api/wifi/info': 5000,
-        'api/get/sys': 3000,
-        'api/get/sysinfo': 15000,
-        'api/get/band/info': 5000,
+        'api/wifi/info': 2000,
+        'api/get/sys': 1000,
+        'api/get/sysinfo': 5000,
+        'api/get/band/info': 2000,
         'api/traffic/get': 20000,
         'api/task/list': 20000,
         'api/dhcp/get': 20000,
