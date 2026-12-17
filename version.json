@@ -1,8 +1,8 @@
 {
-  "version": "1.5.84",
+  "version": "1.5.85",
   "platform": "",
-  "released": "2026-12-17",
-  "note": "v1.5.84 仅5G切档取消CFUN/借卡(卡一卡二不再跳、SA正常注册)；新机重启回放用户档位；写操作溯源日志",
+  "released": "2026-12-18",
+  "note": "v1.5.85 卡1仅5G修复：写AT档位128,1+只复位目标槽，不再卡一卡二跳；网模漂移30s校对；开机回放补写AT",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -57,7 +57,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "009a398c4e57334faafdda0803d0af336b19bb365fe5d7fbfc4f5f3aa6d696cc"
+      "sha256": "715300917bd1d7d8787b0543c3480094e9abf9e69858657e6b94ba93fbcb7d44"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
