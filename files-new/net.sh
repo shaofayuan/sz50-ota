@@ -9,6 +9,61 @@
 # 本模块把 ACCEPT 规则持续压在 DROP_CHAINS 之前，并保证 NAT 与转发开关正常。
 # iptables 规则不持久化，因此必须由守护进程周期性巡检。
 
+# 数据承载(PDP)看护 —— 2026-12-15
+# 背景：数据卡 PS域可 Attached(能搜到网)，但 PDP context 可能没激活，
+#       导致 sipa_eth0 无IP、无默认路由 → 能注册但传不了数据。
+#       实测：APN空+Active=false 时手动设 cmnet 并激活后立刻拿到IP、ping/curl恢复。
+# 策略：仅当上行口没有默认路由(说明承载没起来)时才动作，正常时零开销。
+PDP_APN_CONF=/mnt/data/pdp_apn.conf
+pdp_ensure() {
+    # 已有默认路由 → 数据正常，直接返回（绝大多数情况，零dbus开销）
+    ip route 2>/dev/null | grep -q '^default ' && return 0
+
+    _dc=$(dbus-send --system --print-reply --dest=org.ofono / \
+        org.ofono.Manager.GetDataCard 2>/dev/null \
+        | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | head -n1)
+    case "$_dc" in /ril_0|/ril_1) ;; *) return 0 ;; esac
+
+    # 找该卡的 internet context（优先 context1）
+    _ctx=""
+    for _c in "$_dc/context1" "$_dc/context2" "$_dc/context3"; do
+        _ty=$(dbus-send --system --print-reply --dest=org.ofono "$_c" \
+            org.ofono.ConnectionContext.GetProperties 2>/dev/null \
+            | sed -n '/string "Type"/{n;s/.*string "\(.*\)".*/\1/p;}')
+        [ "$_ty" = "internet" ] && { _ctx=$_c; break; }
+    done
+    [ -n "$_ctx" ] || return 0
+
+    # APN：优先配置文件，其次 cmnet（移动/联通通用）
+    _apn=$(cat "$PDP_APN_CONF" 2>/dev/null | tr -d '\r\n ')
+    [ -n "$_apn" ] || _apn=cmnet
+    _cur=$(dbus-send --system --print-reply --dest=org.ofono "$_ctx" \
+        org.ofono.ConnectionContext.GetProperties 2>/dev/null \
+        | sed -n '/string "AccessPointName"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    if [ "$_cur" != "$_apn" ]; then
+        dbus-send --system --print-reply --dest=org.ofono "$_ctx" \
+            org.ofono.ConnectionContext.SetProperty \
+            string:AccessPointName variant:string:"$_apn" >/dev/null 2>&1
+        logi "PDP: 设置 APN=$_apn ($_ctx)"
+    fi
+    # 恢复认证字段(2026-12-15 APN设置)：刷机后ofono持久化丢失时从apn.conf回填
+    [ -f "$FYAPP_LIB/apnctl.sh" ] && {
+        . "$FYAPP_LIB/apnctl.sh" 2>/dev/null
+        apn_restore_auth >/dev/null 2>&1
+    }
+
+    # ★ 重建承载：走到这里说明"无默认路由"，即使 Active=true 也是假活
+    #   (PDP属性异步，IP/路由已丢)。必须先 deactivate 再 activate 才重新分配IP。
+    dbus-send --system --print-reply --reply-timeout=30000 --dest=org.ofono "$_ctx" \
+        org.ofono.ConnectionContext.SetProperty \
+        string:Active variant:boolean:false >/dev/null 2>&1
+    sleep 2
+    dbus-send --system --print-reply --reply-timeout=30000 --dest=org.ofono "$_ctx" \
+        org.ofono.ConnectionContext.SetProperty \
+        string:Active variant:boolean:true >/dev/null 2>&1
+    logi "PDP: 重建承载(deactivate→activate) $_ctx (APN=$_apn)"
+}
+
 net_ensure() {
     _tif=$(tether_if)
 
@@ -163,50 +218,30 @@ batt_ensure() {
 
 # ★ 2026-12-16：档位0自愈。OTA/CFUN瞬间 NV 可能读回 0(非法)，导致卡搜不到网。
 # 读到任一槽为0时写回 131(自动)/3(让位)，60s冷却防抖。只在两槽都为0或明确为0时纠。
-NETMODE_HEAL_MARK=/mnt/data/.netmode_heal
-netmode_zero_heal() {
-    _np=$(/sbin/atcmd 'AT+SPTESTMODE?' 2>/dev/null | sed -n 's/^+SPTESTMODE: *//p' | tr -d '\r' | sed -n '1p')
-    [ -n "$_np" ] || return 0
-    _n1=$(printf '%s' "$_np" | cut -d, -f1 | tr -dc '0-9')
-    _n2=$(printf '%s' "$_np" | cut -d, -f2 | tr -dc '0-9')
-    case "$_n1:$_n2" in 0:*) ;; *:0) ;; *) return 0 ;; esac
-    _now=$(date +%s 2>/dev/null)
-    _last=$(cat "$NETMODE_HEAL_MARK" 2>/dev/null)
-    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-    [ $((_now - _last)) -lt 60 ] 2>/dev/null && return 0
-    echo "$_now" > "$NETMODE_HEAL_MARK" 2>/dev/null
-    # 按配置的目标档位纠正；无配置默认 131,3
-    _pref=$(conf_get netmode_pref)
-    # ★ 按数据卡槽决定让位对：数据卡槽=目标码，另一槽=3让位。
-    #   写死131,3会在数据卡是槽2时把它压成仅4G(用户报障根因)。
-    _ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
-           | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n1)
-    case "$_ril" in /ril_1) _slot=2 ;; *) _slot=1 ;; esac
-    case "$_pref" in
-        "NR 5G only")                  _mode=128 ;;
-        "NR 5G/LTE/GSM/WCDMA auto")    _mode=134 ;;
-        "NSA only")                    _mode=900 ;;
-        "LTE only")                    _mode=3 ;;
-        *)                             _mode=131 ;;
-    esac
-    if [ "$_mode" = 3 ]; then
-        case "$_slot" in 1) _pair='3,131' ;; *) _pair='131,3' ;; esac
-    else
-        case "$_slot" in 1) _pair="$_mode,3" ;; *) _pair="3,$_mode" ;; esac
-    fi
-    /sbin/atcmd "AT+SPTESTMODE=$_pair" >/dev/null 2>&1
-    logi "网络档位自愈: 读到0, 数据卡槽$_slot 写回 $_pair"
-}
+# ★ 2026-12-16 v2：新机(WiFi6/ofono)档位0保守自愈。
+#   旧版每60s无条件写131,3破坏SA → 已废。现改为「只在档位明确为0时恢复一次」：
+#   仅4G(LTE only)重启后 NV 偶发读回0(非法)导致无网，此时按 netmode_pref
+#   写回该配置的合法码(仅4G=3)，60s冷却防抖。正常态(含SA)完全不动作。
+# ★ 新机(WiFi6/ofono)不走 SPTESTMODE 档位写入。
+#   实测(2026-12-16)：面板设仅4G(mode=3)后连续两次重启，档位稳定3,3、
+#   ofono=LTE only、注册stat=1、curl200，仅4G重启没网未复现。
+#   之前异常是我手动写档位+CFUN复位导致的残留状态，非正常路径。
+#   保留空函数兼容调用点，绝不写AT档位（写错会破坏SA/断网）。
+netmode_zero_heal() { return 0; }
 
-# 充电上限（2026-12-15 简化）：只设 batt_chg_max（默认100）。
-# 达到上限 → 写 constant_charge_current=0 停充（USB 直供电）；
-# 跌到上限-5% → 恢复充电（滞回）。上限=100 不限制。
+# 充电上限（2026-12-15 简化）：用户只设一个"最高充电电量"(batt_chg_max, 默认100)。
+# 达到上限 → 写 constant_charge_current=0 停止充电（USB 仍供电给系统 = 直供电）；
+# 电量跌到上限-5% → 恢复充电（滞回，避免阈值附近反复开关）。
+# 上限=100 或未设 → 不启用限制，沿用正常充电电流。
+# 电量计必须用 sc27xx-fgu（battery/capacity 是冻结死值）。
 BATT_MAX_HYST=5
 batt_range_ensure() {
     _node="$BATT_CHG_DIR/constant_charge_current"
     _max=$(conf_get batt_chg_max)
     case "$_max" in ''|*[!0-9]*) _max=100 ;; esac
     [ "$_max" -ge 20 ] 2>/dev/null && [ "$_max" -le 100 ] 2>/dev/null || _max=100
+
+    # 上限100 = 不限制，重放用户设定的充电电流
     if [ "$_max" -ge 100 ]; then
         # ★ 从"停充态(电流0)"恢复时，batt_apply_one 因无 batt_ichg 配置会跳过 →
         #   必须显式写回驱动默认 960mA，否则永远停在0（直供电不充电）
@@ -220,12 +255,15 @@ batt_range_ensure() {
         fi
         return 0
     fi
+
     [ -w "$_node" ] || return 0
     _cap=$(cat "$BATT_CAP_NODE" 2>/dev/null | tr -d '\r\n')
     case "$_cap" in ''|*[!0-9]*) return 0 ;; esac
     _cur=$(cat "$_node" 2>/dev/null | tr -d '\r\n')
     case "$_cur" in ''|*[!0-9]*) return 0 ;; esac
+
     _resume=$((_max - BATT_MAX_HYST)); [ "$_resume" -lt 5 ] && _resume=5
+
     if [ "$_cap" -ge "$_max" ]; then
         [ "$_cur" -eq 0 ] && return 0
         printf '0' > "$_node" 2>/dev/null
@@ -239,6 +277,7 @@ batt_range_ensure() {
         printf '%s' "$_want" > "$_node" 2>/dev/null
         logi "充电上限：电量 ${_cap}% 已降到 ${_resume}%，恢复充电 ${_w}mA"
     fi
+    # 电量在 resume~max 之间：保持当前状态不动（滞回）
     return 0
 }
 
@@ -293,61 +332,6 @@ net_report() {
     iptables -t nat -L POSTROUTING -n -v 2>/dev/null | head -n 8
 }
 
-# ★ 2026-12-16：PDP 数据承载自愈。
-#   故障现象：刷机后 modem 已注册 5G(Attached/NRConnected=true)，但
-#   ofono context1.Active=false → 无蜂窝IP、无默认路由、全站 HTTPS 超时。
-#   表现为"信号满格却没网"，且云端更新/DNS名单全失败（都是下游）。
-# 判据（四个条件同时满足才动作，避免干扰用户主动断开）：
-#   ① 有数据卡且 Attached=true（Modem 已注册）
-#   ② context1.Active=false
-#   ③ 无蜂窝IP（sipa_eth0/wwan 无 10.x 地址）
-#   ④ 60s 冷却，避免频繁 dbus 写
-PDP_HEAL_MARK=/mnt/data/.pdp_heal
-pdp_ensure() {
-    command -v dbus-send >/dev/null 2>&1 || return 0
-    _ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
-           | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n1)
-    case "$_ril" in /ril_0|/ril_1) ;; *) return 0 ;; esac
-    # 已附着才处理
-    _att=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.ConnectionManager.GetProperties 2>/dev/null \
-           | sed -n '/string "Attached"/{n;s/.*boolean \(true\|false\).*/\1/p;}' | head -n1)
-    [ "$_att" = true ] || return 0
-    # context1 Active
-    _ctx=$(dbus-send --system --print-reply --dest=org.ofono "$_ril/context1" org.ofono.ConnectionContext.GetProperties 2>/dev/null \
-           | sed -n '/string "Active"/{n;s/.*boolean \(true\|false\).*/\1/p;}' | head -n1)
-    [ "$_ctx" = false ] || return 0
-    # 无蜂窝IP（10.x/11.x 私网地址，排除 tether 的 192.168.x）
-    _hasip=$(ip addr 2>/dev/null | grep -oE 'inet (10|11)\.[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
-    [ -z "$_hasip" ] || return 0
-    # 60s 冷却
-    _now=$(date +%s 2>/dev/null)
-    _last=$(cat "$PDP_HEAL_MARK" 2>/dev/null)
-    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-    [ $((_now - _last)) -lt 60 ] 2>/dev/null && return 0
-    echo "$_now" > "$PDP_HEAL_MARK" 2>/dev/null
-    # ★ 2026-12-16：激活前回填 APN（广电卡无默认APN会起不来PDP）。
-    #   按运营商自动推断（广电cbnet/电信ctnet/联通3gnet/移动cmnet）。
-    if [ -f "$FYAPP_LIB/apnctl.sh" ]; then
-        . "$FYAPP_LIB/apnctl.sh" 2>/dev/null
-        _wantapn=$(apn_auto_detect 2>/dev/null)
-        [ -n "$_wantapn" ] || _wantapn=cmnet
-        _curapn=$(dbus-send --system --print-reply --dest=org.ofono "$_ril/context1" \
-            org.ofono.ConnectionContext.GetProperties 2>/dev/null \
-            | sed -n '/string "AccessPointName"/{n;s/.*string "\(.*\)".*/\1/p;}')
-        if [ "$_curapn" != "$_wantapn" ]; then
-            dbus-send --system --print-reply --dest=org.ofono "$_ril/context1" \
-                org.ofono.ConnectionContext.SetProperty \
-                string:AccessPointName variant:string:"$_wantapn" >/dev/null 2>&1
-            command -v logi >/dev/null 2>&1 && logi "PDP: 自动回填APN=$_wantapn (原=$_curapn)"
-        fi
-        apn_restore_auth >/dev/null 2>&1
-    fi
-    # 激活 PDP（dbus 参数顺序：string:属性 variant:值）
-    dbus-send --system --print-reply --dest=org.ofono "$_ril/context1" \
-        org.ofono.ConnectionContext.SetProperty string:Active variant:boolean:true >/dev/null 2>&1
-    command -v logi >/dev/null 2>&1 && logi "PDP自愈: $_ril/context1 已附着但无数据,触发激活"
-}
-
 
 # ==================== Web 终端 (ttyd) ====================
 # 静态二进制（官方 ttyd.aarch64 1.7.7，无 libc 依赖）通过 Web 提供 shell。
@@ -386,37 +370,5 @@ ttyd_ensure() {
     setsid "$TTYD_BIN" -p "$TTYD_PORT" -W /bin/sh >/dev/null 2>&1 &
     echo $! > "$TTYD_LOCK" 2>/dev/null
     command -v logi >/dev/null 2>&1 && logi "Web终端: 已启动 端口 $TTYD_PORT"
-    return 0
-}
-
-
-# ★ 2026-12-17：锁小区"持续搜网"看护（不解锁！）。
-#   实测根因：SFUN=5→写SPFORCEFRQ锁→SFUN=4 后，modem 常停在 CEREG stat=2
-#   （搜网中但不再主动重注册）。此时发 AT+COPS=0（自动选网）能重新触发注册，
-#   且【保留锁列表】（CFUN=0→1 也会重注册但会清空锁，绝不能用）。
-#   策略：有锁 + CEREG 非1/5 → 每 90s 发一次 COPS=0 踢它重搜，坚持到连上锁定小区。
-#   全程不清锁、不解锁、不用 CFUN（CFUN=0→1 实测会清掉锁列表）。
-#   用户明确要求：锁上后持续搜网直到命中，绝不自动放弃/解锁。
-CELLLOCK_SEEK_LAST=/tmp/.celllock_seek_ts
-CELLLOCK_SEEK_CD=90
-celllock_seek() {
-    # 有无锁定：任一张锁表有条目
-    _l12=$(/sbin/atcmd 'AT+SPFORCEFRQ=12,3' 2>/dev/null | tr -d '\r' | grep SPFORCEFRQ | head -n1)
-    _l16=$(/sbin/atcmd 'AT+SPFORCEFRQ=16,3' 2>/dev/null | tr -d '\r' | grep SPFORCEFRQ | head -n1)
-    case "$_l12:$_l16" in
-        *",3,"*) : ;;   # 有锁
-        *) return 0 ;;
-    esac
-    # 已注册(stat 1/5) = 已连上，停手
-    _st=$(/sbin/atcmd 'AT+CEREG?' 2>/dev/null | tr -d '\r' | grep CEREG | cut -d, -f2 | tr -dc '0-9')
-    case "$_st" in 1|5) return 0 ;; esac
-    # 未注册(2=搜网中/0=未注册/3=拒绝) + 有锁 → 冷却期内只踢一次 COPS=0
-    _now=$(date +%s 2>/dev/null)
-    _last=$(cat "$CELLLOCK_SEEK_LAST" 2>/dev/null)
-    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-    [ $((_now - _last)) -lt "$CELLLOCK_SEEK_CD" ] 2>/dev/null && return 0
-    echo "$_now" > "$CELLLOCK_SEEK_LAST" 2>/dev/null
-    /sbin/atcmd 'AT+COPS=0' >/dev/null 2>&1
-    command -v logi >/dev/null 2>&1 && logi "锁小区看护: 有锁但未注册(CEREG=$_st)，已触发 COPS=0 重新搜网（保留锁定）"
     return 0
 }
