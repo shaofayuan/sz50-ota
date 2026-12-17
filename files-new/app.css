@@ -729,6 +729,37 @@ table.tb td.mono { font-size: var(--fs-md); font-variant-numeric: tabular-nums; 
     .g4, .g3, .g2 { grid-template-columns: minmax(0,1fr); }
     .card > header { padding: 12px 14px 10px; gap: 9px; }
     .ring-wrap { flex-direction: column; gap: 14px; }
+
+    /* ★ 2026-12-17 手机端邻区表：原来 8 列表格宽 ~470px，卡片 overflow:hidden
+       把最右侧「填入」按钮截掉（用户反馈手机端填入有遮挡）。窄屏改为两行网格：
+       第一行 网络/BAND/ARFCN/PCI + 右侧「填入」按钮，第二行 RSRP/RSRQ/SINR；
+       不再横向溢出，按钮始终完整可点。 */
+    #cellBox table.tb.cells { display: block; width: 100%; }
+    #cellBox table.tb.cells thead { display: none; }
+    #cellBox table.tb.cells tbody { display: block; width: 100%; }
+    #cellBox table.tb.cells tr {
+        display: grid;
+        grid-template-columns: auto auto auto minmax(0,1fr) auto;
+        grid-template-areas:
+            "net band arfcn pci act"
+            "rsrp rsrq sinr sinr act";
+        align-items: center; gap: 2px 6px;
+        padding: 9px 0; border-bottom: 1px solid var(--line);
+    }
+    #cellBox table.tb.cells tr:last-child { border-bottom: 0; }
+    #cellBox table.tb.cells td { display: block; padding: 0; border: 0; font-size: 12px; min-width: 0; }
+    #cellBox table.tb.cells td:nth-child(1) { grid-area: net; font-weight: 700; }
+    #cellBox table.tb.cells td:nth-child(2) { grid-area: band; font-weight: 600; }
+    #cellBox table.tb.cells td:nth-child(3) { grid-area: arfcn; }
+    #cellBox table.tb.cells td:nth-child(4) { grid-area: pci; }
+    #cellBox table.tb.cells td:nth-child(5) { grid-area: rsrp; }
+    #cellBox table.tb.cells td:nth-child(6) { grid-area: rsrq; }
+    #cellBox table.tb.cells td:nth-child(7) { grid-area: sinr; }
+    #cellBox table.tb.cells td:nth-child(8) { grid-area: act; align-self: center; }
+    #cellBox table.tb.cells td:nth-child(5)::before { content: "RSRP "; color: var(--muted); }
+    #cellBox table.tb.cells td:nth-child(6)::before { content: "RSRQ "; color: var(--muted); }
+    #cellBox table.tb.cells td:nth-child(7)::before { content: "SINR "; color: var(--muted); }
+    #cellBox table.tb.cells td:nth-child(8) .btn { padding: 5px 10px; }
 }
 
 /* 更窄的机型（≤400px，如 375/360 宽的安卓机）：再收一档，保证不横向溢出 */
