@@ -273,6 +273,7 @@ _clear_qos
 
 _tick=0
 NR_FAIL=0
+NR_REGRAB=0
 while true; do
     _tick=$((_tick + 1))
     # Web终端(ttyd)看护放循环最前：不依赖 AP 启动结果，开机/重启后第一时间拉起
@@ -284,28 +285,42 @@ while true; do
     # 用户面板改档会同步更新 conf，因此不会和用户选择打架。
     if [ $((_tick % 6)) -eq 0 ]; then
         _netmode_restore >/dev/null 2>&1 && NETMODE_OK=1
-        # ★ 2026-12-18 弱 NR 保护：SA-only 连续 2 分钟未注册（CEREG 非 1/5）就回落自动档，
-        #   否则现场 NR 边缘覆盖(sinr/rsrp 抖动)时会一直 emergency、连 LTE 数据都拿不到。
+        # ★ 2026-12-18「有基站但没网」两段式保护：
+        #   SA-only 且 CEREG 非 1/5 时，先在 ~90s 后重发 128,1 + 只复位目标槽抢一次 NR；
+        #   若之后仍注册不上（累计 ~3min），回落自动 131 保 LTE 数据。避免弱 NR 下
+        #   一直 emergency 完全断网，也不会一有抖动就放弃 5G。
         _npref=$(conf_get netmode_pref 2>/dev/null)
         if [ "$_npref" = "NR 5G only" ]; then
             _cst=$(/sbin/atcmd 'AT+CEREG?' 2>/dev/null | sed -n 's/^+CEREG: *//p' | cut -d, -f2 | tr -dc '0-9')
-            case "$_cst" in 1|5) NR_FAIL=0 ;; *) NR_FAIL=$((NR_FAIL + 1)) ;; esac
-            if [ "$NR_FAIL" -ge 4 ]; then
+            case "$_cst" in
+                1|5) NR_FAIL=0; NR_REGRAB=0 ;;
+                *)   NR_FAIL=$((NR_FAIL + 1)) ;;
+            esac
+            _fril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
+                    | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
+            case "$_fril" in /ril_0|/ril_1) ;; *) _fril=/ril_0 ;; esac
+            if [ "$NR_FAIL" -ge 3 ] && [ "$NR_REGRAB" = "0" ]; then
+                # 第一段：现场有 NR 小区但 SA 没驻留，重发已验证序列抢一次
+                /sbin/atcmd 'AT+SPTESTMODE=128,1' >/dev/null 2>&1
+                ATCMD_NODE=$_fril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
+                sleep 1
+                ATCMD_NODE=$_fril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+                NR_REGRAB=1
+                logi "仅5G未注册，已重抢NR(128,1+目标槽复位)"
+            elif [ "$NR_FAIL" -ge 6 ]; then
+                # 第二段：仍无 NR → 回落自动档，保证 LTE 数据
                 conf_set netmode_pref "NR 5G/LTE auto" 2>/dev/null
-                _fril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
-                        | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
-                case "$_fril" in /ril_0|/ril_1) ;; *) _fril=/ril_0 ;; esac
                 dbus-send --system --print-reply --dest=org.ofono "$_fril" org.ofono.RadioSettings.SetProperty \
                     string:TechnologyPreference 'variant:string:NR 5G/LTE auto' >/dev/null 2>&1
                 /sbin/atcmd 'AT+SPTESTMODE=131,1' >/dev/null 2>&1
                 ATCMD_NODE=$_fril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
                 sleep 1
                 ATCMD_NODE=$_fril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
-                NR_FAIL=0
-                logi "仅5G连续未注册，已回落自动档保数据"
+                NR_FAIL=0; NR_REGRAB=0
+                logi "仅5G持续未注册，已回落自动档保数据"
             fi
         else
-            NR_FAIL=0
+            NR_FAIL=0; NR_REGRAB=0
         fi
     fi
 
