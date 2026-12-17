@@ -1,8 +1,8 @@
 {
-  "version": "1.5.79",
+  "version": "1.5.82",
   "platform": "",
   "released": "2026-12-17",
-  "note": "解锁快速返回防崩溃",
+  "note": "v1.5.80 附近邻区10秒缓存+手机端邻区表遮挡修复；v1.5.81 锁小区提速与偶发写入失败误报修复；v1.5.82 Web写后旧数据不自动刷新修复",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -12,12 +12,12 @@
     {
       "path": "/webui/app.css",
       "url": "files/app.css",
-      "sha256": "6331367ceb8b930ccf876607f8949fb0fa92dd3b88da403c30047088c5aae7db"
+      "sha256": "a211e657f10f932367d3cf55c3bcd3f0b6ff8521789f4b6c99997acb2c0c43ad"
     },
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "b361146a5ada3891ba51f7f1a3605fd878f66e8493f1510239c26ce3c43297ee"
+      "sha256": "5df9c751b231b0c85713fef4a765bf02310e3355029f96b97adf05b423f6eb26"
     },
     {
       "path": "/sbin/atcmd",
@@ -32,7 +32,7 @@
     {
       "path": "/sbin/atgate",
       "url": "files/atgate",
-      "sha256": "49e1eef9f3e2e7a10844b1d6d7fa89d24fa4a418e7d4c8ebae67ec84686dbc19"
+      "sha256": "c933fdc0577dc2b80c9904a149a65d83ec6dffd6f4681e0cc27bc34f93287288"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -42,7 +42,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "01be7cdcd95f3c642e6d459279e4b655496908bc9828de2156e336361dc31ddf"
+      "sha256": "2632c2b94e204d66162aa40c3c8fef639eb7902eddd7b2541d5e101ed97d7b86"
     },
     {
       "path": "/home/root/fyapp/fyapp",
@@ -57,7 +57,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "88d859cf780b40e21ebfbd505dc2761e6f0d02a4c898d9d5ef9bf2505073593f"
+      "sha256": "72f29b40e887d82b935c6c5498b449c24a39ad4f56aa0d067157c2285b0a8100"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
@@ -137,7 +137,7 @@
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files/ota.sh",
-      "sha256": "9815d0d88d274c514790cb5bb829fcb0cc1bac0d2b51f3cf02079731ce59ee41"
+      "sha256": "858871715e5418521a91abe7059fd6818b7a8469dde60ded2636798be73eea52"
     }
   ]
 }
