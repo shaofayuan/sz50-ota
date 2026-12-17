@@ -1,8 +1,8 @@
 {
-  "version": "1.5.83",
+  "version": "1.5.84",
   "platform": "new",
   "released": "2026-12-17",
-  "note": "v1.5.83 锁小区后页面卡死修复(删COPS=0兜底)+Web紧贴刷新；WiFi6新机适配(ttyd看护/atgate串行/开机同秒拉起)；刷机包权限与netenhance固化",
+  "note": "v1.5.84 仅5G切档取消CFUN/借卡(卡一卡二不再跳、SA正常注册)；新机重启回放用户档位；写操作溯源日志",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "0b8611342fe985473cc488b934b7f925213dc1aa5678201ed1a1e3e537184043"
+      "sha256": "009a398c4e57334faafdda0803d0af336b19bb365fe5d7fbfc4f5f3aa6d696cc"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "36283d75c63793318272ce3edd4248786f966bc5aeffbdbbd2638f1be182194f"
+      "sha256": "90d099db1c4a3ef9dd01d781d57cb69b9961eb94a35fe0aea1b74b7783d298f7"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "f438a2ed458fd6a9fe1f33bbcf9d1adfe5a746343d462dd251b01c6f4b864730"
+      "sha256": "045a00f334ff1e8074ede5faf5c2f77f2ed04dc8ea49022755ffbba10b6ce2e5"
     },
     {
       "path": "/home/root/bin/ttyd",
