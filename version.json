@@ -1,8 +1,8 @@
 {
-  "version": "1.5.83",
+  "version": "1.5.84",
   "platform": "",
   "released": "2026-12-17",
-  "note": "v1.5.83 锁小区后页面卡死修复(删COPS=0兜底)+Web紧贴刷新；WiFi6新机适配(ttyd看护/atgate串行/开机同秒拉起)；刷机包权限与netenhance固化",
+  "note": "v1.5.84 仅5G切档取消CFUN/借卡(卡一卡二不再跳、SA正常注册)；新机重启回放用户档位；写操作溯源日志",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -42,7 +42,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "03bcb7c93aa8e19ac38432043faa58a5f2c1a505069b112b0e600362c9cd7853"
+      "sha256": "54dbe9edb14744637abf01cbbfc23791e0182ff95d0aca9326fcd91922545bd5"
     },
     {
       "path": "/home/root/fyapp/fyapp",
@@ -57,7 +57,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "0b8611342fe985473cc488b934b7f925213dc1aa5678201ed1a1e3e537184043"
+      "sha256": "009a398c4e57334faafdda0803d0af336b19bb365fe5d7fbfc4f5f3aa6d696cc"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
