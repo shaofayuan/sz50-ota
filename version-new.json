@@ -1,8 +1,8 @@
 {
-  "version": "1.5.86",
+  "version": "1.5.87",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.86 卡1仅5G修复同步到老机(WiFi5)：写AT档位<mode>,1+只复位目标槽，避免卡一卡二跳；含v1.5.85新机修复",
+  "note": "v1.5.87 弱NR保护：仅5G连续2分钟未注册自动回落自动档保数据；含v1.5.85/86卡1抢5G与老机适配",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "ef89c1fd880f17e3f5950e32b854f7e7a6d2557ace7628300d54e3d2d94c8674"
+      "sha256": "0b90179f9e6037dde9bc55963cc93d1e4be0594ba6625b7b73ad14fe91c240e7"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "adf4da6e34504b7e3518372eac2dd7499b2d14a2837db96952b3662e927ac402"
+      "sha256": "261fe7fbaf523687145e5293ee28adb2e97d69d5da57d2e0255c42181085dfb9"
     },
     {
       "path": "/home/root/bin/ttyd",
