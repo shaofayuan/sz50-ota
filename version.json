@@ -1,8 +1,8 @@
 {
-  "version": "1.5.88",
+  "version": "1.5.89",
   "platform": "",
   "released": "2026-12-18",
-  "note": "v1.5.88 WiFi6有基站无网自愈：仅5G未注册90s重抢NR(128,1+目标槽复位)、仍失败再90s回落自动档保数据",
+  "note": "v1.5.89 CPU优化：面板空闲时状态采集从5s降到60s(fork降约60%)、hostapd去掉-dd调试日志；不影响面板打开时的实时性",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -57,7 +57,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "a6b0a881e507fd31016a0b706f405598b77d39d4e7032e93e6aacba7f8197558"
+      "sha256": "febe306f56ab84160fc9ee3d35589cdb4f07f7489a666c110534947476bf16cd"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
