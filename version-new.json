@@ -1,8 +1,8 @@
 {
-  "version": "1.5.87",
+  "version": "1.5.88",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.87 弱NR保护：仅5G连续2分钟未注册自动回落自动档保数据；含v1.5.85/86卡1抢5G与老机适配",
+  "note": "v1.5.88 WiFi6有基站无网自愈：仅5G未注册90s重抢NR(128,1+目标槽复位)、仍失败再90s回落自动档保数据",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "0b90179f9e6037dde9bc55963cc93d1e4be0594ba6625b7b73ad14fe91c240e7"
+      "sha256": "a6b0a881e507fd31016a0b706f405598b77d39d4e7032e93e6aacba7f8197558"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "261fe7fbaf523687145e5293ee28adb2e97d69d5da57d2e0255c42181085dfb9"
+      "sha256": "23243ab49fdddf71133124227f0a1fcdf4fa1b591f26c6a4b9624bcd881e2b28"
     },
     {
       "path": "/home/root/bin/ttyd",
