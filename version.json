@@ -1,8 +1,8 @@
 {
-  "version": "1.5.89",
+  "version": "1.5.90",
   "platform": "",
   "released": "2026-12-18",
-  "note": "v1.5.89 CPU优化：面板空闲时状态采集从5s降到60s(fork降约60%)、hostapd去掉-dd调试日志；不影响面板打开时的实时性",
+  "note": "v1.5.90 仅5G语义修正：开机回放5s重试(原90s才生效)、去掉自动回落LTE、保持128,1周期性重抢NR",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -57,7 +57,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "febe306f56ab84160fc9ee3d35589cdb4f07f7489a666c110534947476bf16cd"
+      "sha256": "cf8c3dfc37185c2ed5753c4c8fe8f28a2dd68abbeca206d2a00ca4b6cb49afb2"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
