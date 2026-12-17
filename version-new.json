@@ -1,8 +1,8 @@
 {
-  "version": "1.5.88",
+  "version": "1.5.89",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.88 WiFi6有基站无网自愈：仅5G未注册90s重抢NR(128,1+目标槽复位)、仍失败再90s回落自动档保数据",
+  "note": "v1.5.89 CPU优化：面板空闲时状态采集从5s降到60s(fork降约60%)、hostapd去掉-dd调试日志；不影响面板打开时的实时性",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "a6b0a881e507fd31016a0b706f405598b77d39d4e7032e93e6aacba7f8197558"
+      "sha256": "febe306f56ab84160fc9ee3d35589cdb4f07f7489a666c110534947476bf16cd"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "23243ab49fdddf71133124227f0a1fcdf4fa1b591f26c6a4b9624bcd881e2b28"
+      "sha256": "5155c2f9478f58697729ccf02f5ff92090a727058303f835217dc1945d84a47d"
     },
     {
       "path": "/home/root/bin/ttyd",
