@@ -61,6 +61,34 @@ SIM_TTL=10
 # 写操作后丢弃双卡缓存与网络缓存（这些写操作都会改变网络信息），面板立刻看到新值
 _sim_cache_drop() { rm -f "$SIM_CACHE" "$SIM_STAMP" "$NET_CACHE" "$NET_STAMP" 2>/dev/null; }
 
+# ★ 2026-12-17 写操作后统一失效所有只读快照缓存：SIM/NET/SYS 快照、锁小区列表缓存、
+#   活动槽缓存、小区扫描缓存都在内。否则写完后轮询仍命中旧快照（6~10s TTL），
+#   面板先显示「前一会的数据」，要过一阵或手动刷新才变。
+_all_cache_drop() {
+    rm -f "$SIM_CACHE" "$SIM_STAMP" "$NET_CACHE" "$NET_STAMP" \
+          "$SYS_CACHE" "$SYS_STAMP" /tmp/.devcg_locks.json /tmp/.devcg_actslot \
+          ${CELL_CACHE_PREFIX}_*.json ${CELL_STAMP_PREFIX}_* 2>/dev/null
+}
+
+# ★ 写操作返回后异步重采一次 /tmp/fyapp_state.json（fast 模式，sysfs/conf/客户端段，
+#   不碰 AT 信号段，约 1.5s），让面板下一拍（~1s）就能看到新值，不再等守护 5s/10s
+#   节拍或手动刷新。使用独立临时文件再原子 mv，避免与守护同时写 .tmp 互相覆盖。
+_state_refresh_bg() {
+    setsid sh -c '
+        FYAPP_HOME=${FYAPP_HOME:-/home/root/fyapp}; export FYAPP_HOME
+        . "$FYAPP_HOME/lib/common.sh" 2>/dev/null || exit 0
+        for _m in net state led ledw clients hotspot web cloud task; do
+            [ -f "$FYAPP_LIB/$_m.sh" ] && . "$FYAPP_LIB/$_m.sh"
+        done
+        _sj="/tmp/.devcg_state_refresh.$$"
+        cp -f /tmp/fyapp_state.json "$_sj" 2>/dev/null
+        STATE_JSON="$_sj"
+        state_collect fast >/dev/null 2>&1
+        [ -s "$_sj" ] && mv -f "$_sj" /tmp/fyapp_state.json 2>/dev/null
+        rm -f "$_sj" "$_sj.tmp" "$_sj.lock" 2>/dev/null
+    ' >/dev/null 2>&1 &
+}
+
 # 切卡进行中标记：api_set_sim_switch 要跑约 30s（让位 NR → 切数据卡 → 设自动 + 落定）。
 #   ★ 这期间活动槽/档位是中间态（旧卡刚被压成「仅4G」以让出 NR），而 fyapp 守护进程的
 #     常驻采集器（dev.cgi __collect sim，见下）会周期性调 api_get_sim 重算快照。若把
@@ -2574,10 +2602,105 @@ api_set_netmode() {
 CELL_CACHE_PREFIX=/tmp/.devcg_cells
 CELL_STAMP_PREFIX=/tmp/.devcg_cells_ts
 CELL_TTL=5
+# ★2026-12-17 邻区 10 秒滑动窗口缓存：modem 14,2(LTE 邻区 EX) 异步测量，
+#   单次扫描只吐 0~4 个小区、每轮都在变；原逻辑每次重扫直接覆盖结果，
+#   面板上邻区时有时无、2s 一刷就闪。改为按小区维护「最后见到时间」，
+#   10 秒内见过的所有小区取并集显示（本次新扫到的排前、指标取最新；
+#   本次没扫到但 10s 内见过的保留、清掉 Serving 标记），超过 10s 未见才过期。
+#   文件格式每行: 时间戳<TAB>网络<TAB>ARFCN<TAB>PCI<TAB>JSON
+CELL_WIN_PREFIX=/tmp/.devcg_nbwin
+CELL_WIN=10
 # 带 &fresh=1 时跳过缓存强制重扫（只给「立即刷新」按钮和进页面首次扫描用）。
 # 冷扫描实测 0.25~0.3s、fork 300+ 次（整个 dev.cgi 里最贵的一条路径），
 # 所以周期刷新必须走缓存版，让重扫频率由 CELL_TTL 兜住。
 CELL_FRESH=0
+
+# 邻区 10s 滑动窗口合并：输入本轮 NR/4G JSON 数组（可为 []），输出 10s 内
+# 见过的全部小区并集 JSON（NR/4G 顺序保持），同时原子更新窗口文件。
+# 本次扫到的小区按扫描顺序排前面（保证 _cells_json 首项仍是当前服务小区），
+# 仅在窗口内但本次未扫到的排后面并把 Serving 置 false（避免多个 * / 锁状态误判）。
+_cells_win_merge() {
+    _wslot=$1; _wnow=$2; _wnr=$3; _wlte=$4
+    _win="${CELL_WIN_PREFIX}_${_wslot}"
+    _wout="${_win}.tmp.$$"
+    [ -f "$_win" ] || : > "$_win" 2>/dev/null
+    W_NR="$_wnr" W_LTE="$_wlte" W_NOW="$_wnow" W_IN="$_win" W_OUT="$_wout" W_TTL="$CELL_WIN" awk '
+    function fld(o, k,   r) {
+        if (match(o, "\"" k "\":\"[^\"]*\"")) {
+            r = substr(o, RSTART, RLENGTH)
+            sub(/^[^:]*:"/, "", r); sub(/"$/, "", r)
+            return r
+        }
+        if (match(o, "\"" k "\":[^,}]*")) {
+            r = substr(o, RSTART, RLENGTH)
+            sub(/^[^:]*:/, "", r)
+            return r
+        }
+        return ""
+    }
+    function addarr(arr,   rest, o, key, an) {
+        if (arr == "" || arr == "[]") return
+        rest = arr
+        while (match(rest, /\{[^{}]*\}/)) {
+            o = substr(rest, RSTART, RLENGTH)
+            rest = substr(rest, RSTART + RLENGTH)
+            an = fld(o, "Arfcn")
+            if (an == "") continue
+            # 同一小区标识: 网络+ARFCN+PCI（跨频段/同 PCI 不同 ARFCN 不会误合并）
+            key = fld(o, "Network") "\t" an "\t" fld(o, "Pci")
+            if (!(key in js)) order[++norder] = key
+            js[key] = o
+            ts[key] = now
+            if (!(key in fresh)) { fresh[key] = 1; forder[++nfresh] = key }
+        }
+    }
+    BEGIN {
+        now = ENVIRON["W_NOW"] + 0
+        w = ENVIRON["W_TTL"] + 0
+        win = ENVIRON["W_IN"]
+        wout = ENVIRON["W_OUT"]
+        while ((getline line < win) > 0) {
+            if (line == "") continue
+            m = split(line, a, "\t")
+            if (m < 5) continue
+            if (now - (a[1] + 0) > w) continue
+            key = a[2] "\t" a[3] "\t" a[4]
+            if (key in js) continue
+            ts[key] = a[1] + 0
+            js[key] = a[5]
+            order[++norder] = key
+        }
+        close(win)
+        addarr(ENVIRON["W_NR"])
+        addarr(ENVIRON["W_LTE"])
+        out = ""; n = 0; wout_s = ""
+        for (i = 1; i <= nfresh; i++) {
+            key = forder[i]
+            if (!(key in js)) continue
+            if (n > 0) out = out ","
+            out = out js[key]; n++
+            kp_n = split(key, kp, "\t")
+            wout_s = wout_s sprintf("%s\t%s\t%s\t%s\t%s\n", ts[key], kp[1], kp[2], kp[3], js[key])
+        }
+        for (i = 1; i <= norder; i++) {
+            key = order[i]
+            if (key in fresh) continue
+            if (now - ts[key] > w) continue
+            j = js[key]
+            sub(/"Serving":true/, "\"Serving\":false", j)
+            js[key] = j
+            if (n > 0) out = out ","
+            out = out j; n++
+            kp_n = split(key, kp, "\t")
+            wout_s = wout_s sprintf("%s\t%s\t%s\t%s\t%s\n", ts[key], kp[1], kp[2], kp[3], j)
+        }
+        printf "[%s]", out
+        printf "%s", wout_s > wout
+        close(wout)
+    }' </dev/null
+    [ -f "$_wout" ] && mv -f "$_wout" "$_win" 2>/dev/null
+    return 0
+}
 
 # 输出小区数组 JSON，NR 在前、4G 在后（api_network 用首项判「NR 是否在线」）。
 # 数值都是 0.01 倍：-11168 -> -111.68 dBm
@@ -2600,17 +2723,10 @@ _cells_json() {
         *)       _lte=$(_lte_cells_json "$_slot" 0) ;;
     esac
 
-    case "$_nr"  in ''|'[]') _nr=''  ;; *) _nr=${_nr#\[};  _nr=${_nr%\]}  ;; esac
-    case "$_lte" in ''|'[]') _lte='' ;; *) _lte=${_lte#\[}; _lte=${_lte%\]} ;; esac
-    if [ -n "$_nr" ] && [ -n "$_lte" ]; then
-        _o="[$_nr,$_lte]"
-    elif [ -n "$_nr" ]; then
-        _o="[$_nr]"
-    elif [ -n "$_lte" ]; then
-        _o="[$_lte]"
-    else
-        _o='[]'
-    fi
+    # ★2026-12-17：合并 10s 滑动窗口（最近 10 秒刷新过的小区都保留在列表里），
+    #   不再直接用本轮结果覆盖；新扫到的排前、旧的最多保留 10 秒。
+    _now=$(date +%s)
+    _o=$(_cells_win_merge "$_slot" "$_now" "$_nr" "$_lte")
 
     # ★ 2026-12-15 修「频段经常更新不出来」：AT 偶发失败会采到空 []，
     #   旧逻辑把空结果写缓存并刷新时间戳 → 接下来 TTL 内(5s)全是空，
@@ -2805,7 +2921,7 @@ api_cell_scan() {
     case "$_st" in
         1|5|'') ;;
         *)
-            rm -f ${CELL_CACHE_PREFIX}_*.json ${CELL_STAMP_PREFIX}_* 2>/dev/null
+            rm -f ${CELL_CACHE_PREFIX}_*.json ${CELL_STAMP_PREFIX}_* ${CELL_WIN_PREFIX}_* 2>/dev/null
             _ok "{\"Cells\":[],\"Locks\":$_locks,\"Msg\":\"未注册网络（无 SIM / 无服务），邻区表不可信\"}"
             return 0
             ;;
@@ -2935,29 +3051,33 @@ _serv_cell() {
     esac
 }
 
-# 清空某制式的全部锁定条目：先发 0（清除），再回读，把残留条目用 4 逐条删掉
+# 清空某制式的全部锁定条目：先发 0（清除），再回读，把残留条目用 4 逐条删掉。
+# 结果写入全局 _CLR_Q12 / _CLR_Q16（回读值），解锁可直接复用，不再重复回读。
 _cell_clear() {
-    _s=$1
-    _at_slot "$(_act_slot)" "AT+SPFORCEFRQ=$_s,0" >/dev/null
-    _q=$(_atval_slot "$(_act_slot)" "AT+SPFORCEFRQ=$_s,3" SPFORCEFRQ)
-    _q=${_q#$_s,3}
-    _q=${_q#,}
-    _oifs=$IFS
-    IFS=,
-    set -- $_q
-    IFS=$_oifs
-    while [ $# -ge 2 ]; do
-        _at_slot "$(_act_slot)" "AT+SPFORCEFRQ=$_s,4,$1,$2" >/dev/null
-        shift 2
-    done
+    _clr_r=$1
+    _clr_slot=$(_act_slot)
+    _at_slot "$_clr_slot" "AT+SPFORCEFRQ=$_clr_r,0" >/dev/null
+    _clr_q=$(_atval_slot "$_clr_slot" "AT+SPFORCEFRQ=$_clr_r,3" SPFORCEFRQ)
+    case "$_clr_q" in
+        "$_clr_r,3,"*)
+            _clr_rest=${_clr_q#$_clr_r,3,}
+            _clr_ifs=$IFS
+            IFS=,
+            set -- $_clr_rest
+            IFS=$_clr_ifs
+            while [ $# -ge 2 ]; do
+                _at_slot "$_clr_slot" "AT+SPFORCEFRQ=$_clr_r,4,$1,$2" >/dev/null
+                shift 2
+            done
+            # 删完再回读确认一次
+            _clr_q=$(_atval_slot "$_clr_slot" "AT+SPFORCEFRQ=$_clr_r,3" SPFORCEFRQ)
+            ;;
+    esac
+    if [ "$_clr_r" = "12" ]; then _CLR_Q12=$_clr_q; else _CLR_Q16=$_clr_q; fi
 }
 
 api_cell_lock() {
-    # ★2026-12-17 原子事务：整段 AT 序列持全局锁，守护 COPS=0 无法插队。
-    #   atgate 见 AT_TXN_FD=1 时跳过内部加锁、直接发（复用本进程的 fd 9 锁）。
-    exec 9>/tmp/.sz50_at_global.lock
-    flock -x 9
-    export AT_TXN_FD=1
+    # 参数校验放取锁之前：非法请求不占全局 AT 事务锁。
     _body=$(_read_body)
     _rat=$(_jnum "$_body" rat)
     _type=$(_jnum "$_body" type)
@@ -2977,76 +3097,78 @@ api_cell_lock() {
         _desc="频点 $_arfcn"
     fi
 
-    _sel=$(_cell_sel "$_rat")
-    # 原厂 traffic.cgi 序列：SFUN=5(下线) -> SPFORCEFRQ=<rat>,2,... -> SFUN=4(上线)，发活动槽。
-    # SFUN 设置本身有效（AT+SFUN=5/4 均回 OK；只是 AT+SFUN? 查询不支持，之前误删是错的）。
-    _at_slot "$(_act_slot)" 'AT+SFUN=5' >/dev/null
-    sleep 1
-    _cell_clear 16
-    _cell_clear 12
-    _r=$(_at_slot "$(_act_slot)" "AT+SPFORCEFRQ=$_sel,2,$_arfcn,$_pci_v")
-    _at_slot "$(_act_slot)" 'AT+SFUN=4' >/dev/null
-    # ★2026-12-17：SFUN=4上线后 modem 常停在 CEREG 2,2 不再注册；
-    #   COPS=0 触发重新选网注册，且保留锁列表（CFUN=0→1会清锁，禁用）。
-    _at_slot "$(_act_slot)" 'AT+COPS=0' >/dev/null
-    if ! printf '%s' "$_r" | grep -q 'OK'; then
-        _res 1 "锁定失败：$(printf '%s' "$_r" | tr '\n' ' ')"
-        return 0
-    fi
-    # 先确认真的写进锁列表（这一步只是必要条件，不是成功证据）
-    _q=$(_atval_slot "$(_act_slot)" "AT+SPFORCEFRQ=$_sel,3" SPFORCEFRQ)
-    case "$_q" in
-        *"$_arfcn,$_pci_v"*) ;;
-        *)
-            _res 1 "锁定失败：锁列表未写入（回读 $_sel,3 = ${_q:-空}）"
-            return 0
-            ;;
-    esac
-
-    # ★2026-12-17 性能优化：锁小区原先同步等 4×5s+10s=31s，前端 fetch 超时、
-    #   用户觉得「锁网非常慢」。改为【快速返回】：只等 2s 读一次服务小区，
-    #   命中目标就报锁定成功；否则报「已写入、正在驻留」立即返回。
-    #   后续驻留由 celllock_seek 守护持续重搜，面板轮询会显示最新服务小区。
-    sleep 2
-    _srv=$(_serv_cell "$_rat")
-    _hit=0
-    if [ "$_type" = "1" ]; then
-        [ "$_srv" = "$_arfcn,$_pci_v" ] && _hit=1
-    else
-        case "$_srv" in "$_arfcn,"*) _hit=1 ;; esac
-    fi
-
-    rm -f /tmp/.devcg_locks.json 2>/dev/null
-    if [ "$_hit" = "1" ]; then
-        _res 0 "锁定成功：已驻留在${_desc}（实测服务小区 $_srv）"
-    elif [ -n "$_srv" ]; then
-        _res 0 "已写入锁定：${_desc}（锁列表已确认）。当前驻留 $_srv，正在重选到目标小区，稍后刷新查看。"
-    else
-        _res 0 "已写入锁定：${_desc}（锁列表已确认）。模块正在搜网驻留，celllock_seek 会持续重搜，稍后刷新查看。"
-    fi
-}
-
-api_cell_unlock() {
-    # ★2026-12-17 原子事务（同 api_cell_lock）
+    # 原子事务：整段 AT 序列持全局锁，守护/采集无法插队。
     exec 9>/tmp/.sz50_at_global.lock
     flock -x 9
     export AT_TXN_FD=1
-    _at_slot "$(_act_slot)" 'AT+SFUN=5' >/dev/null
-    sleep 1
+    # ★2026-12-17 锁小区提速（10.5s → ~4s）：
+    #   1) 去掉 SFUN=5 后的 sleep 1、返回前的 sleep 2 + _serv_cell 等待（驻留结果交给面板轮询）；
+    #   2) 锁列表回读改到 SFUN=4 之前（射频下线态回读 ~0.06s、最稳），
+    #      并做 写入→回读 最多两轮确认，彻底避免旧逻辑在 COPS=0 搜网忙时回读
+    #      超时/拿到空串 → 误报「锁列表未写入」，过一会又显示锁上；
+    #   3) 无论写入结果如何都会发 SFUN=4 把射频拉回上线，绝不把设备留在下线态。
+    _slot=$(_act_slot)
+    _sel=$(_cell_sel "$_rat")
+    # 原厂 traffic.cgi 序列：SFUN=5(下线) -> SPFORCEFRQ=<rat>,2,... -> SFUN=4(上线)
+    _at_slot "$_slot" 'AT+SFUN=5' >/dev/null
     _cell_clear 16
     _cell_clear 12
-    _at_slot "$(_act_slot)" 'AT+SFUN=4' >/dev/null
-    sleep 2
-    rm -f /tmp/.devcg_locks.json 2>/dev/null
-    _q=$(_atval_slot "$(_act_slot)" 'AT+SPFORCEFRQ=12,3' SPFORCEFRQ)
-    _q16=$(_atval_slot "$(_act_slot)" 'AT+SPFORCEFRQ=16,3' SPFORCEFRQ)
-    if [ "$_q" != "12,3" ] || [ "$_q16" != "16,3" ]; then
-        _res 0 "已解除（回读 4G:${_q:-无} 5G:${_q16:-无}，基站重选生效需数十秒）"
+    _okw=0; _q=""; _r=""; _tryw=0
+    while [ "$_tryw" -lt 2 ] && [ "$_okw" != 1 ]; do
+        _tryw=$((_tryw + 1))
+        _r=$(_at_slot "$_slot" "AT+SPFORCEFRQ=$_sel,2,$_arfcn,$_pci_v")
+        case "$_r" in
+            *OK*)
+                _tryr=0
+                while [ "$_tryr" -lt 3 ]; do
+                    _tryr=$((_tryr + 1))
+                    _q=$(_atval_slot "$_slot" "AT+SPFORCEFRQ=$_sel,3" SPFORCEFRQ)
+                    case "$_q" in
+                        *"$_arfcn,$_pci_v"*) _okw=1; break ;;
+                    esac
+                done
+                ;;
+        esac
+    done
+    # 射频恢复上线（锁失败也要执行，避免停在 SFUN=5 脱网）
+    _at_slot "$_slot" 'AT+SFUN=4' >/dev/null
+    if [ "$_okw" != 1 ]; then
+        _res 1 "锁定失败：锁列表未写入（回读 $_sel,3 = ${_q:-空}；写入回显：$(printf '%s' "$_r" | tr '\n' ' ')）"
         return 0
     fi
-    # ★2026-12-17：解锁也改快速返回（原来4×5s=20s同步等待，配合事务锁
-    #   易超时被kill，中断在 SFUN=5 半状态导致设备脱网）。清锁+SFUN=4 已完成，
-    #   服务小区恢复由守护/面板轮询体现，API 不再等。
+    # ★ SFUN=4 上线后通常 1~3s 自注册（实测 t+2s 即 CEREG 2,1），不再同步等 COPS=0：
+    #   COPS=0 实测 3.9s~8s（搜网时 dbus 还可能超时），会把接口拖到 8s+，且期间 AT 单槽
+    #   被占住，导致面板邻区轮询跟着卡。改为后台兜底：4s 后仍未注册才补发一次 COPS=0
+    #   （保留锁列表）。子进程必须关掉继承的 fd9 事务锁并清 AT_TXN_FD，避免把全局锁带走。
+    (
+        exec 9>&-
+        unset AT_TXN_FD
+        sleep 4
+        _st=$(_atval_slot "$_slot" 'AT+CEREG?' '+CEREG' | cut -d, -f2 | tr -dc '0-9')
+        [ -n "$_st" ] || _st=$(_atval_slot "$_slot" 'AT+CGREG?' '+CGREG' | cut -d, -f2 | tr -dc '0-9')
+        case "$_st" in 1|5) exit 0 ;; esac
+        _at_slot "$_slot" 'AT+COPS=0' >/dev/null 2>&1
+    ) >/dev/null 2>&1 &
+    rm -f /tmp/.devcg_locks.json 2>/dev/null
+    _res 0 "已写入锁定：${_desc}（锁列表已确认）。模块正在重选驻留，稍后刷新查看"
+}
+
+api_cell_unlock() {
+    # ★2026-12-17 原子事务 + 去等待：去掉 sleep 1/sleep 2 与重复回读，解锁 8.2s → ~3s。
+    exec 9>/tmp/.sz50_at_global.lock
+    flock -x 9
+    export AT_TXN_FD=1
+    _slot=$(_act_slot)
+    _CLR_Q12=""; _CLR_Q16=""
+    _at_slot "$_slot" 'AT+SFUN=5' >/dev/null
+    _cell_clear 16
+    _cell_clear 12
+    _at_slot "$_slot" 'AT+SFUN=4' >/dev/null
+    rm -f /tmp/.devcg_locks.json 2>/dev/null
+    if [ "$_CLR_Q12" != "12,3" ] || [ "$_CLR_Q16" != "16,3" ]; then
+        _res 0 "已解除（回读 4G:${_CLR_Q12:-无} 5G:${_CLR_Q16:-无}，基站重选生效需数十秒）"
+        return 0
+    fi
     _res 0 "已解除小区/频点锁定（锁列表已清空），基站重选需数十秒，稍后刷新查看"
 }
 
@@ -4500,3 +4622,11 @@ case "$QUERY_STRING" in
     *p=api/cloud/report*)        api_cloud_report ;;
     *) _err 404 "未知接口: $(_jesc "$QUERY_STRING")" ;;
 esac
+
+# ★ 2026-12-17：所有写操作（POST，含 WiFi/APN/锁频/锁小区/网络模式/任务/壁纸…）
+#   统一在响应返回后失效服务端读缓存并异步补采状态快照，解决「改完数据 Web 仍是
+#   上一拍旧值、手动刷新才更新」。GET 只读接口不走这里。
+if [ "$CGI_MODE" = 1 ] && [ "$REQUEST_METHOD" = "POST" ]; then
+    _all_cache_drop
+    _state_refresh_bg
+fi
