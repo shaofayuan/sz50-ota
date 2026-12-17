@@ -2051,6 +2051,8 @@ api_get_sim() {
 api_set_sim_switch() {
     _sim_cache_drop
     _body=$(_read_body)
+    # 2026-12-17 写操作溯源：只记真实的切卡/改档请求，便于区分面板点击与设备自发行为
+    echo "$(date '+%F %T') SET_SIM_SWITCH body=$_body remote=$REMOTE_ADDR" >> /home/root/fyapp/log/api_write.log 2>/dev/null
     _slot=$(_jnum "$_body" slot)
     case "$_slot" in 1|2) ;; *) _err 1001 "slot 必须是 1 或 2"; return 0 ;; esac
     # 进入切卡：标记进行中，防止常驻采集器把中间态(仅4G)写进双卡快照(见 SWITCH_LOCK 说明)
@@ -2361,73 +2363,21 @@ _api_netmode_at() {
     # 记住用户选择（与 dbus 路径同口径：modem NV 不跨重启保留档位，落 conf 供回放/回显）
     _conf_set netmode_pref "$_aname"
     _conf_set netmode_ril "$(_ril_of "$_aslot")"
-    # ★ 2026-12-14 修「仅5G搜网慢/搜不到」：照搬原厂 v510_startup_shell.sh 的完整序列。
-    #   原厂：写 SPTESTMODE → sleep 8 → CFUN=0 → CFUN=1 → 回读补发。
-    #   我们原来只写 SPTESTMODE + 读回比对，缺 CFUN 复位 → modem 不重新选网，
-    #   仅5G SA 时 CEREG 一直 2,0（实测 60s 完全不搜网）。补上复位才能触发 SA 搜网。
-    #   全程丢后台，接口立即返回，前端 20s 后回读校正。
+    # ★ 2026-12-17 修「仅5G切档导致卡一卡二跳」：
+    #   旧序列在让位槽和目标槽都做 CFUN=0/1，并把数据卡临时借到对面再切回 ——
+    #   ofono 实测 radio self-powered off! + SIM 重新枚举(46013)，面板活动卡来回跳；
+    #   CFUN 复位本身还打断 SA 搜网。现在取消所有 CFUN / 数据卡借用 / 对另一槽的操作，
+    #   只做轻量落定：读回档位不一致就补写，两张 SIM 全程不重新枚举。
     _nmpair="$_n1,$_n2"
-    _tril=$(_ril_of "$_aslot")   # 父shell算好，下面脚本文本里$_tril会展开成具体路径
     setsid sh -c "
-        # ★ 2026-12-15 修「切网模后第二张卡识别不出来」：
-        #   写让位档位(给非数据槽设3/1)会让那个槽的 SIM 去枚举(Present=false)，
-        #   且不自动恢复(实测60s仍false)。必须对该槽单独 CFUN=0/1 才能拉回(3s恢复)。
-        #   现有 CFUN 复位只作用于数据卡(atcmd默认跟随数据卡)，从不碰对面槽 → 丢卡。
-        #   这里在落定前先复位对面槽恢复其 SIM，再走数据槽复位触发搜网。
-        ATCMD_NODE=$(_ril_of $((3 - _aslot))) /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
-        sleep 1
-        ATCMD_NODE=$(_ril_of $((3 - _aslot))) /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
-        sleep 2
-        # ① 档位落定：读→比→重设，最多 5 次 × 5s
         _i=0
-        while [ \$_i -lt 5 ]; do
-            sleep 5
+        while [ \$_i -lt 4 ]; do
+            sleep 2
             _v=\$(/sbin/atcmd 'AT+SPTESTMODE?' 2>/dev/null | sed -n 's/^+SPTESTMODE: *//p' | tr -d '\r')
             _f=\$(printf '%s' \"\$_v\" | cut -d, -f1,2 | tr -d ' ')
             [ \"\$_f\" = '$_nmpair' ] && break
             /sbin/atcmd 'AT+SPTESTMODE=$_nmpair' >/dev/null 2>&1
             _i=\$((_i + 1))
-        done
-        # ② 条件兜底复位：实测写入档位后 4s 就能注册 SA，盲目 CFUN 反而打断注册、
-        #   造成 20s 断网 + SIM 瞬态丢失。等 12s，已注册(stat=1)就跳过复位；
-        #   没注册才做 CFUN 触发重新选网（照搬原厂序列）。
-        sleep 12
-        _reg=\$(/sbin/atcmd 'AT+CEREG?' 2>/dev/null | sed -n 's/^+CEREG: *//p' | tr -d '
-')
-        case \"\$_reg\" in
-            *,1,*) ;;
-            *)
-        # ★ 显式 ATCMD_NODE=目标槽——裸atcmd(跟随数据卡)的CFUN会让SIM去枚举，
-        #   显式指定节点则不会(实测)。目标槽ril在父shell展开为具体值。
-        ATCMD_NODE=$_tril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
-        sleep 1
-        ATCMD_NODE=$_tril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
-        # CFUN=1 可能被 ofono InProgress 拒掉，回读补发（原厂同款）
-        _ni=0
-        while [ \$_ni -lt 3 ]; do
-            sleep 4
-            _nc=\$(ATCMD_NODE=$_tril /sbin/atcmd 'AT+CFUN?' 2>/dev/null)
-            case \"\$_nc\" in
-                *': 1'*) break ;;
-                *) ATCMD_NODE=$_tril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1 ;;
-            esac
-            _ni=\$((_ni + 1))
-        done
-            ;;
-        esac
-        # ③ CFUN 复位会让 ofono 把数据卡改判到另一槽（已知坑）——纠正回目标槽，
-        #   否则 SA 档位写在目标槽、数据卡却跑到对面槽，就停在无 SA 的槽搜不到网。
-        _dc=\$(dbus-send --system --print-reply --reply-timeout=8000 --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null | sed -n 's/^[[:space:]]*object path \"\(.*\)\"\$/\1/p' | sed -n '1p')
-        [ -n \"\$_dc\" ] && [ \"\$_dc\" != '$(_ril_of "$_aslot")' ] && dbus-send --system --print-reply --reply-timeout=8000 --dest=org.ofono / org.ofono.Manager.SetDataCard objpath:$(_ril_of "$_aslot") >/dev/null 2>&1
-        # ④ CFUN 复位会把档位冲回默认，复位后再写一次目标档位并落定
-        _j=0
-        while [ \$_j -lt 3 ]; do
-            /sbin/atcmd 'AT+SPTESTMODE=$_nmpair' >/dev/null 2>&1
-            sleep 2
-            _v=\$(/sbin/atcmd 'AT+SPTESTMODE?' 2>/dev/null | sed -n 's/^+SPTESTMODE: *//p' | tr -d '\\r')
-            _f=\$(printf '%s' \"\$_v\" | cut -d, -f1,2 | tr -d ' ')
-            [ \"\$_f\" = '$_nmpair' ] && break
-            _j=\$((_j + 1))
         done
     " >/dev/null 2>&1 &
     # 把写入的档位一起返回，前端拿到就能立刻把选中的按钮画上，不必等回读
@@ -2438,6 +2388,8 @@ _api_netmode_at() {
 api_set_netmode() {
     _sim_cache_drop
     _body=$(_read_body)
+    # 2026-12-17 写操作溯源：只记真实的切卡/改档请求，便于区分面板点击与设备自发行为
+    echo "$(date '+%F %T') SET_NETMODE body=$_body remote=$REMOTE_ADDR" >> /home/root/fyapp/log/api_write.log 2>/dev/null
     _slot=$(_jnum "$_body" slot)
     _mode=$(_jnum "$_body" mode)
     case "$_slot" in 1|2) ;; *) _err 1001 "slot 必须是 1 或 2"; return 0 ;; esac
