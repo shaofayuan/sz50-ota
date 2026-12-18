@@ -63,29 +63,79 @@ _get_reg_plmn() {
     printf '%s%s' "$_gp_mcc" "$_gp_mnc"
 }
 
+# ★ 2026-12-18 通用期望 PLMN 推导（四家运营商通用，与老机 net.sh 同逻辑）
+_expected_plmn() {
+    _ep_ril=${1:-/ril_0}
+    _ep_sim=$(dbus-send --system --print-reply --dest=org.ofono "$_ep_ril" org.ofono.SimManager.GetProperties 2>/dev/null)
+    _ep_mcc=$(printf '%s\n' "$_ep_sim" | sed -n '/string "MobileCountryCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _ep_mnc=$(printf '%s\n' "$_ep_sim" | sed -n '/string "MobileNetworkCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    case "$_ep_mcc" in ''|*[!0-9]*) printf '%s' "${_ep_mcc}${_ep_mnc}"; return 0 ;; esac
+    _ep_ops=$(dbus-send --system --print-reply --dest=org.ofono "$_ep_ril" org.ofono.NetworkRegistration.GetOperators 2>/dev/null)
+    _ep_exact=""; _ep_avail=""; _ep_cur=""
+    _ep_lines=$(printf '%s\n' "$_ep_ops" | awk '
+        /object path .*operator\/[0-9]+/ {
+            if (plmn != "") print plmn, st
+            p=$0; sub(/^.*operator\//,"",p); gsub(/[^0-9]/,"",p); plmn=p; st=""
+        }
+        /string "Status"/ { getline; s=$0; gsub(/[^a-z]/,"",s); st=s }
+        END { if (plmn != "") print plmn, st }
+    ')
+    while read p s; do
+        mcc=$(printf '%s' "$p" | cut -c1-3)
+        mnc=$(printf '%s' "$p" | cut -c4-)
+        [ "$mcc" = "$_ep_mcc" ] || continue
+        if [ "$mnc" = "$_ep_mnc" ] && [ -z "$_ep_exact" ]; then _ep_exact=$p; fi
+        if [ "$s" = "available" ] && [ -z "$_ep_avail" ]; then _ep_avail=$p; fi
+        if [ "$s" = "current" ] && [ -z "$_ep_cur" ]; then _ep_cur=$p; fi
+    done <<EOF
+$_ep_lines
+EOF
+    if [ -n "$_ep_exact" ]; then printf '%s' "$_ep_exact"
+    elif [ -n "$_ep_avail" ]; then printf '%s' "$_ep_avail"
+    elif [ -n "$_ep_cur" ]; then printf '%s' "$_ep_cur"
+    else printf '%s%s' "$_ep_mcc" "$_ep_mnc"
+    fi
+}
+
+# ★ 2026-12-18 SIM 丢失自愈：AT+CCID 能读到卡但 ofono Present=false 时，
+#   只对该槽单独 CFUN=0/1，不碰数据卡、不借卡，避免卡一卡二跳。
+SIM_PRESENT_MARK=/tmp/.sim_present_ts
+sim_present_ensure() {
+    _now=$(date +%s 2>/dev/null)
+    _last=$(cat "$SIM_PRESENT_MARK" 2>/dev/null)
+    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+    [ $((_now - _last)) -ge 30 ] 2>/dev/null || return 0
+    echo "$_now" > "$SIM_PRESENT_MARK" 2>/dev/null
+    for _ril in /ril_0 /ril_1; do
+        _present=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.SimManager.GetProperties 2>/dev/null \
+                   | sed -n '/string "Present"/{n;s/.*variant *boolean *\(.*\)/\1/p;}')
+        [ "$_present" = "true" ] && continue
+        _ccid=$(ATCMD_NODE=$_ril /sbin/atcmd 'AT+CCID' 2>/dev/null | sed -n 's/^+CCID: *"\(.*\)".*/\1/p')
+        [ -n "$_ccid" ] || continue
+        ATCMD_NODE=$_ril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
+        sleep 1
+        ATCMD_NODE=$_ril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+        logi "SIM丢失自愈: $_ril CCID=$_ccid 已单独CFUN复位"
+    done
+}
+
 # ★ 2026-12-18 根因校验（全档位）：RIL 可能驻留 n78 的 46011 电信/46001 联通 NR，
 #   而 SIM 是移动卡 → emergency/test PLMN 950D00。每 30s 校验当前注册 PLMN，
 #   与「SIM 应有 PLMN」不一致就按当前档位强制注册回正确 PLMN（仅5G用 NR，其余用 LTE）。
 #   非仅5G档纠正后恢复自动选网；仅5G档保持手动 NR 防止 RIL 再跳。
 _check_plmn() {
     _cp_pref=$(conf_get netmode_pref 2>/dev/null)
-    _cp_want=$(conf_get plmn_nr 2>/dev/null)
     _cp_ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
               | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
     case "$_cp_ril" in /ril_0|/ril_1) ;; *) _cp_ril=/ril_0 ;; esac
+    _cp_want=$(_expected_plmn "$_cp_ril")
     _cp_props=$(dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" org.ofono.NetworkRegistration.GetProperties 2>/dev/null)
     _cp_status=$(printf '%s\n' "$_cp_props" | sed -n '/string "Status"/{n;s/.*string "\(.*\)".*/\1/p;}')
     _cp_mode=$(printf '%s\n' "$_cp_props" | sed -n '/string "Mode"/{n;s/.*string "\(.*\)".*/\1/p;}')
     _cp_mcc=$(printf '%s\n' "$_cp_props" | sed -n '/string "MobileCountryCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
     _cp_mnc=$(printf '%s\n' "$_cp_props" | sed -n '/string "MobileNetworkCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
     _cp_cur="$_cp_mcc$_cp_mnc"
-    # 尚无基准 PLMN：只在 auto 且正常注册时记录一次，避免把错误 PLMN 固化成基准
-    if [ -z "$_cp_want" ]; then
-        if [ "$_cp_status" = "registered" ] && [ "$_cp_mode" = "auto" ] && [ -n "$_cp_cur" ]; then
-            conf_set plmn_nr "$_cp_cur" 2>/dev/null
-        fi
-        return 0
-    fi
+    [ -n "$_cp_want" ] || return 0
     if [ "$_cp_pref" = "NR 5G only" ]; then
         _cp_tech=NR
     else
@@ -368,6 +418,7 @@ while true; do
     # 实测原逻辑要 ~90s 才把「仅5G」回放下去，这段窗口机器实际跑在默认自动档。
     if [ "$NETMODE_OK" = "0" ] || [ $((_tick % 6)) -eq 0 ]; then
         _netmode_restore >/dev/null 2>&1 && NETMODE_OK=1
+        sim_present_ensure
         _check_plmn
         # ★ 2026-12-18「仅5G」语义保持：绝不自动回落 LTE。
         #   SA-only 且 CEREG 非 1/5 时，只周期性重发 128,1 + 只复位目标槽重新抢 NR；
