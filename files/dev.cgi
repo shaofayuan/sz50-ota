@@ -2376,6 +2376,10 @@ _api_netmode_at() {
     _tril=$(_ril_of "$_aslot")
     _need_nr=0
     case "$_amode" in 128|131|134|900) _need_nr=1 ;; esac
+    # 切档前抓当前已注册 PLMN（auto/LTE 态），供仅5G复位后强制注册 NR
+    _plmn128=$(_get_reg_plmn "$_tril")
+    echo "$(date '+%F %T') PLMN_CAPTURE ril=$_tril val=[$_plmn128]" >> /home/root/fyapp/log/api_write.log 2>/dev/null
+    [ -n "$_plmn128" ] && _conf_set plmn_nr "$_plmn128"
     setsid sh -c "
         if [ '$_need_nr' = '1' ]; then
             sleep 2
@@ -2392,6 +2396,18 @@ _api_netmode_at() {
             /sbin/atcmd 'AT+SPTESTMODE=$_nmpair' >/dev/null 2>&1
             _i=\$((_i + 1))
         done
+        if [ '$_amode' = '128' ] && [ -n '$_plmn128' ]; then
+            # 等注册起来后再强制原 PLMN 的 NR，避免 RIL 跳到 n78 电信/联通
+            _j=0
+            while [ \$_j -lt 10 ]; do
+                _cst=\$(/sbin/atcmd 'AT+CEREG?' 2>/dev/null | sed -n 's/^+CEREG: *//p' | cut -d, -f2 | tr -dc '0-9')
+                case \"\$_cst\" in 1|5) break ;; esac
+                sleep 3
+                _j=\$((_j + 1))
+            done
+            dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono '$_tril' \
+                org.ofono.NetworkRegistration.RegisterManually string:'$_plmn128' variant:string:NR >/dev/null 2>&1
+        fi
     " >/dev/null 2>&1 &
     # 把写入的档位一起返回，前端拿到就能立刻把选中的按钮画上，不必等回读
     _nm="卡槽 $_aslot 已设为 $(_netmode_name "$_amode")（正在重新选网，通常几秒内恢复上网）"
@@ -2569,6 +2585,9 @@ api_set_netmode() {
                     ATCMD_NODE=$_tril1 /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
                     sleep 1
                     ATCMD_NODE=$_tril1 /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+                    # 退出「仅5G」时恢复自动选网（清掉手动 PLMN 注册）
+                    dbus-send --system --print-reply --dest=org.ofono '$_tril1' \
+                        org.ofono.NetworkRegistration.Register >/dev/null 2>&1
                 " >/dev/null 2>&1 &
                 ;;
         esac
