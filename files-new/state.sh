@@ -46,6 +46,34 @@ _atcmd() {
 _at_node() {
     _n=$1
     shift
+    # ★ 2026-12-18 AT 通道优化：CSQ/CEREG 这类高频只读查询先读 atcollect 快照，
+    #   命中就不碰串口（面板高速轮询会和 RIL 抢唯一 AT 槽）。
+    #   与 variant/wifi6new 的 state.sh 保持同一实现，避免两平台分叉。
+    case "$*" in
+        'AT+CSQ'|'AT+CEREG?'|'AT+CREG?')
+            _st=$(cat "/tmp/.at_snap_sig.ts" 2>/dev/null)
+            case "$_st" in
+                ''|*[!0-9]*) ;;
+                *)
+                    # 必须校验槽位：快照只跟随当前数据卡采集，
+                    # 若 _n 是另一张卡，返回它的值会把两卡信号错标。
+                    _sn=$(sed -n 's/.*"node":"\([^"]*\)".*/\1/p' /tmp/.at_snap_sig.json 2>/dev/null)
+                    if [ "$_sn" = "$_n" ] && [ $(( $(date +%s) - _st )) -le 6 ]; then
+                        case "$*" in
+                            'AT+CSQ')    _sh=$(sed -n 's/.*"Csq":\([0-9]*\).*/\1/p' /tmp/.at_snap_sig.json 2>/dev/null)
+                                         [ -n "$_sh" ] && { printf '+CSQ: %s,99\nOK\n' "$_sh"; return 0; } ;;
+                            'AT+CEREG?') _sh=$(sed -n 's/.*"Cereg":"//p' /tmp/.at_snap_sig.json 2>/dev/null | sed 's/","Creg.*//')
+                                         _sh=$(printf '%s' "$_sh" | sed 's/\\"/"/g')
+                                         [ -n "$_sh" ] && { printf '+CEREG: %s\nOK\n' "$_sh"; return 0; } ;;
+                            'AT+CREG?')  _sh=$(sed -n 's/.*"Creg":"//p' /tmp/.at_snap_sig.json 2>/dev/null | sed 's/","st.*//')
+                                         _sh=$(printf '%s' "$_sh" | sed 's/\\"/"/g')
+                                         [ -n "$_sh" ] && { printf '+CREG: %s\nOK\n' "$_sh"; return 0; } ;;
+                        esac
+                    fi
+                    ;;
+            esac
+            ;;
+    esac
     _o=/tmp/.fyapp_at.$$
     dbus-send --system --print-reply --reply-timeout=4000 --dest=org.ofono "$_n" \
         org.ofono.Modem.SendAtcmd string:"$*" > "$_o" 2>&1 &
