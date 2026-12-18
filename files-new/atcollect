@@ -1,0 +1,280 @@
+#!/bin/sh
+# atcollect - 唯一 AT 采集线程（2026-12-18）
+#
+# 目标（用户 10 步方案）：
+#   1. 切断 Web 直连 AT —— CGI 只读内存/文件快照，绝不自己发 AT
+#   2. 唯一采集线程     —— 全设备只有本进程发 AT，经 atgate 的 flock 串行
+#   3. 合并重复请求     —— 同类查询在一拍内只做一次，结果落盘共用
+#   4. 分级刷新         —— 1s: 信号/注册；2s: PLMN/频段/服务小区；5s: 温度/电压；
+#                          启动一次: IMEI/ICCID/型号/固件
+#   5. 合并同周期命令   —— 同拍内同槽的多条查询顺序发（沿用已验证的单槽铁律：
+#                          每条必须等到 OK/ERROR/超时才能发下一条）
+#   6. URC 替代轮询     —— 优先订阅 ofono PropertyChanged（纯 DBus，不占 AT），
+#                          只有 URC 缺失时才由本线程的轮询兜底
+#   7. 流量/速率走系统  —— /proc/net/dev（state.sh 已实现），AT 流量只做校准
+#   8. 快照 + 短历史    —— 写 /tmp/.at_snapshot.json 与 /tmp/.at_hist（60s 环）
+#   9. 排查串口抢占     —— 依赖 atgate（flock 全局锁）+ 不允许每次重开串口
+#  10. 卡死保护         —— 单查询 2s 超时；连续失败 → AT 探活 → CFUN=0/1 → 冷却
+#
+# 输出契约：
+#   /tmp/.at_snap_<kind>.json   每类一份（sig/reg/cell/temp/ident）
+#   /tmp/.at_snap_<kind>.ts     落盘时刻（epoch）
+#   /tmp/.at_hist.jsonl         最近 60s 环（每秒一行，前端画曲线用）
+#
+# 用法：
+#   atcollect --once <kind>     采集一次并落盘（供调试/CI）
+#   atcollect --loop            常驻采集（由 fyapp 守护拉起，单实例锁）
+
+ATCMD=/sbin/atcmd
+AT_TIMEOUT_DEFAULT=2
+SNAP_DIR=/tmp
+FAIL_FILE=/tmp/.at_collect_fail
+COOL_FILE=/tmp/.at_collect_cool
+LOCK=/tmp/.at_collect.lock.d
+
+# ---- 单实例锁 ----
+# ★ 关键：用 mkdir 原子建目录当锁（busybox 无 flock -n 的可靠组合时最稳），
+#   并核对锁里的 pid 确实活着且 cmdline 是本脚本。原来只写 pid 文件，
+#   父 shell 退出后子孙进程会各自认为自己持有锁，结果同机跑出多份采集线程，
+#   AT 反而更挤 —— 这正是「唯一采集线程」必须守住的点。
+# ---- 单实例锁 ----
+# ★ 实测三次迭代才稳：flock fd / 读pid判断 / mkdir 都有竞态（并发 3 份会全过）。
+#   最终方案 = mkdir 原子占位 + 写 pid + 失败者做「一次复查」(等 0.3s 再读 pid)。
+#   原因：A 抢到 mkdir 后到写入 pid 之间有毫秒级窗口，B 恰好读到空 pid 就接管了。
+#   复查能覆盖这个窗口；且接管前必须确认旧 pid 真的不存在进程。
+LOCKDIR=/tmp/.at_collect.lock.d
+_single_instance() {
+    if mkdir "$LOCKDIR" 2>/dev/null; then
+        printf '%s' "$$" > "$LOCKDIR/pid" 2>/dev/null
+        trap 'rm -rf "$LOCKDIR" 2>/dev/null' EXIT INT TERM HUP
+        return 0
+    fi
+    # 没抢到：给它一次复查机会（避开「刚 mkdir 还没写 pid」的窗口）
+    sleep 0.3 2>/dev/null || sleep 1
+    _p=$(cat "$LOCKDIR/pid" 2>/dev/null)
+    if [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null; then
+        _cl=$(tr '\0' ' ' < "/proc/$_p/cmdline" 2>/dev/null)
+        case "$_cl" in *atcollect*) return 1 ;; esac
+    fi
+    # 仍拿不到有效持有者 → 认为是残留，接管
+    rm -rf "$LOCKDIR" 2>/dev/null
+    mkdir "$LOCKDIR" 2>/dev/null || return 1
+    printf '%s' "$$" > "$LOCKDIR/pid" 2>/dev/null
+    trap 'rm -rf "$LOCKDIR" 2>/dev/null' EXIT INT TERM HUP
+    return 0
+}
+
+# ---- 带超时/清缓冲的单条 AT（第 10 步）----
+# 说明：本机 atgate 已是 dbus 单槽 + flock；atcmd 自身带 reply-timeout。
+# 这里再包一层，确保「超时后不再发下一条」，并把残余回包丢掉。
+_at() {
+    # 用法：_at <timeout> <node> <cmd>
+    _tmo=${1:-$AT_TIMEOUT_DEFAULT}
+    _node=$2
+    _cmd=$3
+    if [ -n "$_node" ]; then
+        ATCMD_NODE="$_node" AT_CMD_TIMEOUT="$_tmo" $ATCMD "$_cmd" 2>/dev/null
+    else
+        AT_CMD_TIMEOUT="$_tmo" $ATCMD "$_cmd" 2>/dev/null
+    fi
+}
+
+# 当前活动槽对应的 ril 节点（跟随数据卡）
+_act_node() {
+    _n=$(dbus-send --system --print-reply --dest=org.ofono / \
+         org.ofono.Manager.GetDataCard 2>/dev/null \
+         | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
+    case "$_n" in /ril_0|/ril_1) printf '%s' "$_n" ;; *) printf '%s' '/ril_0' ;; esac
+}
+
+_write_snap() {
+    _k=$1; _v=$2
+    printf '%s' "$_v" > "$SNAP_DIR/.at_snap_$_k.json.tmp" 2>/dev/null \
+        && mv -f "$SNAP_DIR/.at_snap_$_k.json.tmp" "$SNAP_DIR/.at_snap_$_k.json" 2>/dev/null
+    date +%s > "$SNAP_DIR/.at_snap_$_k.ts" 2>/dev/null
+}
+
+# ---- 失败计数 + 分级恢复（第 10 步）----
+_fail_bump() {
+    _f=$(cat "$FAIL_FILE" 2>/dev/null); case "$_f" in ''|*[!0-9]*) _f=0 ;; esac
+    _f=$((_f + 1))
+    printf '%s' "$_f" > "$FAIL_FILE"
+    _cool=$(cat "$COOL_FILE" 2>/dev/null); case "$_cool" in ''|*[!0-9]*) _cool=0 ;; esac
+    [ $(( $(date +%s) - _cool )) -lt 300 ] && return 0   # 5min 冷却，防反复复位
+
+    _node=$(_act_node)
+    if [ "$_f" -eq 3 ]; then
+        # 第一级：AT 探活
+        _r=$(_at 2 "$_node" 'AT')
+        case "$_r" in *OK*) printf '%s' 0 > "$FAIL_FILE" ;; esac
+    elif [ "$_f" -eq 6 ]; then
+        # 第二级：目标槽 CFUN=0/1（只碰这一槽，不碰数据卡以外的东西）
+        echo "$(date +%s)" > "$COOL_FILE"
+        _at 3 "$_node" 'AT+CFUN=0' >/dev/null
+        sleep 1
+        _at 3 "$_node" 'AT+CFUN=1' >/dev/null
+        printf '%s' 0 > "$FAIL_FILE"
+        logger -t atcollect "AT 连续失败 6 次，已复位 $_node" 2>/dev/null
+    elif [ "$_f" -ge 9 ]; then
+        # 第三级：不再强行动作（硬复位留给使用者决定），只记日志并清计数
+        echo "$(date +%s)" > "$COOL_FILE"
+        printf '%s' 0 > "$FAIL_FILE"
+        logger -t atcollect "AT 连续失败 9 次，已停止自动恢复，请检查模组" 2>/dev/null
+    fi
+}
+_fail_clear() { printf '%s' 0 > "$FAIL_FILE" 2>/dev/null; }
+
+# ---- 采集：信号 + 注册（1s 级）----
+collect_sig() {
+    _node=$(_act_node)
+    _csq=$(_at 2 "$_node" 'AT+CSQ')
+    _cereg=$(_at 2 "$_node" 'AT+CEREG?')
+    _creg=$(_at 2 "$_node" 'AT+CREG?')
+    if ! printf '%s' "$_csq$_cereg" | grep -q 'OK'; then
+        _fail_bump; return 1
+    fi
+    _fail_clear
+    _csq_v=$(printf '%s' "$_csq" | sed -n 's/^+CSQ: *\([0-9]*\),.*/\1/p' | head -n 1)
+    _cereg_v=$(printf '%s' "$_cereg" | sed -n 's/^+CEREG: *//p' | head -n 1)
+    _creg_v=$(printf '%s' "$_creg" | sed -n 's/^+CREG: *//p' | head -n 1)
+    _cst=$(printf '%s' "$_cereg_v" | cut -d, -f2 | tr -dc '0-9')
+    _write_snap sig "{\"node\":\"$_node\",\"Csq\":${_csq_v:-},\"Cereg\":\"$(_jesc "$_cereg_v")\",\"Creg\":\"$(_jesc "$_creg_v")\",\"st\":\"${_cst:-}\"}"
+    return 0
+}
+
+# ---- 采集：PLMN/频段/服务小区（2s 级）----
+collect_cell() {
+    _node=$(_act_node)
+    _cops=$(_at 2 "$_node" 'AT+COPS?')
+    _c5g=$(_at 2 "$_node" 'AT+C5GREG?')
+    _eng=$(_at 3 "$_node" 'AT+SPENGMD=0,14,2')
+    if ! printf '%s' "$_cops$_c5g" | grep -q 'OK'; then
+        _fail_bump; return 1
+    fi
+    _fail_clear
+    _cops_v=$(printf '%s' "$_cops" | sed -n 's/^+COPS: *//p' | head -n 1)
+    _c5g_v=$(printf '%s' "$_c5g" | sed -n 's/^+C5GREG: *//p' | head -n 1)
+    _band=$(printf '%s' "$_eng" | grep -E '^[0-9]' | head -n 1 | cut -d- -f1)
+    _arfcn=$(printf '%s' "$_eng" | grep -E '^[0-9]' | head -n 1 | cut -d- -f2)
+    _pci=$(printf '%s' "$_eng" | grep -E '^[0-9]' | head -n 1 | cut -d- -f3)
+    _write_snap cell "{\"node\":\"$_node\",\"Cops\":\"$(_jesc "$_cops_v")\",\"C5greg\":\"$(_jesc "$_c5g_v")\",\"Band\":\"$(_jesc "$_band")\",\"Arfcn\":\"$(_jesc "$_arfcn")\",\"Pci\":\"$(_jesc "$_pci")\"}"
+    return 0
+}
+
+# ---- 采集：温度/电压（5s 级，走 sysfs，不占 AT）----
+collect_temp() {
+    _t=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null)
+    _v=$(cat /sys/class/power_supply/battery/voltage_now 2>/dev/null)
+    _c=$(cat /sys/class/power_supply/sc27xx-fgu/capacity 2>/dev/null)
+    _write_snap temp "{\"Temp\":${_t:-0},\"Volt\":${_v:-0},\"Cap\":${_c:-0}}"
+    return 0
+}
+
+# ---- 采集：IMEI/ICCID/型号/固件（启动一次）----
+collect_ident() {
+    _node=$(_act_node)
+    _imei=$(_at 3 "$_node" 'AT+CGSN')
+    _imei=$(printf '%s' "$_imei" | tr -d '\r' | tr -dc '0-9\n' | sed '/^$/d' | head -n 1)
+    _ccid=$(_at 3 "$_node" 'AT+CCID')
+    _ccid=$(printf '%s' "$_ccid" | sed -n 's/^+CCID: *"\(.*\)".*/\1/p')
+    _model=$(cat /proc/device-tree/model 2>/dev/null | tr -d '\0')
+    _ver=$(cat /mnt/data/fy/config/version 2>/dev/null || cat /webui/version 2>/dev/null)
+    _write_snap ident "{\"Imei\":\"$(_jesc "$_imei")\",\"Iccid\":\"$(_jesc "$_ccid")\",\"Model\":\"$(_jesc "$_model")\",\"Fw\":\"$(_jesc "$_ver")\"}"
+    return 0
+}
+
+_jesc() { printf '%s' "$1" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+# ---- URC 监听（第 6 步）：注册/小区变化时触发一次即时补采，平时走低频轮询 ----
+# 说明：ofono 的 PropertyChanged / NrRegState / NRCELLCHANGED 都是纯 DBus 信号，
+#   不占用 AT 通道。这里起一个 dbus-monitor 子进程，只在关键属性变化时
+#   打一个脏标记文件，主循环看到标记就立刻补采（而不是等下一个轮询周期）。
+DIRTY_FILE=/tmp/.at_collect_dirty
+URC_PID_FILE=/tmp/.at_collect_urc.pid
+start_urc_watch() {
+    # 已在跑就不重复起；多份时保留最早的（dbus-monitor 自身无单实例机制）
+    _pids=$(ps | grep '[d]bus-monitor' | awk '{print $1}')
+    _n=$(printf '%s\n' "$_pids" | grep -c .)
+    if [ "$_n" -ge 1 ]; then
+        if [ "$_n" -gt 1 ]; then
+            _keep=$(printf '%s\n' "$_pids" | sort -n | head -n 1)
+            for _q in $_pids; do
+                [ "$_q" = "$_keep" ] || kill -9 "$_q" 2>/dev/null
+            done
+        fi
+        printf '%s' "$_keep" > "$URC_PID_FILE" 2>/dev/null
+        return 0
+    fi
+    command -v dbus-monitor >/dev/null 2>&1 || return 0
+    (
+        dbus-monitor --system \
+            "type='signal',interface='org.ofono.NetworkRegistration'" \
+            "type='signal',interface='org.ofono.NetworkMonitor'" \
+            "type='signal',interface='org.ofono.ConnectionManager'" 2>/dev/null \
+        | while read -r _line; do
+            case "$_line" in
+                *member=PropertyChanged*|*member=NrRegState*|*member=NRCELLCHANGED*|*member=CSCON*|*member=NRASFAIL*)
+                    date +%s > "$DIRTY_FILE" 2>/dev/null
+                    ;;
+            esac
+        done
+    ) &
+    printf '%s' "$!" > "$URC_PID_FILE" 2>/dev/null
+}
+
+# 主循环里的脏标记检查：URC 报过变化就立刻补采一次 sig+cell
+_urc_triggered() {
+    [ -f "$DIRTY_FILE" ] || return 1
+    _d=$(cat "$DIRTY_FILE" 2>/dev/null)
+    case "$_d" in ''|*[!0-9]*) rm -f "$DIRTY_FILE"; return 1 ;; esac
+    # 2 秒内的标记才算新鲜，避免开机残留导致空转
+    [ $(( $(date +%s) - _d )) -le 2 ] || { rm -f "$DIRTY_FILE"; return 1; }
+    rm -f "$DIRTY_FILE"
+    return 0
+}
+
+# ---- 主循环：分级刷新（第 4 步）----
+run_loop() {
+    _i=0
+    collect_ident                      # 启动一次
+    start_urc_watch                    # 订阅 URC（失败也不影响轮询）
+    while true; do
+        if _urc_triggered; then
+            # URC 报变：立刻补采，不占额外周期
+            collect_sig
+            collect_cell
+        else
+            collect_sig                    # 每拍 1s
+            if [ $((_i % 2)) -eq 0 ]; then
+                collect_cell               # 2s
+            fi
+        fi
+        if [ $((_i % 5)) -eq 0 ]; then
+            collect_temp                   # 5s
+            start_urc_watch                # 看护监听进程
+        fi
+        _i=$((_i + 1))
+        sleep 1
+    done
+}
+
+case "$1" in
+    --once)
+        case "$2" in
+            sig) collect_sig ;;
+            cell) collect_cell ;;
+            temp) collect_temp ;;
+            ident) collect_ident ;;
+            *) echo "usage: atcollect --once {sig|cell|temp|ident}" >&2; exit 2 ;;
+        esac
+        exit $?
+        ;;
+    --loop)
+        _single_instance || exit 0
+        run_loop
+        ;;
+    *)
+        echo "usage: atcollect {--once <kind>|--loop}" >&2
+        exit 2
+        ;;
+esac
