@@ -156,9 +156,60 @@ BATT_CHG_DIR=/sys/class/power_supply/sgm4154x-charger
 #   充电阈值控制必须用活的电量计 fgu，否则"充到80%停"永远不触发。
 BATT_CAP_NODE=/sys/class/power_supply/sc27xx-fgu/capacity
 
+# ★ 2026-12-18 全档位 PLMN 校验（老机 WiFi5 版）：
+#   RIL 可能驻留错误运营商(如 46011 电信)导致 emergency/test PLMN 950D00。
+#   fyapp 主循环每拍调 batt_ensure，这里做 30s 冷却，不增加 fork 压力。
+#   基准 plmn_nr 只在 auto + registered 时记录，避免固化错误 PLMN。
+PLMN_CHECK_MARK=/tmp/.plmn_check_ts
+check_plmn() {
+    _now=$(date +%s 2>/dev/null)
+    _last=$(cat "$PLMN_CHECK_MARK" 2>/dev/null)
+    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+    [ $((_now - _last)) -ge 30 ] 2>/dev/null || return 0
+    echo "$_now" > "$PLMN_CHECK_MARK" 2>/dev/null
+
+    _cp_pref=$(conf_get netmode_pref 2>/dev/null)
+    _cp_want=$(conf_get plmn_nr 2>/dev/null)
+    _cp_ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
+              | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
+    case "$_cp_ril" in /ril_0|/ril_1) ;; *) _cp_ril=/ril_0 ;; esac
+    _cp_props=$(dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" org.ofono.NetworkRegistration.GetProperties 2>/dev/null)
+    _cp_status=$(printf '%s\n' "$_cp_props" | sed -n '/string "Status"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _cp_mode=$(printf '%s\n' "$_cp_props" | sed -n '/string "Mode"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _cp_mcc=$(printf '%s\n' "$_cp_props" | sed -n '/string "MobileCountryCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _cp_mnc=$(printf '%s\n' "$_cp_props" | sed -n '/string "MobileNetworkCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _cp_cur="$_cp_mcc$_cp_mnc"
+
+    if [ -z "$_cp_want" ]; then
+        if [ "$_cp_status" = "registered" ] && [ "$_cp_mode" = "auto" ] && [ -n "$_cp_cur" ]; then
+            conf_set plmn_nr "$_cp_cur" 2>/dev/null
+        fi
+        return 0
+    fi
+    case "$_cp_pref" in "NR 5G only") _cp_tech=NR ;; *) _cp_tech=LTE ;; esac
+    if [ "$_cp_cur" != "$_cp_want" ]; then
+        dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono "$_cp_ril" \
+            org.ofono.NetworkRegistration.RegisterManually string:"$_cp_want" variant:string:"$_cp_tech" >/dev/null 2>&1
+        logi "PLMN校验纠正($_cp_pref): cur=$_cp_cur -> $_cp_want/$_cp_tech"
+    elif [ "$_cp_status" = "emergency" ]; then
+        # PLMN 是对的但仍 emergency：手动注册会报 NotRegistered，改为触发自动重选
+        dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" \
+            org.ofono.NetworkRegistration.Register >/dev/null 2>&1
+        ATCMD_NODE=$_cp_ril /sbin/atcmd 'AT+COPS=0' >/dev/null 2>&1
+        logi "PLMN校验: cur=$_cp_cur 仍 emergency，已触发自动重选"
+    elif [ "$_cp_pref" != "NR 5G only" ] && [ "$_cp_mode" = "manual" ]; then
+        dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" \
+            org.ofono.NetworkRegistration.Register >/dev/null 2>&1
+    elif [ "$_cp_pref" = "NR 5G only" ] && [ "$_cp_mode" = "auto" ]; then
+        dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono "$_cp_ril" \
+            org.ofono.NetworkRegistration.RegisterManually string:"$_cp_want" variant:string:NR >/dev/null 2>&1
+    fi
+}
+
 batt_ensure() {
     batt_range_ensure
     netmode_zero_heal
+    check_plmn
     # Web终端(ttyd)看护：conf ttyd_enable=1 时确保常驻，重启/被杀后自动拉起
     command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
 }
