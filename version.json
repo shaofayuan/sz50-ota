@@ -1,8 +1,8 @@
 {
-  "version": "1.5.111",
+  "version": "1.5.112",
   "platform": "",
   "released": "2026-12-18",
-  "note": "v1.5.111 WiFi5老机适配全部修复+网络信息不留旧数据：①老机补rild_ensure/sim_present_ensure(与new同构,DBus版避开单AT槽) ②check_plmn空值跳过+60s限速 ③atcollect按ppid去重 ④前端get()仅SIM允许兜底,网络信息失败即失效(paintNet/nrCell/networkInfoHTML加空值保护) ⑤dev.cgi网络信息采空不再回退旧缓存+NET_TTL 6s->3s",
+  "note": "v1.5.112 修卡2支持5G+LED误亮：①sz50d重抢NR/档位兜底原写死128,1会把卡2的5G抢回卡1,改按conf netmode_ril动态(槽1=128,1/槽2=1,128)+_check_plmn同源 ②dev.cgi切档无条件纠正到数据卡槽导致给卡2设5G被改成卡1,改为目标槽有卡就尊重用户选择 ③LED熄灭后任何事件(含1%电量跳变/充电态跳变)都会rm标志重新点亮,改为熄灭是用户级状态只有主动动作才解除",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -77,7 +77,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "cf8fe702f1becedf28132767553e2a4617b3765a49403b23faaf3b9216ace983"
+      "sha256": "5fe464eb8e2441da39ccf2fbf851808f5f08a4320a79bfb88740b5430820f85a"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
