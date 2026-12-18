@@ -107,6 +107,13 @@ fyapp_loop() {
         # cloud: 每 10s（排在 state 之后，保证上报的是本轮新采集的状态）
         [ $((_tick % 2)) -eq 0 ] && module_call cloud_report
 
+        # ★ 2026-12-18 AT 采集线程看护（用户 10 步方案的"唯一采集线程"）：
+        #   atcollect 是唯一允许发 AT 的常驻进程，内置分级刷新
+        #   (1s 信号/注册、2s PLMN/频段/小区、5s 温度电压、启动一次 IMEI/ICCID)
+        #   与卡死保护(3 次失败探活 → 6 次 CFUN 复位 → 9 次停手并冷却 5min)。
+        #   被 kill 或崩溃后这里负责拉起（单实例锁防重复）。
+        atcollect_ensure
+
         # 只读接口的常驻采集：把 network/sim/sys 的重算从 CGI 请求路径挪到后台，
         # 面板请求因此只做一次 cat。web_collect 内部会判「面板最近是否有人用」，
         # 没人用就一拍都不采。net 每拍(5s)、sim/sys 各 10s 交替（互不同时跑）。
@@ -119,6 +126,40 @@ fyapp_loop() {
 
         sleep "$INTERVAL"
     done
+}
+
+# ★ 2026-12-18 AT 采集线程看护：atcollect 是唯一允许发 AT 的常驻进程。
+#   ★ 单实例由 atcollect 自己的 mkdir 锁保证；守护这里只做两件事：
+#     1) 确认至少有一个在跑；2) 多于一个时保留最早的、干掉后来者。
+#   ★ 教训：不能「pid 文件不存在就拉起」——并发/延迟会让它反复拉起。
+#     判据一律以 ps 实测为准，pid 文件只作缓存。
+ATCOLLECT=/home/root/bin/atcollect
+ATCOLLECT_PID=/tmp/.at_collect.pid
+atcollect_ensure() {
+    [ -x "$ATCOLLECT" ] || return 0
+    _pids=$(ps | grep '[a]tcollect --loop' | grep -v grep | awk '{print $1}')
+    _n=$(printf '%s\n' "$_pids" | grep -c .)
+    if [ "$_n" -ge 1 ]; then
+        # 多于一份：保留 pid 最小的（最早启动），其余杀掉
+        if [ "$_n" -gt 1 ]; then
+            _keep=$(printf '%s\n' "$_pids" | sort -n | head -n 1)
+            for _q in $_pids; do
+                [ "$_q" = "$_keep" ] || kill -9 "$_q" 2>/dev/null
+            done
+            logw "AT 采集线程重复($_n 份)，已保留 $_keep"
+            _keep_p=$_keep
+        else
+            _keep_p=$_pids
+        fi
+        printf '%s' "$_keep_p" > "$ATCOLLECT_PID" 2>/dev/null
+        return 0
+    fi
+    rm -rf /tmp/.at_collect.lock.d 2>/dev/null
+    "$ATCOLLECT" --loop >/dev/null 2>&1 &
+    sleep 1
+    _p=$(cat /tmp/.at_collect.lock.d/pid 2>/dev/null)
+    [ -n "$_p" ] && printf '%s' "$_p" > "$ATCOLLECT_PID" 2>/dev/null
+    logi "AT 采集线程已拉起 (pid ${_p:-?})"
 }
 
 start_daemon() {
