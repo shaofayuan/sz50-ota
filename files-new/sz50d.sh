@@ -281,8 +281,20 @@ sim_ccid_remember() {
 #   非仅5G档纠正后恢复自动选网；仅5G档保持手动 NR 防止 RIL 再跳。
 _check_plmn() {
     _cp_pref=$(conf_get netmode_pref 2>/dev/null)
-    _cp_ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
-              | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
+    # ★ 2026-12-18：仅5G 时以 conf netmode_ril 为准（用户选的那张卡才是持 NR 的），
+    #   否则数据卡与持 NR 卡不是同一张，会对着错槽做 RegisterManually。
+    if [ "$_cp_pref" = "NR 5G only" ]; then
+        _cp_ril=$(conf_get netmode_ril 2>/dev/null)
+    else
+        _cp_ril=""
+    fi
+    case "$_cp_ril" in
+        /ril_0|/ril_1) ;;
+        *)
+            _cp_ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
+                      | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
+            ;;
+    esac
     case "$_cp_ril" in /ril_0|/ril_1) ;; *) _cp_ril=/ril_0 ;; esac
     _cp_want=$(_expected_plmn "$_cp_ril")
     _cp_props=$(dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" org.ofono.NetworkRegistration.GetProperties 2>/dev/null)
@@ -409,18 +421,28 @@ _netmode_restore() {
         case "$_a1" in 1|3|128|131|134|900) ;; *) _bad=1 ;; esac
         case "$_a2" in 1|3|128|131|134|900) ;; *) _bad=1 ;; esac
         if [ "$_bad" = "1" ]; then
-            # 档位非法（含读回 0，实测会导致卡搜不到网）：按「槽1 持 NR」补偿
-            /sbin/atcmd 'AT+SPTESTMODE=128,1' >/dev/null 2>&1
+            # 档位非法（含读回 0，实测会导致卡搜不到网）。
+            # ★★ 2026-12-18 修复：原来**硬编码 128,1**（槽1 持 NR）。但用户完全可能把
+            #   仅5G 设在**卡2**（conf netmode_ril=/ril_1，档位应为 `1,128`）。
+            #   硬写 128,1 会把用户的 5G 抢回卡1、把卡2 压成 LTE ——
+            #   这就是"给卡2 选 5G，过 10 秒又变回卡1"的直接原因之一。
+            #   现在按 conf 里记录的持 NR 槽决定，兜底才是槽1。
+            _nr_ril=$(conf_get netmode_ril 2>/dev/null)
+            case "$_nr_ril" in
+                /ril_1) _fix_pair='1,128'; _fix_slot=/ril_1 ;;
+                *)      _fix_pair='128,1'; _fix_slot=/ril_0 ;;
+            esac
+            /sbin/atcmd "AT+SPTESTMODE=$_fix_pair" >/dev/null 2>&1
             sleep 2
             _rb=$(/sbin/atcmd 'AT+SPTESTMODE?' 2>/dev/null \
                   | sed -n 's/^+SPTESTMODE: *//p' | cut -d, -f1,2 | tr -d ' \r')
-            if [ "$_rb" = "128,1" ]; then
-                ATCMD_NODE=/ril_0 /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
+            if [ "$_rb" = "$_fix_pair" ]; then
+                ATCMD_NODE=$_fix_slot /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
                 sleep 1
-                ATCMD_NODE=/ril_0 /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
-                logi "网模回放: 档位非法($_atpair) 已补 128,1 并复位槽1"
+                ATCMD_NODE=$_fix_slot /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+                logi "网模回放: 档位非法($_atpair) 已补 $_fix_pair 并复位$_fix_slot"
             else
-                logw "网模回放: 档位非法($_atpair)，写 128,1 失败(回读=$_rb)，不再重试"
+                logw "网模回放: 档位非法($_atpair)，写 $_fix_pair 失败(回读=$_rb)，不再重试"
             fi
         fi
     elif [ "$_changed" = "1" ]; then
@@ -769,13 +791,32 @@ while true; do
         _netmode_restore >/dev/null 2>&1 && NETMODE_OK=1
         sim_ccid_remember
         # ★ 2026-12-18「仅5G」语义保持：绝不自动回落 LTE。
-        #   SA-only 且 CEREG 非 1/5 时，只周期性重发 128,1 + 只复位目标槽重新抢 NR；
+        #   SA-only 且 CEREG 非 1/5 时，只周期性重发档位 + 只复位目标槽重新抢 NR；
         #   是否退出「仅5G」只能由用户在面板明确选择。
         _npref=$(conf_get netmode_pref 2>/dev/null)
         if [ "$_npref" = "NR 5G only" ]; then
-            _fril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
-                    | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
-            case "$_fril" in /ril_0|/ril_1) ;; *) _fril=/ril_0 ;; esac
+            # ★★ 2026-12-18 修复「给卡2 选 5G，过 10 秒又变回卡1」：
+            #   原来这里 `_fril` 取的是 **GetDataCard（当前数据卡）**，且档位**硬编码
+            #   128,1**（=槽1 持 NR）。用户把仅5G 设在卡2 时（conf netmode_ril=/ril_1，
+            #   正确档位是 `1,128`），这段重抢逻辑一触发就把 5G 抢回卡1、把卡2 压成 LTE。
+            #   日志实锤：`仅5G未注册，已重抢NR(128,1+目标槽复位+PLMN 46000)` 之后
+            #   档位立刻从 `1,128` 变 `128,1`，槽2 act 从 11 掉到 7。
+            #   ★ 现在：持 NR 的槽**以 conf netmode_ril 为准**（那是用户选的那个卡），
+            #     档位按槽换算（槽1→128,1 / 槽2→1,128），不再把用户的 5G 抢到对面。
+            _nr_ril=$(conf_get netmode_ril 2>/dev/null)
+            case "$_nr_ril" in
+                /ril_1) _fril=/ril_1; _regrab_pair='1,128' ;;
+                /ril_0) _fril=/ril_0; _regrab_pair='128,1' ;;
+                *)
+                    # conf 没记录才退回数据卡（老行为）
+                    _fril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
+                            | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
+                    case "$_fril" in
+                        /ril_1) _regrab_pair='1,128' ;;
+                        *)      _fril=/ril_0; _regrab_pair='128,1' ;;
+                    esac
+                    ;;
+            esac
             _cst=$(ATCMD_NODE=$_fril /sbin/atcmd 'AT+CEREG?' 2>/dev/null | sed -n 's/^+CEREG: *//p' | cut -d, -f2 | tr -dc '0-9')
             case "$_cst" in
                 1|5) NR_FAIL=0; NR_REGRAB=0 ;;
@@ -789,10 +830,11 @@ while true; do
                 _rg_now=$(date +%s 2>/dev/null); case "$_rg_now" in ''|*[!0-9]*) _rg_now=0 ;; esac
                 if [ $(( _rg_now - _rg_ts )) -ge 180 ]; then
                     echo "$_rg_now" > /tmp/.nr_regrab_ts 2>/dev/null
-                    /sbin/atcmd 'AT+SPTESTMODE=128,1' >/dev/null 2>&1
+                    /sbin/atcmd "AT+SPTESTMODE=$_regrab_pair" >/dev/null 2>&1
                     ATCMD_NODE=$_fril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
                     sleep 1
                     ATCMD_NODE=$_fril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+                    # PLMN 也按持 NR 槽的 SIM 取（原来固定读 plmn_nr，卡2 会读到卡1 的）
                     _plmn=$(conf_get plmn_nr 2>/dev/null)
                     [ -n "$_plmn" ] && setsid sh -c "
                         sleep 8
@@ -800,12 +842,12 @@ while true; do
                             org.ofono.NetworkRegistration.RegisterManually string:'$_plmn' variant:string:NR >/dev/null 2>&1
                     " >/dev/null 2>&1 &
                     NR_REGRAB=1
-                    logi "仅5G未注册，已重抢NR(128,1+目标槽复位+PLMN $_plmn)"
+                    logi "仅5G未注册，已重抢NR($_regrab_pair@$_fril+目标槽复位+PLMN $_plmn)"
                 fi
             elif [ "$NR_FAIL" -ge 6 ]; then
-                # 仍无 SA 注册：打开下一轮重抢窗口（间隔约 3min），档位始终是 128,1
+                # 仍无 SA 注册：打开下一轮重抢窗口（间隔约 3min），档位始终是 $_regrab_pair
                 NR_REGRAB=0
-                logi "仅5G仍未注册，保持128,1并准备下一轮重抢"
+                logi "仅5G仍未注册，保持$_regrab_pair并准备下一轮重抢"
             fi
         else
             NR_FAIL=0; NR_REGRAB=0
