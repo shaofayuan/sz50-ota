@@ -2491,8 +2491,19 @@ _api_netmode_at() {
         if [ '$_need_nr' = '1' ]; then
             sleep 2
             ATCMD_NODE=$_tril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
-            sleep 1
-            ATCMD_NODE=$_tril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+            sleep 2
+            # ★ 2026-12-18 修「卡二消失」：CFUN=1 必须校验并重试。
+            #   切档被打断时 CFUN=1 若不成功，射频停在 CFUN=0 → 该槽 SIM 直接枚举不出来
+            #   （Present=false、CPIN error、CCID 空），面板显示「卡槽消失」，
+            #   而且只发 SimRefresh 救不回来。这里最多补 3 次直到 CFUN 读回 1。
+            _cf=0
+            while [ \$_cf -lt 3 ]; do
+                ATCMD_NODE=$_tril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+                sleep 2
+                _cv=\$(ATCMD_NODE=$_tril /sbin/atcmd 'AT+CFUN?' 2>/dev/null | sed -n 's/^+CFUN: *//p' | tr -dc '0-9')
+                [ "\$_cv" = '1' ] && break
+                _cf=\$((_cf + 1))
+            done
         fi
         _i=0
         while [ \$_i -lt 4 ]; do
@@ -2692,8 +2703,16 @@ api_set_netmode() {
                     sleep 8
                     /sbin/atcmd 'AT+SPTESTMODE=$_mode,1' >/dev/null 2>&1
                     ATCMD_NODE=$_tril1 /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
-                    sleep 1
-                    ATCMD_NODE=$_tril1 /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+                    sleep 2
+                    # ★ 2026-12-18 同上一处：CFUN=1 校验+重试，避免射频停在 0 导致卡消失
+                    _cf2=0
+                    while [ \$_cf2 -lt 3 ]; do
+                        ATCMD_NODE=$_tril1 /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+                        sleep 2
+                        _cv2=\$(ATCMD_NODE=$_tril1 /sbin/atcmd 'AT+CFUN?' 2>/dev/null | sed -n 's/^+CFUN: *//p' | tr -dc '0-9')
+                        [ "\$_cv2" = '1' ] && break
+                        _cf2=\$((_cf2 + 1))
+                    done
                     # 退出「仅5G」时恢复自动选网（清掉手动 PLMN 注册）
                     dbus-send --system --print-reply --dest=org.ofono '$_tril1' \
                         org.ofono.NetworkRegistration.Register >/dev/null 2>&1
