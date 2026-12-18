@@ -1,8 +1,8 @@
 {
-  "version": "1.5.90",
+  "version": "1.5.91",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.90 仅5G语义修正：开机回放5s重试(原90s才生效)、去掉自动回落LTE、保持128,1周期性重抢NR",
+  "note": "v1.5.91 仅5G锁定n41：避免驻留n78电信/联通NR导致46011 emergency；切出仅5G只清我方锁，新老机同构",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "cf8c3dfc37185c2ed5753c4c8fe8f28a2dd68abbeca206d2a00ca4b6cb49afb2"
+      "sha256": "5ad9ad8ade4caaff6db08b62c7513085105c5e34813be6c8f609dddd9ec9cc9e"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "ea28010ccb4d30fe9e62d10656ed2c777a22c79fb4d2f4e58617f0856f647880"
+      "sha256": "cf734bb07f8f3403a95ce9592de3ba848bdf76eb04daf236fd8726bd61eb75d5"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "20dc48725c330a6c15aa229d533aca5c4b26dd00ac588f457e603907bb1ae6e0"
+      "sha256": "7e4f6e91e1d6b96b446121d4766cd5edd1e5ff256ba788640fd3fd72da1399c7"
     },
     {
       "path": "/home/root/bin/ttyd",
