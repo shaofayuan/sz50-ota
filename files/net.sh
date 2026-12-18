@@ -156,6 +156,67 @@ BATT_CHG_DIR=/sys/class/power_supply/sgm4154x-charger
 #   充电阈值控制必须用活的电量计 fgu，否则"充到80%停"永远不触发。
 BATT_CAP_NODE=/sys/class/power_supply/sc27xx-fgu/capacity
 
+# ★ 2026-12-18 通用期望 PLMN 推导（支持移动/联通/电信/广电四家）：
+#   不写死「某 IMSI = 某 PLMN」，而是从 SIM 的 MCC/MNC + 现场运营商列表动态推导：
+#   1) 列表里 MCC/MNC 与 SIM 完全一致 → 用它（电信/联通/广电通常如此）
+#   2) 否则取同 MCC 且状态 available 的（移动 46008 卡实际用 46000）
+#   3) 再否则取同 MCC 的 current；都没有才回退 SIM MCC+MNC
+_expected_plmn() {
+    _ep_ril=${1:-/ril_0}
+    _ep_sim=$(dbus-send --system --print-reply --dest=org.ofono "$_ep_ril" org.ofono.SimManager.GetProperties 2>/dev/null)
+    _ep_mcc=$(printf '%s\n' "$_ep_sim" | sed -n '/string "MobileCountryCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _ep_mnc=$(printf '%s\n' "$_ep_sim" | sed -n '/string "MobileNetworkCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    case "$_ep_mcc" in ''|*[!0-9]*) printf '%s' "${_ep_mcc}${_ep_mnc}"; return 0 ;; esac
+    _ep_ops=$(dbus-send --system --print-reply --dest=org.ofono "$_ep_ril" org.ofono.NetworkRegistration.GetOperators 2>/dev/null)
+    _ep_exact=""; _ep_avail=""; _ep_cur=""
+    _ep_lines=$(printf '%s\n' "$_ep_ops" | awk '
+        /object path .*operator\/[0-9]+/ {
+            if (plmn != "") print plmn, st
+            p=$0; sub(/^.*operator\//,"",p); gsub(/[^0-9]/,"",p); plmn=p; st=""
+        }
+        /string "Status"/ { getline; s=$0; gsub(/[^a-z]/,"",s); st=s }
+        END { if (plmn != "") print plmn, st }
+    ')
+    while read p s; do
+        mcc=$(printf '%s' "$p" | cut -c1-3)
+        mnc=$(printf '%s' "$p" | cut -c4-)
+        [ "$mcc" = "$_ep_mcc" ] || continue
+        if [ "$mnc" = "$_ep_mnc" ] && [ -z "$_ep_exact" ]; then _ep_exact=$p; fi
+        if [ "$s" = "available" ] && [ -z "$_ep_avail" ]; then _ep_avail=$p; fi
+        if [ "$s" = "current" ] && [ -z "$_ep_cur" ]; then _ep_cur=$p; fi
+    done <<EOF
+$_ep_lines
+EOF
+    if [ -n "$_ep_exact" ]; then printf '%s' "$_ep_exact"
+    elif [ -n "$_ep_avail" ]; then printf '%s' "$_ep_avail"
+    elif [ -n "$_ep_cur" ]; then printf '%s' "$_ep_cur"
+    else printf '%s%s' "$_ep_mcc" "$_ep_mnc"
+    fi
+}
+
+# ★ 2026-12-18 SIM 丢失自愈：让位档位/端口复位会让某槽 Present=false，
+#   但 AT+CCID 仍能读到卡（说明物理有卡）。此时只对该槽做 CFUN=0/1，
+#   不碰数据卡、不借卡，避免卡一卡二跳。
+SIM_PRESENT_MARK=/tmp/.sim_present_ts
+sim_present_ensure() {
+    _now=$(date +%s 2>/dev/null)
+    _last=$(cat "$SIM_PRESENT_MARK" 2>/dev/null)
+    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+    [ $((_now - _last)) -ge 30 ] 2>/dev/null || return 0
+    echo "$_now" > "$SIM_PRESENT_MARK" 2>/dev/null
+    for _ril in /ril_0 /ril_1; do
+        _present=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.SimManager.GetProperties 2>/dev/null \
+                   | sed -n '/string "Present"/{n;s/.*variant *boolean *\(.*\)/\1/p;}')
+        [ "$_present" = "true" ] && continue
+        _ccid=$(ATCMD_NODE=$_ril /sbin/atcmd 'AT+CCID' 2>/dev/null | sed -n 's/^+CCID: *"\(.*\)".*/\1/p')
+        [ -n "$_ccid" ] || continue
+        ATCMD_NODE=$_ril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
+        sleep 1
+        ATCMD_NODE=$_ril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+        logi "SIM丢失自愈: $_ril CCID=$_ccid 已单独CFUN复位"
+    done
+}
+
 # ★ 2026-12-18 全档位 PLMN 校验（老机 WiFi5 版）：
 #   RIL 可能驻留错误运营商(如 46011 电信)导致 emergency/test PLMN 950D00。
 #   fyapp 主循环每拍调 batt_ensure，这里做 30s 冷却，不增加 fork 压力。
@@ -169,10 +230,11 @@ check_plmn() {
     echo "$_now" > "$PLMN_CHECK_MARK" 2>/dev/null
 
     _cp_pref=$(conf_get netmode_pref 2>/dev/null)
-    _cp_want=$(conf_get plmn_nr 2>/dev/null)
     _cp_ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
               | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
     case "$_cp_ril" in /ril_0|/ril_1) ;; *) _cp_ril=/ril_0 ;; esac
+    # ★ 动态推导 SIM 应有 PLMN（四家运营商通用），不依赖写死映射
+    _cp_want=$(_expected_plmn "$_cp_ril")
     _cp_props=$(dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" org.ofono.NetworkRegistration.GetProperties 2>/dev/null)
     _cp_status=$(printf '%s\n' "$_cp_props" | sed -n '/string "Status"/{n;s/.*string "\(.*\)".*/\1/p;}')
     _cp_mode=$(printf '%s\n' "$_cp_props" | sed -n '/string "Mode"/{n;s/.*string "\(.*\)".*/\1/p;}')
@@ -180,12 +242,7 @@ check_plmn() {
     _cp_mnc=$(printf '%s\n' "$_cp_props" | sed -n '/string "MobileNetworkCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
     _cp_cur="$_cp_mcc$_cp_mnc"
 
-    if [ -z "$_cp_want" ]; then
-        if [ "$_cp_status" = "registered" ] && [ "$_cp_mode" = "auto" ] && [ -n "$_cp_cur" ]; then
-            conf_set plmn_nr "$_cp_cur" 2>/dev/null
-        fi
-        return 0
-    fi
+    [ -n "$_cp_want" ] || return 0
     case "$_cp_pref" in "NR 5G only") _cp_tech=NR ;; *) _cp_tech=LTE ;; esac
     if [ "$_cp_cur" != "$_cp_want" ]; then
         dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono "$_cp_ril" \
@@ -209,6 +266,7 @@ check_plmn() {
 batt_ensure() {
     batt_range_ensure
     netmode_zero_heal
+    sim_present_ensure
     check_plmn
     # Web终端(ttyd)看护：conf ttyd_enable=1 时确保常驻，重启/被杀后自动拉起
     command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
