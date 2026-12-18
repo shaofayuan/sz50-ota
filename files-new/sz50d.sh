@@ -213,13 +213,44 @@ sim_present_ensure() {
     _now=$(date +%s 2>/dev/null)
     _last=$(cat "$SIM_PRESENT_MARK" 2>/dev/null)
     case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-    [ $((_now - _last)) -ge 60 ] 2>/dev/null || return 0
+    # ★ 2026-12-18 由 60s 缩到 15s：CFUN=0 残留会让卡彻底"消失"，
+    #   60s 太久（用户已经看到卡槽不见了）。15s 仍远大于一次 CFUN 往返，
+    #   且第一件事是读 sysfs/dbus，成本极低。
+    [ $((_now - _last)) -ge 15 ] 2>/dev/null || return 0
     echo "$_now" > "$SIM_PRESENT_MARK" 2>/dev/null
     for _ril in /ril_0 /ril_1; do
         _present=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.SimManager.GetProperties 2>/dev/null \
                    | sed -n '/string "Present"/{n;s/.*variant *boolean *\(.*\)/\1/p;}')
         [ "$_present" = "true" ] && continue
-        # 只对「曾经识别过卡」的槽重枚举，避免对空槽反复动作
+
+        # ★★ 2026-12-18 关键修复（「卡二又消失了」的真因）：
+        #   反复切网络模式时，_api_netmode_at 会对目标槽做 CFUN=0 → CFUN=1 复位。
+        #   如果中途被打断（切换超时/并发操作/AT 被抢占），**CFUN=1 没执行成功**，
+        #   射频就停在 CFUN=0。此时槽的 Present=false、AT+CPIN 报 error、AT+CCID 读空，
+        #   面板上就是「卡槽2 消失了」，而且只发 SimRefresh 根本救不回来（射频没开，
+        #   卡枚举不出来）。实测：/ril_1 AT+CFUN? = 0，发一次 CFUN=1 后
+        #   CPIN=READY、CCID 立即可读、Present 恢复 true。
+        #   对策：Present=false 时**先查 CFUN**，为 0 就先开射频；开了还不行才 SimRefresh。
+        _cfun=$(ATCMD_NODE=$_ril AT_CMD_TIMEOUT=4 /sbin/atcmd 'AT+CFUN?' 2>/dev/null \
+                | sed -n 's/^+CFUN: *//p' | tr -dc '0-9' | sed -n 1p)
+        if [ "$_cfun" = "0" ]; then
+            ATCMD_NODE=$_ril AT_CMD_TIMEOUT=10 /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+            sleep 6
+            _pin=$(ATCMD_NODE=$_ril AT_CMD_TIMEOUT=4 /sbin/atcmd 'AT+CPIN?' 2>/dev/null \
+                   | sed -n 's/^+CPIN: *//p' | tr -d '\r\n' | sed -n 1p)
+            if [ "$_pin" = "READY" ]; then
+                logi "SIM射频已恢复: $_ril CFUN 0->1, CPIN=READY"
+                # 通知 ofono 重新枚举 SIM（射频恢复后 ofono 视图还是旧的）
+                dbus-send --system --print-reply --dest=org.ofono "$_ril" \
+                    org.ofono.SimManager.SimRefresh >/dev/null 2>&1
+                sleep 3
+            else
+                logw "SIM射频已开但 CPIN=$_pin($_ril)，需检查卡是否插好"
+            fi
+            continue
+        fi
+
+        # 射频本来就是开的，但 Present=false：只对「曾经识别过卡」的槽重枚举
         _known=$(conf_get "sim_ccid_slot$(printf '%s' "$_ril" | tr -dc '0-9')" 2>/dev/null)
         [ -n "$_known" ] || continue
         dbus-send --system --print-reply --dest=org.ofono "$_ril" \
@@ -496,6 +527,19 @@ _ap_stop_for_off() {
 # ---- 3b. 网桥看护（独立，必须验证 brport，否则 WiFi 客户端拿不到 DHCP）----
 # 关键：wlan0 必须在 tether 桥里，DHCP/DNS(192.168.0.1) 才能服务 WiFi 客户端。
 # hostapd 刚起来时接口处于中间态，addif 可能失败，故独立巡检 + 验证。
+# ★★ 2026-12-18：桥与 DHCP 都由 connman 的 gadget tethering 提供。实测
+#   connman 被重启（或切档震荡）后 gadget tethering 会变回 False、
+#   tether 桥被删、67 端口消失 → WiFi 客户端连上却拿不到 IP（"WiFi 崩了"）。
+#   所以这里先确保 tethering 是开的（幂等，已开则不动），再确保桥和成员。
+_gadget_tether_ensure() {
+    _tg=$(connmanctl technologies 2>/dev/null \
+          | awk '/technology\/gadget/{f=1} f&&/Tethering/{print $3; exit}')
+    [ "$_tg" = "True" ] && return 0
+    connmanctl tether gadget on >/dev/null 2>&1
+    sleep 2
+    return 0
+}
+
 _bridge_in() {
     [ -d "/sys/class/net/$IFACE/brport" ] && return 0
     grep -qw "$IFACE" "/sys/class/net/$BRIDGE/brif" 2>/dev/null && return 0
@@ -503,17 +547,103 @@ _bridge_in() {
 }
 
 _bridge_ensure() {
-    _bridge_in && return 0
-    # wlan0 必须 UP 才能加桥（hostapd 起来后会置 UP）
-    _j=0
-    while [ "$_j" -lt 5 ]; do
-        brctl addif "$BRIDGE" "$IFACE" 2>/dev/null
+    # ★ 先确保 connman gadget tethering 开着（DHCP 67 与桥的来源）
+    _gadget_tether_ensure
+
+    # ★★ 2026-12-18 关键修复（「WiFi 也崩了」的真因）：
+    #   原来这里只做 `brctl addif`，**假定 tether 桥已存在**（它原本由 connman
+    #   gadget tethering 建立）。实测：connman 重启/切档后会把桥整体删掉，
+    #   此时 `brctl addif tether wlan0` 直接失败 → 桥不存在 → WiFi 客户端
+    #   连上但拿不到 IP（DHCP/网关都挂在桥上），表现就是"WiFi 崩了"。
+    #   修法：桥不存在就自己建（brctl addbr）+ 配 192.168.0.1/24 + 拉起，
+    #   然后把 wlan0 加进去。这样不再依赖 connman 是否健在。
+    _ne_rebind=""
+    if [ ! -d "/sys/class/net/$BRIDGE" ]; then
+        loge "网桥 $BRIDGE 不存在（connman 可能被重启），正在重建"
+        brctl addbr "$BRIDGE" 2>/dev/null
+        [ -d "/sys/class/net/$BRIDGE" ] || { logw "创建网桥 $BRIDGE 失败"; return 1; }
+        ip addr add 192.168.0.1/24 dev "$BRIDGE" 2>/dev/null
+        # 兼容原厂双网段（历史遗留，部分机型/客户端用 1.x）
+        ip addr add 192.168.1.1/24 dev "$BRIDGE" 2>/dev/null
+        ip link set "$BRIDGE" up 2>/dev/null
+        logi "网桥 $BRIDGE 已重建并配置 192.168.0.1/24"
+        # ★ 桥重建后必须让 dnsmasq 重新绑定：它启动时若 192.168.0.1 还不存在，
+        #   bind-interfaces 会只绑 127.0.0.1 → WiFi 客户端解析不了域名。
+        _ne_rebind=1
+    fi
+
+    if ! _bridge_in; then
+        # wlan0 必须 UP 才能加桥（hostapd 起来后会置 UP）
+        _j=0
+        while [ "$_j" -lt 5 ]; do
+            brctl addif "$BRIDGE" "$IFACE" 2>/dev/null
+            sleep 1
+            _bridge_in && { logi "wlan0 已加入 $BRIDGE 桥"; break; }
+            _j=$((_j + 1))
+        done
+        _bridge_in || logw "wlan0 加桥失败（WiFi 客户端将无法获取 IP）"
+    fi
+
+    # ★ dnsmasq 重绑（只在桥刚重建时才做，避免每拍重起 DNS 打断解析）
+    if [ "$_ne_rebind" = "1" ] && command -v ne_dns_apply >/dev/null 2>&1; then
+        _dm=$(ne_dns_mode 2>/dev/null)
+        case "$_dm" in direct|'') ;; *) ne_dns_apply "$_dm" >/dev/null 2>&1 ;; esac
+        logi "dnsmasq 已重绑到新网桥地址"
+    fi
+    return 0
+}
+
+# ---- 3z. rild 看护（★★ 2026-12-18 关键稳定性修复）----
+# 实测事故：反复切换网络模式后，/usr/bin/sprdrild 会**直接消失**（进程没了），
+#   紧接着 AT 全部返回 error、ofono 两个槽变 Online=false、connman 停在 idle、
+#   sipa_eth0 DOWN → 彻底断网。而 /etc/inittab 里只有 ofono/atrouter/pwrkeyd 的
+#   respawn，**没有 rild** → 挂了永远起不来，只能整机重启。这就是用户反馈的
+#   「多切几次网络设备网络就崩」的最终原因。
+# 对策：由 sz50d 每 10s 检查一次 rild 是否存在，丢失就按原厂命令重新拉起；
+#   拉起后等 AT 可用，再重启 ofono 让它重新发现 modem（否则 ofono 停在旧状态）。
+RILD_BIN=/usr/bin/sprdrild
+RILD_LIB=/usr/lib/libsprd-ril.so
+RILD_RESTART_TS=/tmp/.rild_restart_ts
+rild_ensure() {
+    pidof sprdrild >/dev/null 2>&1 && return 0
+    # 冷却 60s，避免反复拉起（真硬件问题时不要刷屏/抖动）
+    _now=$(date +%s 2>/dev/null); case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
+    _last=$(cat "$RILD_RESTART_TS" 2>/dev/null); case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+    [ $(( _now - _last )) -ge 60 ] || return 0
+    echo "$_now" > "$RILD_RESTART_TS" 2>/dev/null
+
+    loge "rild 进程丢失，正在重新拉起"
+    setsid "$RILD_BIN" -l "$RILD_LIB" >/dev/null 2>&1 &
+    # 等 AT 可用（最多 20s）
+    _i=0
+    while [ "$_i" -lt 20 ]; do
+        _a=$(AT_CMD_TIMEOUT=3 /sbin/atcmd 'AT' 2>/dev/null | tr -d '\r\n')
+        case "$_a" in *OK*) break ;; esac
         sleep 1
-        _bridge_in && { logi "wlan0 已加入 $BRIDGE 桥"; return 0; }
+        _i=$((_i + 1))
+    done
+    if [ "$_i" -ge 20 ]; then
+        logw "rild 拉起后 AT 仍不可用（可能硬件/固件异常）"
+        return 1
+    fi
+    logi "rild 已恢复 (${_i}s 后 AT 可用)，重启 ofono 重新发现 modem"
+    # ofono 必须重启，否则它还停留在 rild 消失时的死状态（Online=false 且 SetProperty 报
+    # NotAvailable/InProgress，实测无法靠 dbus 自行恢复）
+    _op=$(cat /var/run/ofonod.pid 2>/dev/null)
+    [ -n "$_op" ] || _op=$(pidof ofonod 2>/dev/null)
+    [ -n "$_op" ] && kill -9 "$_op" 2>/dev/null
+    sleep 12
+    # inittab 有 respawn，会自动拉起；等它把 modem 认出来
+    _j=0
+    while [ "$_j" -lt 20 ]; do
+        _on=$(dbus-send --system --print-reply --reply-timeout=4000 --dest=org.ofono /ril_0 \
+              org.ofono.Modem.GetProperties 2>/dev/null | sed -n '/"Online"/{n;s/.*boolean \(.*\)/\1/p;}')
+        [ "$_on" = "true" ] && break
+        sleep 2
         _j=$((_j + 1))
     done
-    logw "wlan0 加桥失败（WiFi 客户端将无法获取 IP）"
-    return 1
+    logi "ofono 已重启，modem Online=${_on:-?}"
+    return 0
 }
 
 # ---- 4. Web 看护 ----
@@ -586,6 +716,9 @@ while true; do
     command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
     # AT 采集线程看护：唯一发 AT 的常驻进程，被 kill/崩溃后负责拉起
     atcollect_ensure
+    # ★ rild 看护（每 2 拍 ≈10s）：rild 是 AT/数据面的根，挂了 inittab 不会拉起，
+    #   必须由这里兜住，否则整机断网且无法自愈（实测事故）
+    [ $((_tick % 2)) -eq 0 ] && rild_ensure
 
     # 网模校对 / PLMN 校验 / SIM 自愈：合并为「每 30s 一次、且互斥」
     # ★ 2026-12-18 重要修复（「多切几次网络就崩」的调度成因）：
@@ -598,7 +731,6 @@ while true; do
     if [ "$NETMODE_OK" = "0" ] || [ $((_tick % 6)) -eq 0 ]; then
         _netmode_restore >/dev/null 2>&1 && NETMODE_OK=1
         sim_ccid_remember
-        sim_present_ensure
         # ★ 2026-12-18「仅5G」语义保持：绝不自动回落 LTE。
         #   SA-only 且 CEREG 非 1/5 时，只周期性重发 128,1 + 只复位目标槽重新抢 NR；
         #   是否退出「仅5G」只能由用户在面板明确选择。
@@ -643,6 +775,11 @@ while true; do
         fi
     fi
     [ $((_tick % 6)) -eq 3 ] && _check_plmn
+    # ★ 2026-12-18 SIM 射频看护独立节拍（每 3 拍 ≈15s）：
+    #   切档时的 CFUN=0→1 若被打断，射频会停在 0，该槽 SIM 立刻"消失"
+    #   （Present=false / CPIN error / CCID 空）。这比网模校对更紧急，
+    #   所以从 30s 块里提出来单独跑，内部再用 15s 时间戳防抖。
+    [ $((_tick % 3)) -eq 0 ] && sim_present_ensure
 
     # 每 10s：压制 wpa + AP 看护 + 桥看护 + Web 看护 + NAT + 清门户 DNAT
     if [ $((_tick % 2)) -eq 0 ]; then
@@ -661,12 +798,12 @@ while true; do
         _clear_qos
     fi
 
-    # PDP 数据承载看护：每30s一次，仅当无默认路由才重建承载（修能注册但传不了数据）
-    # ★ 2026-12-18 错开节拍：原来和 _netmode_restore 同在 tick%6==0 那一拍，
-    #   两者都要动 modem，ofono 返回 `org.ofono.Error.InProgress: Operation already
-    #   in progress`，导致 PDP 重建与档位校对互相打断、谁都做不成 → 数据面起不来。
-    #   现在挪到 tick%6==2，与网模校对(0)、PLMN校验(3)三拍分离。
-    if [ $((_tick % 6)) -eq 2 ]; then
+    # PDP 数据承载看护：★ 2026-12-18 由 30s 改成每 2 拍(≈10s)
+    #   原因：切网络模式后 connman 不会自动连接，需要靠这里主动 connect 才会拉起
+    #   sipa_eth0。30s 太慢，用户感知是"切完要等很久才有网"。
+    #   该函数第一行就判「已有默认路由直接 return」，所以正常情况下开销为零。
+    #   节拍错开（tick%2==0 且不是网模/PLMN 那两拍），避免与 ofono 操作互撞。
+    if [ $((_tick % 2)) -eq 0 ]; then
         command -v pdp_ensure >/dev/null 2>&1 && pdp_ensure
     fi
 
