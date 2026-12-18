@@ -1,8 +1,8 @@
 {
-  "version": "1.5.95",
+  "version": "1.5.96",
   "platform": "",
   "released": "2026-12-18",
-  "note": "v1.5.95 全档位PLMN校验：任意档位下注册PLMN错于SIM应有PLMN即纠正(5G用NR/其余LTE)，纠正后非5G档恢复自动选网",
+  "note": "v1.5.96 老机WiFi5全档位PLMN校验：net.sh每30s校验纠正；PLMN正确但emergency时触发自动重选；新机同步该分支",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -57,7 +57,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "62a250331693b2f5b09bdf29526b6c01d38ddb4e35ef030c2cd2714e4fdb6877"
+      "sha256": "e2750086f5ffc418e776595936168619eb43babd802003e11aeeb94490435929"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
@@ -102,7 +102,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files/net.sh",
-      "sha256": "3f2ea9446899ece7f10676e0e3a1d0ffb9abfdebac1f05f4ffe607c5ec467241"
+      "sha256": "15f1c7834553e5c95315a42c03a792f50e606b5786ea3c7d36b0686583777243"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
