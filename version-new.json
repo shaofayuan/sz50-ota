@@ -1,8 +1,8 @@
 {
-  "version": "1.5.95",
+  "version": "1.5.96",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.95 全档位PLMN校验：任意档位下注册PLMN错于SIM应有PLMN即纠正(5G用NR/其余LTE)，纠正后非5G档恢复自动选网",
+  "note": "v1.5.96 老机WiFi5全档位PLMN校验：net.sh每30s校验纠正；PLMN正确但emergency时触发自动重选；新机同步该分支",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "62a250331693b2f5b09bdf29526b6c01d38ddb4e35ef030c2cd2714e4fdb6877"
+      "sha256": "e2750086f5ffc418e776595936168619eb43babd802003e11aeeb94490435929"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "167aed8951b9bb76e510405d8acd1ae7d03714aa4c758ac5ee17994f99444e09"
+      "sha256": "5469db4a3e266c8302523291e2b9b644544d7748293eea921862aa270ac5722c"
     },
     {
       "path": "/home/root/bin/ttyd",
