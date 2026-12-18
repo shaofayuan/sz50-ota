@@ -2558,9 +2558,21 @@ api_set_netmode() {
     # 【2026-10-25】档位只能落在「当前在用卡」上。本机同刻只有一路 modem 能带 NR：
     # 空槽设档既改不动在用卡的档位，又会把 netmode_ril 记成空槽 —— 下次开机 v510 回放
     # 就按空槽落档、把在用卡让位成仅4G。这正是用户报障「改了不保存、自己变回去」的根因。
-    # 所以不管用户点哪一槽，一律纠正到当前在用槽再落档（前端提示沿用纠正后的槽号）。
+    #
+    # ★★ 2026-12-18 重要修正（用户报障「卡二是支持5G的」）：
+    #   原来这里**无条件**把目标槽纠正成"当前数据卡槽"。后果：数据卡在槽1 时，
+    #   用户给**卡2** 选「仅5G」，被强行改成 slot1 → 档位写成 `128,1`，
+    #   5G 落到卡1、卡2 反被降成 LTE（实测：请求 slot=2 返回 `"Slot":1`，
+    #   档位 `128,1`，槽2 CEREG act 从 11 掉到 7）。用户根本没法给卡2 设 5G。
+    #   但现在**卡2 确实能拿 NR**（实测 `C5GREG 2,1`、n41 2600D8、act=11），
+    #   所以必须允许指定槽。
+    #   新判据：**目标槽有卡（Present=true）就尊重用户选择**；只有目标槽无卡/读不到
+    #   才纠正到在用槽（保留原来那条"空槽不保存"的保护）。
+    _tslot_present=$(dbus-send --system --print-reply --reply-timeout=4000 --dest=org.ofono \
+                     "$(_ril_of "$_islot")" org.ofono.SimManager.GetProperties 2>/dev/null \
+                     | sed -n '/string "Present"/{n;s/.*boolean \(.*\)/\1/p;}')
     _actv=$(_active_slot)
-    if [ "${_actv:-0}" != "0" ] && [ "$_islot" != "$_actv" ]; then
+    if [ "$_tslot_present" != "true" ] && [ "${_actv:-0}" != "0" ] && [ "$_islot" != "$_actv" ]; then
         _islot=$_actv
         _slot=$_actv
     fi
