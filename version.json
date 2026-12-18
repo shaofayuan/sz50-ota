@@ -1,8 +1,8 @@
 {
-  "version": "1.5.110",
+  "version": "1.5.111",
   "platform": "",
   "released": "2026-12-18",
-  "note": "v1.5.110 connmand同样无respawn会无声退出(死则断网+WiFi无DHCP+桥被删),新增connman_ensure看护每10s检查,拉起后自动开gadget tethering并等cellular service重新枚举",
+  "note": "v1.5.111 WiFi5老机适配全部修复+网络信息不留旧数据：①老机补rild_ensure/sim_present_ensure(与new同构,DBus版避开单AT槽) ②check_plmn空值跳过+60s限速 ③atcollect按ppid去重 ④前端get()仅SIM允许兜底,网络信息失败即失效(paintNet/nrCell/networkInfoHTML加空值保护) ⑤dev.cgi网络信息采空不再回退旧缓存+NET_TTL 6s->3s",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -17,7 +17,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "cd6a80eea9794827c6b8c69ad1a1dce4a38e888588cb86b59cdace62beeeda05"
+      "sha256": "0b9431675ad606e250b15327473f79a238a9e51fbbecdc8b12212ef491ea88f0"
     },
     {
       "path": "/sbin/atcmd",
@@ -62,12 +62,12 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "5158f60547d91964662cb769a7c034ebd0d97a75b1d53bd3fc522d70de9cdafa"
+      "sha256": "a24846c08b54657178a222b596740b4ea88389a56b372af5700a840475ebf5bc"
     },
     {
       "path": "/home/root/fyapp/fyapp",
       "url": "files/fyapp",
-      "sha256": "378152a0b6b0e6de77ff3ed178d9985d873358a19809e9b250b3b98e222af8e3"
+      "sha256": "c842127959388fcdcf629f17c82b89a87122c7231eee7e6b613123d7b6879d40"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -77,7 +77,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "353d0c3ddeae8ea91594a77e7939a37e4293ab0b816563acebab6a7d653212ba"
+      "sha256": "cf8fe702f1becedf28132767553e2a4617b3765a49403b23faaf3b9216ace983"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
@@ -132,7 +132,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files/net.sh",
-      "sha256": "3146466766bbd214605a53ff727fe01eb12788a57909005786c90ef0875eb74b"
+      "sha256": "4c03bca202afce883a299a7291b377b0e8608bd2a71dd0649e355edca1ca6c15"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
