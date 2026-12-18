@@ -409,13 +409,16 @@
         }).then(function (d) {
             dropCache();
             PAGE_DIRTY[current] = false;   /* 提交成功：解除脏态，允许后台重绘 */
-            /* ★ 2026-12-18：写操作后立即重绘当前页。
-               切卡/改档后设备状态已变，但 S.sim / S.net 还是操作前的值；
-               原来只清缓存不重绘，面板会一直挂着旧卡的数据（如旧卡的「5G NR / 99」），
-               直到别处碰巧触发 render 才更新。这里先清空前端快照避免旧值残留，
-               再按当前页重新拉取并重绘（空对象而非 null，保持 render 容错）。 */
-            S.sim = {}; S.net = {};
-            setTimeout(function () { tickPage(); repaintSoon(); }, 0);
+            /* ★ 2026-12-18 修「切网络模式后 SIM 卡不显示」：
+               之前这里写的是 `S.sim = {}; S.net = {};` 再 repaintSoon()。
+               repaintSoon 只有 60ms 延迟，而新的 api/get/sim 要串十几条 AT（实测 ~3s），
+               所以重绘时 S.sim 还是空对象 —— 面板直接画出两张空卡槽，
+               用户看到的就是「SIM 卡信息不见了」。（后端数据其实是好的，实测 16 次采样全正常。）
+               ★ 正确做法：**保留旧快照**，只清 HTTP 缓存并触发重新拉取；
+                 新数据落地后 refreshSrc 里的 repaintSoon 会自然重绘成新值。
+                 这样过渡期间显示的是上一拍的完整数据（略旧但不会空白）。
+               ★ 特别注意不能置空对象：paintSim 用 S.sim||{} 兜底，空对象照样渲染空卡槽。 */
+            setTimeout(function () { tickPage(); }, 0);
             return d;
         });
     }
