@@ -63,26 +63,46 @@ _get_reg_plmn() {
     printf '%s%s' "$_gp_mcc" "$_gp_mnc"
 }
 
-# ★ 2026-12-18 根因校验：仅5G档下，RIL 可能驻留 n78 的 46011 电信/46001 联通 NR，
+# ★ 2026-12-18 根因校验（全档位）：RIL 可能驻留 n78 的 46011 电信/46001 联通 NR，
 #   而 SIM 是移动卡 → emergency/test PLMN 950D00。每 30s 校验当前注册 PLMN，
-#   与「切档前抓到的 SIM 应有 PLMN」不一致就强制注册回正确 PLMN 的 NR。
+#   与「SIM 应有 PLMN」不一致就按当前档位强制注册回正确 PLMN（仅5G用 NR，其余用 LTE）。
+#   非仅5G档纠正后恢复自动选网；仅5G档保持手动 NR 防止 RIL 再跳。
 _check_plmn() {
-    [ "$(conf_get netmode_pref 2>/dev/null)" = "NR 5G only" ] || return 0
+    _cp_pref=$(conf_get netmode_pref 2>/dev/null)
     _cp_want=$(conf_get plmn_nr 2>/dev/null)
-    [ -n "$_cp_want" ] || return 0
     _cp_ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
               | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
     case "$_cp_ril" in /ril_0|/ril_1) ;; *) _cp_ril=/ril_0 ;; esac
-    _cp_info=$(dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" org.ofono.NetworkRegistration.GetRegistedOperatorInfo 2>/dev/null)
-    _cp_mcc=$(printf '%s\n' "$_cp_info" | sed -n '/string "MCC"/{n;s/.*string "\(.*\)".*/\1/p;}')
-    _cp_mnc=$(printf '%s\n' "$_cp_info" | sed -n '/string "MNC"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _cp_props=$(dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" org.ofono.NetworkRegistration.GetProperties 2>/dev/null)
+    _cp_status=$(printf '%s\n' "$_cp_props" | sed -n '/string "Status"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _cp_mode=$(printf '%s\n' "$_cp_props" | sed -n '/string "Mode"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _cp_mcc=$(printf '%s\n' "$_cp_props" | sed -n '/string "MobileCountryCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _cp_mnc=$(printf '%s\n' "$_cp_props" | sed -n '/string "MobileNetworkCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
     _cp_cur="$_cp_mcc$_cp_mnc"
-    _cp_status=$(dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" org.ofono.NetworkRegistration.GetProperties 2>/dev/null \
-                 | sed -n '/string "Status"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    # 尚无基准 PLMN：只在 auto 且正常注册时记录一次，避免把错误 PLMN 固化成基准
+    if [ -z "$_cp_want" ]; then
+        if [ "$_cp_status" = "registered" ] && [ "$_cp_mode" = "auto" ] && [ -n "$_cp_cur" ]; then
+            conf_set plmn_nr "$_cp_cur" 2>/dev/null
+        fi
+        return 0
+    fi
+    if [ "$_cp_pref" = "NR 5G only" ]; then
+        _cp_tech=NR
+    else
+        _cp_tech=LTE
+    fi
     if [ "$_cp_cur" != "$_cp_want" ] || [ "$_cp_status" = "emergency" ]; then
         dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono "$_cp_ril" \
+            org.ofono.NetworkRegistration.RegisterManually string:"$_cp_want" variant:string:"$_cp_tech" >/dev/null 2>&1
+        logi "PLMN校验纠正($(_cp_pref)): cur=$_cp_cur status=$_cp_status -> $_cp_want/$_cp_tech"
+    elif [ "$_cp_pref" != "NR 5G only" ] && [ "$_cp_mode" = "manual" ]; then
+        # 非仅5G档：PLMN 已正确则恢复自动选网，避免长期 manual 影响重选
+        dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" \
+            org.ofono.NetworkRegistration.Register >/dev/null 2>&1
+    elif [ "$_cp_pref" = "NR 5G only" ] && [ "$_cp_mode" = "auto" ]; then
+        # 仅5G档：保持手动 NR，防止 RIL 自动跳到 n78 的其他运营商
+        dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono "$_cp_ril" \
             org.ofono.NetworkRegistration.RegisterManually string:"$_cp_want" variant:string:NR >/dev/null 2>&1
-        logi "PLMN校验纠正: cur=$_cp_cur status=$_cp_status -> $_cp_want/NR"
     fi
 }
 
