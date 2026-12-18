@@ -1,8 +1,8 @@
 {
-  "version": "1.5.104",
+  "version": "1.5.105",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.104 新增指示灯空闲15秒自动熄灭(充电时保持常亮,不影响短按开关灯,按键可唤醒)；修正netenhance自IP探测(新机切广告拦截失败)；切网络模式不再清空SIM缓存致信息闪断；补齐led/ledw/clients/cloud/task/web到OTA清单",
+  "note": "v1.5.105 修WiFi6指示灯不熄灭：sz50d加载ledw.sh并每10s调ledw_ensure(此前worker从未启动)；ledw_start在无FYAPP_SELF时回退固定路径(新机sz50d驱动，FYAPP_SELF为空导致启动失败)",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "d9af5e669c1f2bc20d4fbe0c43ff31b60bf79243a1c0c3d590bc86b7972d4fca"
+      "sha256": "9641a5492ef1c0184b065eb72d635afed25e5ba00af502a2789d2dd4be482daa"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -57,7 +57,7 @@
     {
       "path": "/home/root/fyapp/lib/ledw.sh",
       "url": "files-new/ledw.sh",
-      "sha256": "1dc9a9ad7f5ce277c46de4b746831ae859ec11db80deb5e7ace3e7f2cd2986bc"
+      "sha256": "edd4d79edbf153a88072d177e5ed1e0234905b86193eff28f6b652dd12109024"
     },
     {
       "path": "/home/root/fyapp/lib/clients.sh",
@@ -82,7 +82,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "7fd80b7ca028be37cf7d3572e1638964a2ec4ebd8b309d27a0d1edfef15edae4"
+      "sha256": "76f463866abba44dfb35c680d21bf7b6dc928920fa88a83fcf076b4eca18916e"
     },
     {
       "path": "/home/root/bin/ttyd",
