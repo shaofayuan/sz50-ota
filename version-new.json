@@ -1,8 +1,8 @@
 {
-  "version": "1.5.97",
+  "version": "1.5.98",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.97 四运营商通用PLMN：按SIM MCC/MNC+现场运营商列表动态推导期望PLMN；SIM有卡但Present=false自动单独CFUN恢复；不再写死IMSI映射",
+  "note": "v1.5.98 老机PDP自愈入主循环：切卡切档后承载掉了自动重建(20s冷却)，修复多次切换后注册成功但没网",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "ed96e641d3d5a5bfc754ee92a5e91b49a57aaaa5f1f1ea9abb9d9389c0427ce8"
+      "sha256": "863e87e723f2efb627eea409c9044b05b5d5901e5d37b4f3b0789bf9bb3a50df"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
