@@ -19,6 +19,41 @@ pdp_ensure() {
     # 已有默认路由 → 数据正常，直接返回（绝大多数情况，零dbus开销）
     ip route 2>/dev/null | grep -q '^default ' && return 0
 
+    # ★★ 2026-12-18 关键修复（「切网络模式后断网」的最终根因）：
+    #   本平台（WiFi6 新机）的数据面由 **connman** 建立，不是 ofono 的
+    #   ConnectionContext —— 实测 /ril_0 和 /ril_1 都**没有**
+    #   org.ofono.ConnectionManager 接口（Introspect 里根本没有，GetContexts 报
+    #   UnknownMethod），所以下面那段走 `/ril_x/context1` SetProperty Active 的
+    #   老逻辑在本平台上**永远无效**（对象是残留、属性设不动）。
+    #   真实机制：每次切网络模式后，connman 会把该 SIM 的一串
+    #   `cellular_<imsi>_contextN` service 全部标成 available(*A)，但**不会自动连接**，
+    #   于是 State=idle、sipa_eth0 一直 DOWN、无默认路由 → 表现为"切完就断网"。
+    #   实测 `connmanctl connect cellular_<imsi>_context1` 后立刻 Connected、
+    #   sipa_eth0 UP、路由出现、ping 0% 丢包。
+    #   所以这里必须先走 connman：挑一个 available 的 cellular service 连上。
+    if command -v connmanctl >/dev/null 2>&1; then
+        _svc=$(connmanctl services 2>/dev/null | grep 'cellular_' | grep '^\*A' | sed -n '1p' \
+               | sed 's/^[*A ]*//' | awk '{print $NF}')
+        [ -n "$_svc" ] || _svc=$(connmanctl services 2>/dev/null | grep 'cellular_' \
+               | sed -n '1p' | sed 's/^[*A ]*//' | awk '{print $NF}')
+        if [ -n "$_svc" ]; then
+            connmanctl connect "$_svc" >/dev/null 2>&1
+            # 等接口起来（最多 12s）
+            _cw=0
+            while [ "$_cw" -lt 12 ]; do
+                ip route 2>/dev/null | grep -q '^default ' && break
+                sleep 1
+                _cw=$((_cw + 1))
+            done
+            if ip route 2>/dev/null | grep -q '^default '; then
+                logi "PDP: connman 已连接 $_svc (${_cw}s 后路由就绪)"
+                return 0
+            fi
+            logw "PDP: connman connect $_svc 未能在 ${_cw}s 内拉起路由"
+        fi
+    fi
+
+    # ---- 以下为 ofono ConnectionContext 路径（老平台/接口存在时才有意义）----
     _dc=$(dbus-send --system --print-reply --dest=org.ofono / \
         org.ofono.Manager.GetDataCard 2>/dev/null \
         | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | head -n1)
@@ -32,6 +67,8 @@ pdp_ensure() {
             | sed -n '/string "Type"/{n;s/.*string "\(.*\)".*/\1/p;}')
         [ "$_ty" = "internet" ] && { _ctx=$_c; break; }
     done
+    # ★ 本平台 context 对象可能整体不存在（无 ConnectionManager），此时直接放弃，
+    #   不要再去 SetProperty（会刷 InProgress/NotAvailable 并拖延主循环 20s+）。
     [ -n "$_ctx" ] || return 0
 
     # APN：优先配置文件，其次 cmnet（移动/联通通用）
