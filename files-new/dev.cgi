@@ -1430,6 +1430,40 @@ _at_slot() {
 
 # 取指定卡槽某条 AT 响应里 +XXX: 之后的内容
 _atval_slot() {
+    # ★ 2026-12-18 AT 通道优化（与老机同构）：高频只读查询先读 atcollect 快照，
+    #   命中就不碰串口。新机虽然 ofono 走 DBus，但 atgate 背后仍是唯一 AT 槽，
+    #   面板高速轮询照样会和 RIL 抢通道，所以同样需要这层。
+    _as_kind=""
+    case "$2" in
+        'AT+CEREG?'|'AT+CREG?'|'AT+CGREG?'|'AT+CSQ') _as_kind=sig ;;
+        'AT+C5GREG?'|'AT+COPS?')                     _as_kind=cell ;;
+    esac
+    if [ -n "$_as_kind" ]; then
+        if [ "$1" = "$(_active_slot)" ]; then
+            _as_ts=$(cat "/tmp/.at_snap_$_as_kind.ts" 2>/dev/null)
+            case "$_as_ts" in
+                ''|*[!0-9]*) ;;
+                *)
+                    if [ $(( $(date +%s) - _as_ts )) -le 6 ]; then
+                        # 快照内 AT 回包自带转义引号，用「取到下一个 key 为止」还原
+                        case "$_as_kind:$2" in
+                            sig:'AT+CEREG?')   _as_hit=$(sed -n 's/.*"Cereg":"//p' /tmp/.at_snap_sig.json 2>/dev/null | sed 's/","Creg.*//') ;;
+                            sig:'AT+CREG?')    _as_hit=$(sed -n 's/.*"Creg":"//p' /tmp/.at_snap_sig.json 2>/dev/null | sed 's/","st.*//') ;;
+                            sig:'AT+CSQ')      _as_hit=$(sed -n 's/.*"Csq":\([0-9]*\).*/\1/p' /tmp/.at_snap_sig.json 2>/dev/null) ;;
+                            cell:'AT+C5GREG?') _as_hit=$(sed -n 's/.*"C5greg":"//p' /tmp/.at_snap_cell.json 2>/dev/null | sed 's/","Band.*//') ;;
+                            cell:'AT+COPS?')   _as_hit=$(sed -n 's/.*"Cops":"//p' /tmp/.at_snap_cell.json 2>/dev/null | sed 's/","C5greg.*//') ;;
+                            *) _as_hit="" ;;
+                        esac
+                        _as_hit=$(printf '%s' "$_as_hit" | sed 's/\\"/"/g')
+                        if [ -n "$_as_hit" ]; then
+                            printf '%s' "$_as_hit"
+                            return 0
+                        fi
+                    fi
+                    ;;
+            esac
+        fi
+    fi
     _at_slot "$1" "$2" | sed -n "s/.*$3: *//p" | sed -n '1p' | tr -d '\r'
 }
 
@@ -2004,8 +2038,37 @@ api_get_sim() {
             _creg=$(_atval_slot "$_s" 'AT+CREG?' '+CREG')
             _rstat=$(printf '%s' "$_creg" | cut -d, -f2 | tr -dc '0-9')
             _csq=$(printf '%s' "$(_atval_slot "$_s" 'AT+CSQ' '+CSQ')" | cut -d, -f1 | tr -dc '0-9')
-            _num=$(_atval_slot "$_s" 'AT+CNUM' '+CNUM' | cut -d, -f2 | tr -d '"')
-            _num=$(printf '%s' "$_num" | tr -dc '0-9+')
+            # ★ 2026-12-18 与老机同构：本机号码(AT+CNUM)是静态签约信息，卡不换不会变。
+            #   ① 读到号码 → 永久缓存 simnum_<槽>_<ICCID>（正常手机卡立刻显示号码）
+            #   ② 读不到   → 只写时间戳 simnumneg_<槽>_<ICCID>，TTL 300s 自动重试
+            #      （物联卡 EF-MSISDN 未烧号属正常，但绝不能永久负缓存，
+            #        否则 AT 偶发失败会让正常手机卡永远读不出号码）
+            _num=""
+            _numcc="${_live_cc:-$_cc}"
+            case "$_numcc" in ''|*[!0-9A-Za-z]*) _numcc="" ;; esac
+            _numkey="simnum_${_s}_${_numcc}"
+            _numnegkey="simnumneg_${_s}_${_numcc}"
+            _num_skip=0
+            if [ -n "$_numcc" ]; then
+                _num=$(_conf_get "$_numkey" 2>/dev/null)
+                _numneg=$(_conf_get "$_numnegkey" 2>/dev/null)
+                case "$_numneg" in ''|*[!0-9]*) _numneg=0 ;; esac
+                if [ "$_numneg" -gt 0 ] && [ $(( $(date +%s) - _numneg )) -lt 300 ]; then
+                    _num_skip=1
+                fi
+            fi
+            if [ "$_num_skip" != "1" ] && [ -z "$_num" ]; then
+                _num=$(_atval_slot "$_s" 'AT+CNUM' '+CNUM' | cut -d, -f2 | tr -d '"')
+                _num=$(printf '%s' "$_num" | tr -dc '0-9+')
+                if [ -n "$_numcc" ]; then
+                    if [ -n "$_num" ]; then
+                        _conf_set "$_numkey" "$_num" 2>/dev/null
+                        _conf_set "$_numnegkey" 0 2>/dev/null
+                    else
+                        _conf_set "$_numnegkey" "$(date +%s)" 2>/dev/null
+                    fi
+                fi
+            fi
             # _slot_tech_text 回 "制式|PS注册态"：PS 注册态来自 +CEREG，是 5G SA 下
             # 唯一可信的“有没有网”判据（_rstat 用的 +CREG 在 SA 下会回非标准 8）。
             _tech_all=$(_slot_tech_text "$_s")
