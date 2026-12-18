@@ -2048,23 +2048,44 @@ api_get_sim() {
             # ★ 2026-12-18 用户 10 步方案 第4步「IMEI/ICCID/型号启动读一次」同理：
             #   本机号码(AT+CNUM)属于静态签约信息，卡不换就不会变。原来每 2s 采一次，
             #   实测几分钟内 158 次全是这条，是 AT 通道最大的浪费点。
-            #   ★ 负缓存：本机实测该卡 AT+CNUM 直接回 error（EF-MSISDN 未烧号），
-            #     这种情况下每拍重发毫无意义。空值也缓存为 "-"，换卡(ICCID 变)才重试。
+            #   ★ 分两种情况处理（用户要求：物联卡显示「流量卡」，正常手机卡必须显示号码）：
+            #     ① 读到号码 → 永久缓存（换卡 ICCID 变才失效）。手机卡立刻显示号码。
+            #     ② 读不到   → 只做**短期**负缓存（TTL 300s），不是永久。
+            #        原因：AT+CNUM 偶发超时/失败也会"读不到"，若永久记住，
+            #        手机卡会被永久误判成物联卡、再也读不出号码。
+            #        TTL 到期自动重试，正常手机卡最多 5 分钟内一定能显示出来。
             _num=""
             _numcc="${_live_cc:-$_cc}"
             case "$_numcc" in ''|*[!0-9A-Za-z]*) _numcc="" ;; esac
             _numkey="simnum_${_s}_${_numcc}"
+            _numnegkey="simnumneg_${_s}_${_numcc}"
             if [ -n "$_numcc" ]; then
                 _num=$(_conf_get "$_numkey" 2>/dev/null)
-                [ "$_num" = "-" ] && _num=""
+                # 负缓存有效期判断
+                _numneg=$(_conf_get "$_numnegkey" 2>/dev/null)
+                case "$_numneg" in ''|*[!0-9]*) _numneg=0 ;; esac
+                if [ "$_numneg" -gt 0 ] && [ $(( $(date +%s) - _numneg )) -lt 300 ]; then
+                    # 负缓存仍有效：这一拍不再发 AT
+                    [ -n "$_num" ] || _num=""
+                    _num_skip=1
+                else
+                    _num_skip=0
+                fi
+            else
+                _num_skip=0
             fi
-            if [ -z "$_num" ] && { [ -z "$_numcc" ] || [ "$(_conf_get "$_numkey" 2>/dev/null)" != "-" ]; }; then
+            if [ "$_num_skip" != "1" ] && [ -z "$_num" ]; then
                 _num=$(_atval_slot "$_s" 'AT+CNUM' '+CNUM' | cut -d, -f2 | tr -d '"')
                 _num=$(printf '%s' "$_num" | tr -dc '0-9+')
                 if [ -n "$_numcc" ]; then
-                    # 读到写号码，读不到写 "-" 表示「这张卡没有号码，别再问了」
-                    [ -n "$_num" ] && _conf_set "$_numkey" "$_num" 2>/dev/null \
-                                   || _conf_set "$_numkey" "-" 2>/dev/null
+                    if [ -n "$_num" ]; then
+                        # ① 拿到号码：永久缓存 + 清掉负缓存
+                        _conf_set "$_numkey" "$_num" 2>/dev/null
+                        _conf_set "$_numnegkey" 0 2>/dev/null
+                    else
+                        # ② 没拿到：只记时间戳，300s 后自动重试
+                        _conf_set "$_numnegkey" "$(date +%s)" 2>/dev/null
+                    fi
                 fi
             fi
             # _slot_tech_text 回 "制式|PS注册态"：PS 注册态来自 +CEREG，是 5G SA 下
