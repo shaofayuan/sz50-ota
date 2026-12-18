@@ -1,13 +1,13 @@
 {
-  "version": "1.5.105",
+  "version": "1.5.106",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.105 修WiFi6指示灯不熄灭：sz50d加载ledw.sh并每10s调ledw_ensure(此前worker从未启动)；ledw_start在无FYAPP_SELF时回退固定路径(新机sz50d驱动，FYAPP_SELF为空导致启动失败)",
+  "note": "v1.5.106 修切模式后SIM卡不显示：前端post()不再置空S.sim/S.net(repaintSoon仅60ms而api/get/sim需3s,置空会画出空卡槽),改为保留旧值待新数据落地重绘；飞行/改串改软失效",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "5199bae9e85733c8b4cb90c790ae45e3faf98fdfb7523cebe90e740efa9d50d1"
+      "sha256": "cd6a80eea9794827c6b8c69ad1a1dce4a38e888588cb86b59cdace62beeeda05"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "9641a5492ef1c0184b065eb72d635afed25e5ba00af502a2789d2dd4be482daa"
+      "sha256": "1f41132d876a2926e2ffb4b90795d879fb77f21109e8bc180b8b61c66eb3a9a3"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "613e950ea600bab213f734e6698027efe3bff3069dcb7744df299bb04213a44f"
+      "sha256": "b3d5543e9beeaa3f18f8ab6bacfb4d0f088d2d09ab527e85eb37aef11a139d4a"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
