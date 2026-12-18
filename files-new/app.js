@@ -409,6 +409,13 @@
         }).then(function (d) {
             dropCache();
             PAGE_DIRTY[current] = false;   /* 提交成功：解除脏态，允许后台重绘 */
+            /* ★ 2026-12-18：写操作后立即重绘当前页。
+               切卡/改档后设备状态已变，但 S.sim / S.net 还是操作前的值；
+               原来只清缓存不重绘，面板会一直挂着旧卡的数据（如旧卡的「5G NR / 99」），
+               直到别处碰巧触发 render 才更新。这里先清空前端快照避免旧值残留，
+               再按当前页重新拉取并重绘（空对象而非 null，保持 render 容错）。 */
+            S.sim = {}; S.net = {};
+            setTimeout(function () { tickPage(); repaintSoon(); }, 0);
             return d;
         });
     }
@@ -1959,7 +1966,8 @@
 
     /* ==================== 页 8：DHCP 设置 ==================== */
 
-    /* ==================== APN 设置（选择接入点 / 新建接入点 分离）==================== */
+    /* ==================== APN 设置 ==================== */
+    /* ★ 2026-12-16：多APN界面依赖的常量与工具函数(同步新机时遗漏) */
     var APN_AUTH = [['none','无认证'],['pap','PAP'],['chap','CHAP']];
     var APN_PROTO = [['IP','IPv4'],['IPv6','IPv6'],['IPV4V6','IPv4/IPv6'],['dual','双栈(自动)']];
     function optsOf(pairs, cur) {
@@ -2093,7 +2101,7 @@
         if (!avail) {
             $('#view').innerHTML = '<div class="grid g2">' + card({
                 title: '网络增强', sub: 'DNS 转发 / 广告拦截 / IPv6 端口转发', icon: 'globe', color: 'c-blue', grad: 'g-blue',
-                body: alertBox('当前设备（WiFi5）不支持网络增强，仅 WiFi6 新机可用。', 'warn')
+                body: alertBox('网络增强模块未就绪（缺少 netenhance.sh），请重新刷机。', 'warn')
             }) + '</div>';
             return;
         }
@@ -3265,6 +3273,31 @@
                     });
                 });
                 break;
+            /* ★ 老机单APN界面：保存/恢复默认按钮的事件处理。
+               之前界面有按钮但无case，点保存无反应（历史遗留bug）。 */
+            case 'apnSave':
+                run(function () {
+                    var name = ($('#apnName') || {}).value || '';
+                    var user = ($('#apnUser') || {}).value || '';
+                    var pass = ($('#apnPass') || {}).value || '';
+                    var auth = ($('#apnAuth') || {}).value || 'none';
+                    if (!name.trim()) { toast('APN 名称不能为空', 'warn'); return; }
+                    return act('api/apn/set', {
+                        name: name.trim(), user: user, pass: pass, auth: auth
+                    }).then(function () {
+                        toast('APN 已保存，正在重新注册网络…', 'ok');
+                        setTimeout(function () { pageApn(); }, 2500);
+                    });
+                });
+                break;
+            case 'apnReset':
+                run(function () {
+                    return act('api/apn/reset', {}).then(function () {
+                        toast('已恢复默认 APN (cmnet)，正在重新注册…', 'ok');
+                        setTimeout(function () { pageApn(); }, 2500);
+                    });
+                });
+                break;
             case 'apnSelect':
                 var selId = t.getAttribute('data-id');
                 if (!selId) break;
@@ -3564,9 +3597,15 @@
     };
 
     /* 刷一路接口。get() 内部按 TTL 判断该不该真的发请求，
-       所以这里 1s 调一次并不会变成 1s 一次真请求。 */
+       所以这里 1s 调一次并不会变成 1s 一次真请求。
+       ★ 2026-12-18 修「切卡后面板仍是旧数据、必须等新数据覆盖」：
+         原来这里只把数据写进 S.xxx，从不重绘，DOM 永远停在切换那一刻的画面。
+         双卡切换后旧卡的「5G NR / Csq 99」会一直挂着，直到别处碰巧触发 render。
+         现在每路落地后都走 repaintSoon()（60ms 合并、编辑中不打断）。
+         repaint 是整块重拼 HTML，空字段会如实渲染成 "--"，不会残留旧值。 */
     function refreshSrc(p) {
-        (SRC_LOAD[p] || get)(p).then(null, function () {});
+        var fn = SRC_LOAD[p] || get;
+        fn(p).then(function () { repaintSoon(); }, function () {});
     }
 
     /* 1s 一拍：只刷当前页要的接口 */
