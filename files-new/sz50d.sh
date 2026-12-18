@@ -23,7 +23,9 @@ export FYAPP_HOME
 . "$FYAPP_HOME/lib/common.sh"
 
 # 加载我方模块函数（hotspot_ensure 绝不调用，只取查询函数）
-for m in hotspot state led clients web net netenhance; do
+# ★ 2026-12-18 必须加载 ledw：新机没有 fyapp 主循环，ledw_ensure 只在那里被调用，
+#   不加载/不调用 → LED worker 永远不起 → 15s 空闲熄灭不生效（实测新机灯常亮）。
+for m in hotspot state led ledw clients web net netenhance; do
     [ -f "$FYAPP_LIB/$m.sh" ] && . "$FYAPP_LIB/$m.sh"
 done
 
@@ -599,6 +601,9 @@ while true; do
         command -v state_collect >/dev/null 2>&1 && state_collect
     fi
     command -v led_update >/dev/null 2>&1 && led_update
+    # ★ 2026-12-18 LED worker 看护：worker 负责 100ms 灯态刷新 + 15s 空闲熄灭计时。
+    #   新机没有 fyapp 主循环，必须由 sz50d 保活，否则灯永远不灭（实测）。
+    [ $((_tick % 2)) -eq 0 ] && command -v ledw_ensure >/dev/null 2>&1 && ledw_ensure
     [ $((_tick % 3)) -eq 0 ] && command -v clients_update >/dev/null 2>&1 && clients_update
 
     sleep "$INTERVAL"
