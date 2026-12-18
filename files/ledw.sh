@@ -68,12 +68,18 @@ ledw_running() {
 ledw_start() {
     ledw_running && { echo "ledw 已在运行 (pid $(cat "$LEDW_PID" 2>/dev/null))"; return 0; }
     rm -f "$LEDW_PID"
+    # ★ 2026-12-18 WiFi6 新机修复：FYAPP_SELF 只在 fyapp 主程序里定义，
+    #   新机由 sz50d.sh 驱动（不加载 fyapp）→ FYAPP_SELF 为空 → 原来这里
+    #   会执行 `setsid "" ledw run` 直接失败，LED worker 永远起不来，
+    #   15s 空闲熄灭自然不生效。这里回退到固定路径。
+    _self=${FYAPP_SELF:-/home/root/fyapp/fyapp}
+    [ -x "$_self" ] || _self=/home/root/fyapp/fyapp
     # 注意：这里必须是 `ledw run` 直接进主循环；若用 `ledw start`，新进程会
     # 再次走进 ledw_start → 无限递归拉起。
     if command -v setsid >/dev/null 2>&1; then
-        setsid "$FYAPP_SELF" ledw run >/dev/null 2>&1 &
+        setsid "$_self" ledw run >/dev/null 2>&1 &
     else
-        nohup "$FYAPP_SELF" ledw run >/dev/null 2>&1 &
+        nohup "$_self" ledw run >/dev/null 2>&1 &
     fi
     _i=0
     while [ "$_i" -lt 25 ]; do
