@@ -118,6 +118,38 @@ _plmn_from_imsi() {
 }
 
 # 统一入口：HPLMN(卡内) → IMSI → SIM MCC/MNC
+# ★ 2026-12-18 AT 采集线程看护（与老机同构）：
+#   atcollect 是唯一允许发 AT 的常驻进程，分级采集（1s 信号 / 2s 频段·小区 /
+#   5s 温度电压 / 启动一次 IMEI·ICCID），落 /tmp/.at_snap_*.json 供 CGI 只读。
+#   单实例由 atcollect 自身 mkdir 锁保证；这里只做 ps 实测去重（保留最早）。
+ATCOLLECT=/home/root/bin/atcollect
+ATCOLLECT_PID=/tmp/.at_collect.pid
+atcollect_ensure() {
+    [ -x "$ATCOLLECT" ] || return 0
+    _pids=$(ps | grep '[a]tcollect --loop' | grep -v grep | awk '{print $1}')
+    _n=$(printf '%s\n' "$_pids" | grep -c .)
+    if [ "$_n" -ge 1 ]; then
+        if [ "$_n" -gt 1 ]; then
+            _keep=$(printf '%s\n' "$_pids" | sort -n | head -n 1)
+            for _q in $_pids; do
+                [ "$_q" = "$_keep" ] || kill -9 "$_q" 2>/dev/null
+            done
+            logw "AT 采集线程重复($_n 份)，已保留 $_keep"
+            _keep_p=$_keep
+        else
+            _keep_p=$_pids
+        fi
+        printf '%s' "$_keep_p" > "$ATCOLLECT_PID" 2>/dev/null
+        return 0
+    fi
+    rm -rf /tmp/.at_collect.lock.d 2>/dev/null
+    "$ATCOLLECT" --loop >/dev/null 2>&1 &
+    sleep 1
+    _p=$(cat /tmp/.at_collect.lock.d/pid 2>/dev/null)
+    [ -n "$_p" ] && printf '%s' "$_p" > "$ATCOLLECT_PID" 2>/dev/null
+    logi "AT 采集线程已拉起 (pid ${_p:-?})"
+}
+
 _expected_plmn() {
     _ep_ril=${1:-/ril_0}
     _ep_slot=$(printf '%s' "$_ep_ril" | tr -dc '0-9')
@@ -153,26 +185,44 @@ hplmn_cache_invalidate() {
     return 0
 }
 
-# ★ 2026-12-18 SIM 丢失自愈：AT+CCID 能读到卡但 ofono Present=false 时，
-#   只对该槽单独 CFUN=0/1，不碰数据卡、不借卡，避免卡一卡二跳。
+# ★ 2026-12-18 SIM 丢失自愈（纯 DBus 版，绝不发 AT）：
+#   与老机 net.sh 同构。新机 atgate 背后同样是唯一 AT 槽，用 AT+CCID/AT+CFUN
+#   探测会和 RIL 轮询抢通道（老机实测会打出 parcel is too small → rild 断开）。
+#   Present=false 且该槽曾识别过卡时，用 SimManager.SimRefresh 触发重新枚举。
 SIM_PRESENT_MARK=/tmp/.sim_present_ts
 sim_present_ensure() {
     _now=$(date +%s 2>/dev/null)
     _last=$(cat "$SIM_PRESENT_MARK" 2>/dev/null)
     case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-    [ $((_now - _last)) -ge 30 ] 2>/dev/null || return 0
+    [ $((_now - _last)) -ge 60 ] 2>/dev/null || return 0
     echo "$_now" > "$SIM_PRESENT_MARK" 2>/dev/null
     for _ril in /ril_0 /ril_1; do
         _present=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.SimManager.GetProperties 2>/dev/null \
                    | sed -n '/string "Present"/{n;s/.*variant *boolean *\(.*\)/\1/p;}')
         [ "$_present" = "true" ] && continue
-        _ccid=$(ATCMD_NODE=$_ril /sbin/atcmd 'AT+CCID' 2>/dev/null | sed -n 's/^+CCID: *"\(.*\)".*/\1/p')
-        [ -n "$_ccid" ] || continue
-        ATCMD_NODE=$_ril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
-        sleep 1
-        ATCMD_NODE=$_ril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
-        logi "SIM丢失自愈: $_ril CCID=$_ccid 已单独CFUN复位"
+        # 只对「曾经识别过卡」的槽重枚举，避免对空槽反复动作
+        _known=$(conf_get "sim_ccid_slot$(printf '%s' "$_ril" | tr -dc '0-9')" 2>/dev/null)
+        [ -n "$_known" ] || continue
+        dbus-send --system --print-reply --dest=org.ofono "$_ril" \
+            org.ofono.SimManager.SimRefresh >/dev/null 2>&1
+        logi "SIM丢失自愈: $_ril Present=false，已发 SimRefresh(DBus)"
     done
+    return 0
+}
+
+# 记录两槽 ICCID（纯 DBus，10min 一次），供上面「曾识别过」判据使用
+sim_ccid_remember() {
+    _now=$(date +%s 2>/dev/null)
+    _last=$(cat /tmp/.sim_ccid_ts 2>/dev/null)
+    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+    [ $((_now - _last)) -ge 600 ] 2>/dev/null || return 0
+    echo "$_now" > /tmp/.sim_ccid_ts 2>/dev/null
+    for _ril in /ril_0 /ril_1; do
+        _cc=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.SimManager.GetProperties 2>/dev/null \
+              | sed -n '/string "CardIdentifier"/{n;s/.*string "\(.*\)".*/\1/p;}')
+        [ -n "$_cc" ] && conf_set "sim_ccid_slot$(printf '%s' "$_ril" | tr -dc '0-9')" "$_cc" 2>/dev/null
+    done
+    return 0
 }
 
 # ★ 2026-12-18 根因校验（全档位）：RIL 可能驻留 n78 的 46011 电信/46001 联通 NR，
@@ -465,6 +515,8 @@ while true; do
     _tick=$((_tick + 1))
     # Web终端(ttyd)看护放循环最前：不依赖 AP 启动结果，开机/重启后第一时间拉起
     command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
+    # AT 采集线程看护：唯一发 AT 的常驻进程，被 kill/崩溃后负责拉起
+    atcollect_ensure
 
     # 网模校对（2026-12-18）：RIL 会在开机后延迟把 TechnologyPreference 冲回自己的 NV 值，
     # 曾出现开机时 ofono 短暂报 auto→回放判成功→随后被 RIL 改成 5G only→设备脱网且不再重试。
@@ -474,6 +526,7 @@ while true; do
     # 实测原逻辑要 ~90s 才把「仅5G」回放下去，这段窗口机器实际跑在默认自动档。
     if [ "$NETMODE_OK" = "0" ] || [ $((_tick % 6)) -eq 0 ]; then
         _netmode_restore >/dev/null 2>&1 && NETMODE_OK=1
+        sim_ccid_remember
         sim_present_ensure
         _check_plmn
         # ★ 2026-12-18「仅5G」语义保持：绝不自动回落 LTE。
