@@ -1,8 +1,8 @@
 {
-  "version": "1.5.102",
+  "version": "1.5.103",
   "platform": "",
   "released": "2026-12-18",
-  "note": "v1.5.102 号码显示：物联卡无MSISDN显示「流量卡」，正常手机卡读到的号码照常显示；CNUM负缓存改为300s TTL(原永久负缓存会把偶发失败误判成物联卡、手机卡永远读不出号码)",
+  "note": "v1.5.103 WiFi6新机适配AT优化：dev.cgi/state.sh加atcollect快照优先层(切断面板直连AT)；sz50d接入atcollect看护(唯一采集线程、ps去重)；SIM自愈改纯DBus(SimRefresh)不再抢AT；CNUM 300s TTL缓存；state.sh两平台统一",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -67,7 +67,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "672c53433460563141478f57353b5f567108dda8d7e3689c833fe65766507a43"
+      "sha256": "ef88725d491f08b102b296f4ed266542b4728c701cdda4b534d82bdfb68f4514"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
@@ -132,7 +132,7 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files/state.sh",
-      "sha256": "18a4875344815a4d3711228c8660a75f1c2346a4ce76a6e95aa1bec2a4129119"
+      "sha256": "a7a41de0847c9fa6d175f7773661db090fa3e393be4e4a776daf4e6b5399fad6"
     },
     {
       "path": "/home/root/sz50d.sh",
