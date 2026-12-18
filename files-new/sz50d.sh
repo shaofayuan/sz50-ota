@@ -85,17 +85,10 @@ _netmode_restore() {
         #   导致 CEREG 2,8 无服务。用户选「仅5G」时必须补写已验证的 128,1 并只复位
         #   目标槽（不碰数据卡/不对面槽 CFUN），卡1才能拿到 SA NR。
         if [ "$_pref" = "NR 5G only" ]; then
-            # n78=电信/联通 NR，移动 SIM 会 emergency；n41=移动 NR，必须锁 n41
-            /sbin/atcmd 'AT+SPLBAND=2,0,0,16,0' >/dev/null 2>&1
-            conf_set nr41_lock 1 2>/dev/null
             /sbin/atcmd 'AT+SPTESTMODE=128,1' >/dev/null 2>&1
             ATCMD_NODE=$_ril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
             sleep 1
             ATCMD_NODE=$_ril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
-        elif [ "$(conf_get nr41_lock 2>/dev/null)" = "1" ]; then
-            # 从仅5G切走：只清我方加的 n41 锁，不碰用户手动锁频
-            /sbin/atcmd 'AT+SPLBAND=2,0,0,0,0' >/dev/null 2>&1
-            conf_set nr41_lock 0 2>/dev/null
         fi
         logi "网模回放: $_ril $_cur -> $_pref"
         return 0
@@ -309,9 +302,7 @@ while true; do
                     | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
             case "$_fril" in /ril_0|/ril_1) ;; *) _fril=/ril_0 ;; esac
             if [ "$NR_FAIL" -ge 3 ] && [ "$NR_REGRAB" = "0" ]; then
-                # 第一段：现场有 NR 小区但 SA 没驻留，重发已验证序列抢一次（含 n41 锁）
-                /sbin/atcmd 'AT+SPLBAND=2,0,0,16,0' >/dev/null 2>&1
-                conf_set nr41_lock 1 2>/dev/null
+                # 第一段：现场有 NR 小区但 SA 没驻留，重发已验证序列抢一次
                 /sbin/atcmd 'AT+SPTESTMODE=128,1' >/dev/null 2>&1
                 ATCMD_NODE=$_fril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
                 sleep 1
