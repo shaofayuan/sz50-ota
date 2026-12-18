@@ -2301,6 +2301,20 @@ _pref_of_mode() {
     esac
 }
 
+# ★ 2026-12-18：读取当前已注册运营商 PLMN，供「仅5G」复位后强制注册 NR。
+#   实测不锁 PLMN 时 RIL 可能驻留 n78 的 46011 电信 NR（SIM 是 46013 移动）→ emergency；
+#   强制回注册到原 SIM 的 PLMN + NR 后稳定拿到 n41 46000，不需要锁频段。
+#   必须在切档前（还处在 auto 且已注册时）抓取，复位后可能已变 emergency。
+_get_reg_plmn() {
+    _gp_ril=${1:-/ril_0}
+    _gp_p=$(dbus-send --system --print-reply --dest=org.ofono "$_gp_ril" org.ofono.NetworkRegistration.GetProperties 2>/dev/null)
+    _gp_mcc=$(printf '%s\n' "$_gp_p" | sed -n '/string "MobileCountryCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _gp_mnc=$(printf '%s\n' "$_gp_p" | sed -n '/string "MobileNetworkCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    case "$_gp_mcc" in *[!0-9]*|'') return 1 ;; esac
+    case "$_gp_mnc" in *[!0-9]*|'') return 1 ;; esac
+    printf '%s%s' "$_gp_mcc" "$_gp_mnc"
+}
+
 # AT+SPTESTMODE 直写选网（2026-10-25 新增，stub rild 专用路径）。
 # 为什么需要它：sprdrild 换成 stub 后 ofono 没有 RadioSettings 接口，下面那套 dbus
 # 选网链整个是死的（GetDataCard 报 SimNotReady、SetProperty UnknownMethod），
@@ -2376,6 +2390,10 @@ _api_netmode_at() {
     _tril=$(_ril_of "$_aslot")
     _need_nr=0
     case "$_amode" in 128|131|134|900) _need_nr=1 ;; esac
+    # 切档前抓当前已注册 PLMN（auto/LTE 态），供仅5G复位后强制注册 NR
+    _plmn128=$(_get_reg_plmn "$_tril")
+    echo "$(date '+%F %T') PLMN_CAPTURE ril=$_tril val=[$_plmn128]" >> /home/root/fyapp/log/api_write.log 2>/dev/null
+    [ -n "$_plmn128" ] && _conf_set plmn_nr "$_plmn128"
     setsid sh -c "
         if [ '$_need_nr' = '1' ]; then
             sleep 2
@@ -2392,6 +2410,18 @@ _api_netmode_at() {
             /sbin/atcmd 'AT+SPTESTMODE=$_nmpair' >/dev/null 2>&1
             _i=\$((_i + 1))
         done
+        if [ '$_amode' = '128' ] && [ -n '$_plmn128' ]; then
+            # 等注册起来后再强制原 PLMN 的 NR，避免 RIL 跳到 n78 电信/联通
+            _j=0
+            while [ \$_j -lt 10 ]; do
+                _cst=\$(/sbin/atcmd 'AT+CEREG?' 2>/dev/null | sed -n 's/^+CEREG: *//p' | cut -d, -f2 | tr -dc '0-9')
+                case \"\$_cst\" in 1|5) break ;; esac
+                sleep 3
+                _j=\$((_j + 1))
+            done
+            dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono '$_tril' \
+                org.ofono.NetworkRegistration.RegisterManually string:'$_plmn128' variant:string:NR >/dev/null 2>&1
+        fi
     " >/dev/null 2>&1 &
     # 把写入的档位一起返回，前端拿到就能立刻把选中的按钮画上，不必等回读
     _nm="卡槽 $_aslot 已设为 $(_netmode_name "$_amode")（正在重新选网，通常几秒内恢复上网）"
@@ -2569,6 +2599,9 @@ api_set_netmode() {
                     ATCMD_NODE=$_tril1 /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
                     sleep 1
                     ATCMD_NODE=$_tril1 /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+                    # 退出「仅5G」时恢复自动选网（清掉手动 PLMN 注册）
+                    dbus-send --system --print-reply --dest=org.ofono '$_tril1' \
+                        org.ofono.NetworkRegistration.Register >/dev/null 2>&1
                 " >/dev/null 2>&1 &
                 ;;
         esac
