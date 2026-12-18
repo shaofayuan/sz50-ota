@@ -1,0 +1,48 @@
+#!/bin/sh
+# atsnap - 给 CGI 用的 AT 快照读取层（2026-12-18）
+#
+# 目的（用户 10 步方案的第 1 + 3 + 8 步）：
+#   - 切断 Web 直连 AT：CGI 优先从 atcollect 落的快照取值
+#   - 合并重复请求：同一拍内多个接口要同一个值，只读一次文件
+#   - 快照 + 短历史：读不到新鲜快照才回退到直连 AT（并且带 2s 超时）
+#
+# 用法（在 sh 脚本里 source，或直接命令行调用）：
+#   atsnap get sig Cereg        -> 取 /tmp/.at_snap_sig.json 的 Cereg 字段
+#   atsnap get cell Band        -> 取 Band
+#   atsnap fresh sig 3          -> 快照是否在 3 秒内（新鲜），回 0/1
+#   atsnap field sig st         -> 只取标量字段
+#
+# 设计约束：
+#   - 只读文件，绝不开串口；调用者拿不到就自己决定要不要回退 AT
+#   - 所有字段都是 atcollect 采到的原始值，不做业务解释（解释留在 dev.cgi）
+
+SNAP_DIR=/tmp
+SNAP_MAX_AGE_DEFAULT=6
+
+_json_field() {
+    # 从扁平 JSON 里取 "Key": 值（值可能是数字、带转义引号的字符串）
+    _k=$1; _f=$2
+    sed -n "s/.*\"$_k\":\"\{0,1\}\([^\"]*\)\"\{0,1\},\{0,1\}.*/\1/p" "$_f" 2>/dev/null | head -n 1
+}
+
+case "$1" in
+    fresh)
+        # fresh <kind> [max_age]：0=新鲜 1=过期或缺失
+        _k=$2; _max=${3:-$SNAP_MAX_AGE_DEFAULT}
+        _ts=$(cat "$SNAP_DIR/.at_snap_$_k.ts" 2>/dev/null)
+        case "$_ts" in ''|*[!0-9]*) exit 1 ;; esac
+        [ $(( $(date +%s) - _ts )) -le "$_max" ] && exit 0 || exit 1
+        ;;
+    get)
+        _k=$2; _key=$3
+        _f="$SNAP_DIR/.at_snap_$_k.json"
+        [ -s "$_f" ] || exit 1
+        _v=$(_json_field "$_key" "$_f")
+        [ -n "$_v" ] || exit 1
+        printf '%s' "$_v"
+        ;;
+    *)
+        echo "usage: atsnap {fresh <kind> [age]|get <kind> <key>}" >&2
+        exit 2
+        ;;
+esac
