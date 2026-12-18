@@ -61,6 +61,26 @@ SIM_TTL=10
 # 写操作后丢弃双卡缓存与网络缓存（这些写操作都会改变网络信息），面板立刻看到新值
 _sim_cache_drop() { rm -f "$SIM_CACHE" "$SIM_STAMP" "$NET_CACHE" "$NET_STAMP" 2>/dev/null; }
 
+# ★ 2026-12-18 软化失效（修「切换网络模式时 SIM 信息消失一会」）：
+#   _sim_cache_drop 是硬删——删完之后重建一次要串十几条 AT，实测约 3s。
+#   若前端正好在这 3s 内轮询（1s 一拍，必然命中），读到的是「没缓存 → 现算」，
+#   而 modem 此时正在 CFUN 复位/重新搜网，AT 读卡大概率失败 → Present/CIMI/CCID
+#   全空 → 面板上 SIM 信息整块消失，等搜网完成下一拍才恢复。
+#   这正是用户反馈的现象：切网络模式后信息消失一会，刷新/有网才回来。
+#   对策：写操作只把时间戳改旧（让缓存「过期但可读」），不删内容。
+#   这样这 3s 窗口里前端仍拿到**上一拍的完整数据**，只是稍旧；等真值算出来再覆盖。
+#   既不影响「写后看到新值」（TTL 立即过期，下一次请求就会重算），也不会有空窗。
+_sim_cache_soft_drop() {
+    _sd=$(date +%s 2>/dev/null); case "$_sd" in ''|*[!0-9]*) _sd=0 ;; esac
+    if [ -f "$SIM_CACHE" ]; then
+        # 回退 1 小时：远超 SIM_TTL(10s)，下次请求必定重算，但内容还在
+        printf '%s' "$(( _sd - 3600 ))" > "$SIM_STAMP" 2>/dev/null
+    fi
+    if [ -f "$NET_CACHE" ]; then
+        printf '%s' "$(( _sd - 3600 ))" > "$NET_STAMP" 2>/dev/null
+    fi
+}
+
 # ★ 2026-12-17 写操作后统一失效所有只读快照缓存：SIM/NET/SYS 快照、锁小区列表缓存、
 #   活动槽缓存、小区扫描缓存都在内。否则写完后轮询仍命中旧快照（6~10s TTL），
 #   面板先显示「前一会的数据」，要过一阵或手动刷新才变。
@@ -2124,6 +2144,21 @@ api_get_sim() {
     _body="{\"Code\":0,\"Error\":\"\",\"Data\":{\"ActiveSlot\":$_act,\"TechPref\":\"$(_jesc "$_tp")\",\"Slots\":[${_arr%,}]}}"
     # 切卡进行中不写快照：否则把中间态固化下来，切完面板会先显示「仅4G」(见 SWITCH_LOCK 说明)
     if ! _sim_switch_busy; then
+        # ★ 2026-12-18 空值保护（修「切网络模式后 SIM 信息消失」）：
+        #   切档瞬间 modem 正在 CFUN 复位/重搜网，读卡会失败 → 两槽全判成无卡。
+        #   若旧快照里明明有卡，说明这是中间态而不是真拔卡，此时**不覆盖**快照，
+        #   直接沿用旧值返回，面板就不会闪成空。
+        #   判据：新结果里两槽 Present 都是 false，且旧快照里至少有一槽 true。
+        _new_has=$(printf '%s' "$_body" | grep -c '"Present":"true"')
+        if [ "${_new_has:-0}" = "0" ] && [ -s "$SIM_CACHE" ]; then
+            _old_has=$(grep -c '"Present":"true"' "$SIM_CACHE" 2>/dev/null)
+            case "$_old_has" in ''|*[!0-9]*) _old_has=0 ;; esac
+            if [ "$_old_has" -gt 0 ]; then
+                # 保留旧快照与时间戳，本次直接回旧值（下一次请求继续尝试重算）
+                _out "$(cat "$SIM_CACHE" 2>/dev/null)"
+                return 0
+            fi
+        fi
         printf '%s' "$_body" > "$SIM_CACHE"
         printf '%s' "$_now" > "$SIM_STAMP"
     fi
@@ -2502,7 +2537,10 @@ _api_netmode_at() {
 }
 
 api_set_netmode() {
-    _sim_cache_drop
+    # ★ 2026-12-18 用软化失效替代硬删：切档会触发 CFUN 复位/重新搜网（约 3s），
+    #   这段窗口里读卡会失败。硬删缓存会让面板 SIM 信息整块消失；
+    #   软化后前端仍读到上一拍的完整数据，搜网完成即被新值覆盖。
+    _sim_cache_soft_drop
     _body=$(_read_body)
     # 2026-12-17 写操作溯源：只记真实的切卡/改档请求，便于区分面板点击与设备自发行为
     echo "$(date '+%F %T') SET_NETMODE body=$_body remote=$REMOTE_ADDR" >> /home/root/fyapp/log/api_write.log 2>/dev/null
