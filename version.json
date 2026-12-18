@@ -1,8 +1,8 @@
 {
-  "version": "1.5.106",
+  "version": "1.5.107",
   "platform": "",
   "released": "2026-12-18",
-  "note": "v1.5.106 修切模式后SIM卡不显示：前端post()不再置空S.sim/S.net(repaintSoon仅60ms而api/get/sim需3s,置空会画出空卡槽),改为保留旧值待新数据落地重绘；飞行/改串改软失效",
+  "note": "v1.5.107 修WiFi6多切换网络崩溃：_check_plmn在PLMN读空(切档/搜网中)时误判为错误并反复RegisterManually打断注册+加60s限速；atcollect去重按ppid只认主进程(原来把fork出的AT子进程当重复实例,712次误杀)；网模回放仅在档位非法时兜底不越权写AT；netmode/PLMN/PDP错开节拍避免ofono InProgress互撞；pdp_ensure加InProgress重试+等路由回来",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -77,7 +77,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "1f41132d876a2926e2ffb4b90795d879fb77f21109e8bc180b8b61c66eb3a9a3"
+      "sha256": "3781b3a39967688f946330147deac66fad9ffd91894741739683211627562bb3"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
