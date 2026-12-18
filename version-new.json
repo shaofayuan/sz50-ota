@@ -1,8 +1,8 @@
 {
-  "version": "1.5.103",
+  "version": "1.5.104",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.103 WiFi6新机适配AT优化：dev.cgi/state.sh加atcollect快照优先层(切断面板直连AT)；sz50d接入atcollect看护(唯一采集线程、ps去重)；SIM自愈改纯DBus(SimRefresh)不再抢AT；CNUM 300s TTL缓存；state.sh两平台统一",
+  "note": "v1.5.104 新增指示灯空闲15秒自动熄灭(充电时保持常亮,不影响短按开关灯,按键可唤醒)；修正netenhance自IP探测(新机切广告拦截失败)；切网络模式不再清空SIM缓存致信息闪断；补齐led/ledw/clients/cloud/task/web到OTA清单",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "ef88725d491f08b102b296f4ed266542b4728c701cdda4b534d82bdfb68f4514"
+      "sha256": "d9af5e669c1f2bc20d4fbe0c43ff31b60bf79243a1c0c3d590bc86b7972d4fca"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "4ab786ca20c97d13c5fab16b7241963d254eb369394fc66739f0f2003393b9cc"
+      "sha256": "613e950ea600bab213f734e6698027efe3bff3069dcb7744df299bb04213a44f"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
@@ -42,12 +42,42 @@
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
       "url": "files-new/netenhance.sh",
-      "sha256": "e0883c573f408a7b3d5aaea46b06f35bc0cfe19d9a3924bfc158e3d466567f48"
+      "sha256": "3c7a82d3f67f29bac8e7dc72e6b15f7c330849c30eb6c52f6cf792b4f0b7f34f"
     },
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
       "url": "files-new/apnctl.sh",
       "sha256": "780231b816fea9775e56092097b70781005b07c427026b26e23f2d9aa3d1cf31"
+    },
+    {
+      "path": "/home/root/fyapp/lib/led.sh",
+      "url": "files-new/led.sh",
+      "sha256": "a5c365e15a4dfbefbeeebf743df5c898503d22a511cd09653376da5a77cbaf81"
+    },
+    {
+      "path": "/home/root/fyapp/lib/ledw.sh",
+      "url": "files-new/ledw.sh",
+      "sha256": "1dc9a9ad7f5ce277c46de4b746831ae859ec11db80deb5e7ace3e7f2cd2986bc"
+    },
+    {
+      "path": "/home/root/fyapp/lib/clients.sh",
+      "url": "files-new/clients.sh",
+      "sha256": "26b320bd30af8f6f4cc99767018868cbe488063de3ab8e7b5474c73eb8904460"
+    },
+    {
+      "path": "/home/root/fyapp/lib/cloud.sh",
+      "url": "files-new/cloud.sh",
+      "sha256": "c934cef5d964ad5dbadf03ddee77ac7419456432ff838ff3db3678fe4c744574"
+    },
+    {
+      "path": "/home/root/fyapp/lib/task.sh",
+      "url": "files-new/task.sh",
+      "sha256": "5f9b94046d86d4f9a4333b14880115ea945925d57aa6e9bcc5d85d61a596dc60"
+    },
+    {
+      "path": "/home/root/fyapp/lib/web.sh",
+      "url": "files-new/web.sh",
+      "sha256": "a5aa244ef8c0bee7822a373e1402f24427e2a51d639ebd61782a3977528caa07"
     },
     {
       "path": "/home/root/sz50d.sh",
