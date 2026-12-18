@@ -262,13 +262,37 @@ sim_present_ensure() {
     _now=$(date +%s 2>/dev/null)
     _last=$(cat "$SIM_PRESENT_MARK" 2>/dev/null)
     case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-    [ $((_now - _last)) -ge 60 ] 2>/dev/null || return 0
+    # ★ 2026-12-18 由 60s 缩到 15s：CFUN=0 残留会让卡彻底"消失"，
+    #   60s 太久（用户已经看到卡槽不见了）。15s 仍远大于一次 dbus 往返。
+    [ $((_now - _last)) -ge 15 ] 2>/dev/null || return 0
     echo "$_now" > "$SIM_PRESENT_MARK" 2>/dev/null
     for _ril in /ril_0 /ril_1; do
         _present=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.SimManager.GetProperties 2>/dev/null \
                    | sed -n '/string "Present"/{n;s/.*variant *boolean *\(.*\)/\1/p;}')
         [ "$_present" = "true" ] && continue
-        # 只对「曾经识别过卡」的槽重枚举，避免对空槽反复动作
+        # ★★ 2026-12-18 加射频检查（纯 DBus，绝不发 AT —— 老机只有一条 AT 槽，
+        #   用 AT+CFUN/AT+CCID 探测会和 rild 抢串口，实测触发
+        #   `parcel is too small` / `invalid RIL_Token` / `io_disconnect` → 整机重启）。
+        #   切网络模式时的 CFUN=0→1 若被打断，射频停在 0，该槽 SIM 直接枚举不出来，
+        #   **只发 SimRefresh 完全无效**（这就是「切几次模式卡就消失」的真因）。
+        #   判据用 ofono Modem 的 Online：Online=false 即射频关闭，需要拉回。
+        _online=$(dbus-send --system --print-reply --reply-timeout=4000 --dest=org.ofono "$_ril" \
+                  org.ofono.Modem.GetProperties 2>/dev/null \
+                  | sed -n '/string "Online"/{n;s/.*boolean \(.*\)/\1/p;}')
+        if [ "$_online" = "false" ]; then
+            dbus-send --system --print-reply --reply-timeout=30000 --dest=org.ofono "$_ril" \
+                org.ofono.Modem.SetProperty string:Online variant:boolean:true >/dev/null 2>&1
+            sleep 6
+            _p2=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.SimManager.GetProperties 2>/dev/null \
+                  | sed -n '/string "Present"/{n;s/.*variant *boolean *\(.*\)/\1/p;}')
+            if [ "$_p2" = "true" ]; then
+                logi "SIM射频已恢复: $_ril Online false->true, Present=true"
+            else
+                logw "SIM射频已拉回但 $_ril 仍 Present=$_p2（请检查卡是否插好）"
+            fi
+            continue
+        fi
+        # 射频正常但 Present=false：只对「曾经识别过卡」的槽重枚举，避免对空槽反复动作
         _known=$(conf_get "sim_ccid_slot$(printf '%s' "$_ril" | tr -dc '0-9')" 2>/dev/null)
         [ -n "$_known" ] || continue
         dbus-send --system --print-reply --dest=org.ofono "$_ril" \
@@ -319,8 +343,37 @@ check_plmn() {
     _cp_cur="$_cp_mcc$_cp_mnc"
 
     [ -n "$_cp_want" ] || return 0
+
+    # ★★ 2026-12-18 严重修复（「切几次网络就断」的根因，与新机同源）：
+    #   原来直接比较 `_cp_cur != _cp_want`。但 ofono 在「切卡刚完成 / CFUN 复位中 /
+    #   重新搜网中」时，MobileCountryCode/MobileNetworkCode 会**整组缺失** → _cp_cur=""
+    #   空串当然 != 46008，于是判为「PLMN 错误」→ 每 30s 调一次 RegisterManually，
+    #   而 RegisterManually 本身又要重附着 → 又把注册打断 → 下一拍又读空 → 死循环。
+    #   日志特征：`PLMN校验纠正(): cur= -> 4600x/LTE` 反复出现，同时 PDP 承载
+    #   被反复拆建，最终数据面起不来（断网）。
+    #   修法：**MCC/MNC 读空就一律不做纠正**，当作"ofono 未就绪"跳过。
+    case "$_cp_cur" in
+        ''|*[!0-9]*) return 0 ;;
+    esac
+    [ "${#_cp_cur}" -ge 4 ] || return 0
+
+    # 已注册且 PLMN 正确 → 直接返回（不再每拍折腾）
+    if [ "$_cp_cur" = "$_cp_want" ] && [ "$_cp_status" = "registered" ]; then
+        if [ "$_cp_pref" != "NR 5G only" ] && [ "$_cp_mode" = "manual" ]; then
+            dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" \
+                org.ofono.NetworkRegistration.Register >/dev/null 2>&1
+        fi
+        return 0
+    fi
+
     case "$_cp_pref" in "NR 5G only") _cp_tech=NR ;; *) _cp_tech=LTE ;; esac
     if [ "$_cp_cur" != "$_cp_want" ]; then
+        # ★ 纠正限速 60s：避免把刚起来的注册又打断
+        _pc_last=$(cat /tmp/.plmn_correct_ts 2>/dev/null)
+        case "$_pc_last" in ''|*[!0-9]*) _pc_last=0 ;; esac
+        _pc_now=$(date +%s 2>/dev/null); case "$_pc_now" in ''|*[!0-9]*) _pc_now=0 ;; esac
+        [ $(( _pc_now - _pc_last )) -ge 60 ] || return 0
+        echo "$_pc_now" > /tmp/.plmn_correct_ts 2>/dev/null
         dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono "$_cp_ril" \
             org.ofono.NetworkRegistration.RegisterManually string:"$_cp_want" variant:string:"$_cp_tech" >/dev/null 2>&1
         logi "PLMN校验纠正($_cp_pref): cur=$_cp_cur -> $_cp_want/$_cp_tech"
@@ -610,3 +663,64 @@ celllock_seek() {
     command -v logi >/dev/null 2>&1 && logi "锁小区看护: 有锁但未注册(CEREG=$_st)，已触发 COPS=0 重新搜网（保留锁定）"
     return 0
 }
+
+# ============================================================================
+# ★★ 2026-12-18 rild / SIM 射频看护（与 WiFi6 新机同构，wifi5 老机也要）
+#
+# 实机事故（老机 SN 97755174101344 复现）：
+#   `kill -9 sprdrild` 后 25s，rild 仍是 NO、AT 全 error、无默认路由 → 彻底断网。
+#   根因：/etc/inittab 里只有 ofono(k2)、atrouter(k3)、pwrkeyd(k4) 三条 respawn，
+#   **sprdrild 和 connmand 都没有** → 挂了永远起不来，只能整机重启。
+#   这与 WiFi6 新机完全同源（新机已用 sz50d.sh 的 rild_ensure 修掉）。
+#
+# 第二个事故：反复切网络模式时，dev.cgi 的 `CFUN=0 → CFUN=1` 若被打断，
+#   射频停在 CFUN=0 → 该槽 Present=false / AT+CPIN error / AT+CCID 空 =
+#   面板显示「卡槽消失」。**只发 SimRefresh 救不回来**（射频没开，卡枚举不出来）。
+#
+# 注意老机是**单 AT 槽**（一条等回包，连发会死锁），所以这里：
+#   · 只在确实出问题时才发 AT，且串行、带超时；
+#   · 读 CFUN 用 AT_CMD_TIMEOUT 短超时，避免长时间占槽。
+# ============================================================================
+RILD_BIN=/usr/bin/sprdrild
+RILD_LIB=/usr/lib/libsprd-ril.so
+RILD_RESTART_TS=/tmp/.rild_restart_ts
+SIM_PRESENT_TS=/tmp/.sim_present_ts
+
+rild_ensure() {
+    pidof sprdrild >/dev/null 2>&1 && return 0
+    _now=$(date +%s 2>/dev/null); case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
+    _last=$(cat "$RILD_RESTART_TS" 2>/dev/null); case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+    [ $(( _now - _last )) -ge 60 ] || return 0
+    echo "$_now" > "$RILD_RESTART_TS" 2>/dev/null
+
+    command -v loge >/dev/null 2>&1 && loge "rild 进程丢失，正在重新拉起"
+    setsid "$RILD_BIN" -l "$RILD_LIB" >/dev/null 2>&1 &
+    _i=0
+    while [ "$_i" -lt 20 ]; do
+        _a=$(AT_CMD_TIMEOUT=3 /sbin/atcmd 'AT' 2>/dev/null | tr -d '\r\n')
+        case "$_a" in *OK*) break ;; esac
+        sleep 1
+        _i=$((_i + 1))
+    done
+    if [ "$_i" -ge 20 ]; then
+        command -v logw >/dev/null 2>&1 && logw "rild 拉起后 AT 仍不可用"
+        return 1
+    fi
+    # ofono 必须重启，否则停在 rild 消失时的死状态
+    # （Online=false，SetProperty 报 NotAvailable/InProgress，靠 dbus 自愈不了）
+    _op=$(cat /var/run/ofonod.pid 2>/dev/null)
+    [ -n "$_op" ] || _op=$(pidof ofonod 2>/dev/null)
+    [ -n "$_op" ] && kill -9 "$_op" 2>/dev/null
+    sleep 12
+    _j=0
+    while [ "$_j" -lt 20 ]; do
+        _on=$(dbus-send --system --print-reply --reply-timeout=4000 --dest=org.ofono /ril_1 \
+              org.ofono.Modem.GetProperties 2>/dev/null | sed -n '/"Online"/{n;s/.*boolean \(.*\)/\1/p;}')
+        [ "$_on" = "true" ] && break
+        sleep 2
+        _j=$((_j + 1))
+    done
+    command -v logi >/dev/null 2>&1 && logi "rild 已恢复(${_i}s)，ofono 重启完成 Online=${_on:-?}"
+    return 0
+}
+
