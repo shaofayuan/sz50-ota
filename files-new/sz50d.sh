@@ -52,6 +52,17 @@ logi "sz50d FULL-TAKEOVER v2 started pid=$$"
 #   否则开机后要等 AP ENABLED 才轮得到主循环里的 ttyd_ensure，实测会晚 35~54s。
 command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
 
+# 读取当前已注册 PLMN（必须在 auto/LTE 态、切档前抓）
+_get_reg_plmn() {
+    _gp_ril=${1:-/ril_0}
+    _gp_p=$(dbus-send --system --print-reply --dest=org.ofono "$_gp_ril" org.ofono.NetworkRegistration.GetProperties 2>/dev/null)
+    _gp_mcc=$(printf '%s\n' "$_gp_p" | sed -n '/string "MobileCountryCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _gp_mnc=$(printf '%s\n' "$_gp_p" | sed -n '/string "MobileNetworkCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    case "$_gp_mcc" in *[!0-9]*|'') return 1 ;; esac
+    case "$_gp_mnc" in *[!0-9]*|'') return 1 ;; esac
+    printf '%s%s' "$_gp_mcc" "$_gp_mnc"
+}
+
 # ---- 0. 网络模式回放（原厂 v510 被禁用后，没人回放 netmode_pref）----
 # 新机无 atcmd，网模只能走 ofono DBus 的 TechnologyPreference。
 # 开机时 RIL 常把它冲回 "LTE only"，导致配置写 5G 但实际跑 4G。
@@ -74,26 +85,47 @@ _netmode_restore() {
            | sed -n '/string "TechnologyPreference"/{n;s/.*string "\(.*\)".*/\1/p;}')
     # ofono/modem 未就绪时 _cur 为空 → 返回 1，交给循环稍后重试（开机早期常发生）
     [ -n "$_cur" ] || return 1
-    [ "$_cur" = "$_pref" ] && return 0
-    dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.RadioSettings.SetProperty \
-        string:TechnologyPreference "variant:string:$_pref" >/dev/null 2>&1
-    sleep 2
-    _new=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.RadioSettings.GetProperties 2>/dev/null \
-           | sed -n '/string "TechnologyPreference"/{n;s/.*string "\(.*\)".*/\1/p;}')
-    if [ "$_new" = "$_pref" ]; then
-        # ★ 2026-12-18：只设 ofono 偏好不够——实测它会把 AT 档位写成 128,0（让位0）
-        #   导致 CEREG 2,8 无服务。用户选「仅5G」时必须补写已验证的 128,1 并只复位
-        #   目标槽（不碰数据卡/不对面槽 CFUN），卡1才能拿到 SA NR。
-        if [ "$_pref" = "NR 5G only" ]; then
+    _changed=0
+    if [ "$_cur" != "$_pref" ]; then
+        dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.RadioSettings.SetProperty \
+            string:TechnologyPreference "variant:string:$_pref" >/dev/null 2>&1
+        sleep 2
+        _new=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.RadioSettings.GetProperties 2>/dev/null \
+               | sed -n '/string "TechnologyPreference"/{n;s/.*string "\(.*\)".*/\1/p;}')
+        [ "$_new" = "$_pref" ] || return 1
+        _changed=1
+    fi
+    # ★ 2026-12-18：不能只看 ofono 偏好。开机曾出现偏好已是「仅5G」但 AT 档位仍 131,1，
+    #   结果实际跑在自动档。这里以 AT 回读为准校正，并在复位后强制原 PLMN 的 NR。
+    if [ "$_pref" = "NR 5G only" ]; then
+        _pair=$(/sbin/atcmd 'AT+SPTESTMODE?' 2>/dev/null \
+                | sed -n 's/^+SPTESTMODE: *//p' | cut -d, -f1,2 | tr -d ' ')
+        if [ "$_pair" != '128,1' ]; then
+            _plmn=$(_get_reg_plmn "$_ril")
+            [ -n "$_plmn" ] && conf_set plmn_nr "$_plmn" 2>/dev/null
             /sbin/atcmd 'AT+SPTESTMODE=128,1' >/dev/null 2>&1
             ATCMD_NODE=$_ril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
             sleep 1
             ATCMD_NODE=$_ril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+            [ -n "$_plmn" ] && setsid sh -c "
+                _j=0
+                while [ \$_j -lt 10 ]; do
+                    _cst=\$(/sbin/atcmd 'AT+CEREG?' 2>/dev/null | sed -n 's/^+CEREG: *//p' | cut -d, -f2 | tr -dc '0-9')
+                    case \"\$_cst\" in 1|5) break ;; esac
+                    sleep 3
+                    _j=\$((_j + 1))
+                done
+                dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono $_ril \
+                    org.ofono.NetworkRegistration.RegisterManually string:'$_plmn' variant:string:NR >/dev/null 2>&1
+            " >/dev/null 2>&1 &
         fi
-        logi "网模回放: $_ril $_cur -> $_pref"
-        return 0
+    elif [ "$_changed" = "1" ]; then
+        # 非仅5G：恢复自动选网，清掉手动 PLMN
+        dbus-send --system --print-reply --dest=org.ofono "$_ril" \
+            org.ofono.NetworkRegistration.Register >/dev/null 2>&1
     fi
-    return 1
+    logi "网模回放: $_ril $_cur -> $_pref (AT=$_pair changed=$_changed)"
+    return 0
 }
 
 # ---- 1. 驱动加载（幂等，正确驱动）----
@@ -307,8 +339,14 @@ while true; do
                 ATCMD_NODE=$_fril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
                 sleep 1
                 ATCMD_NODE=$_fril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+                _plmn=$(conf_get plmn_nr 2>/dev/null)
+                [ -n "$_plmn" ] && setsid sh -c "
+                    sleep 8
+                    dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono $_fril \
+                        org.ofono.NetworkRegistration.RegisterManually string:'$_plmn' variant:string:NR >/dev/null 2>&1
+                " >/dev/null 2>&1 &
                 NR_REGRAB=1
-                logi "仅5G未注册，已重抢NR(128,1+目标槽复位)"
+                logi "仅5G未注册，已重抢NR(128,1+目标槽复位+PLMN $_plmn)"
             elif [ "$NR_FAIL" -ge 6 ]; then
                 # 仍无 SA 注册：打开下一轮重抢窗口（间隔约 3min），档位始终是 128,1
                 NR_REGRAB=0
