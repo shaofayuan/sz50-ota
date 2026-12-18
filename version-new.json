@@ -1,8 +1,8 @@
 {
-  "version": "1.5.93",
+  "version": "1.5.94",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.93 修复PLMN搜索逻辑：仅5G强制注册SIM原PLMN的NR、退出恢复自动、开机以AT回读校正128,1；不锁频段",
+  "note": "v1.5.94 根因修复：仅5G每30s校验注册PLMN，错选46011/emergency自动强制回SIM应有PLMN的NR",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "d50c73aa4ec967233a9e7e95eb08baf67baead120e5cd8cac3fe6ce37a95bd11"
+      "sha256": "7d79754e4cf1670943ba27f155acbf18b64b68f484ddf44d138d930760263bb9"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "2740230d446959fe794a4e8cc5b1826fe5f88173c34cec5e1e440f558236970f"
+      "sha256": "47a484003de11a06ace36e32dbe5f21ec10da2aa383d1f33efcd075f5c2f0ea3"
     },
     {
       "path": "/home/root/bin/ttyd",
