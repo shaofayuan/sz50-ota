@@ -1,8 +1,8 @@
 {
-  "version": "1.5.109",
+  "version": "1.5.110",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.109 修WiFi6网络/WiFi崩溃：rild无respawn新增rild_ensure看护;切档CFUN=0残留致卡消失-CFUN校验重试+sim_present_ensure 15s节拍;connman切档后不自动连cellular-pdp_ensure走connmanctl connect;connman重启删tether桥-_bridge_ensure自动重建+dnsmasq重绑;gadget tethering自动开启",
+  "note": "v1.5.110 connmand同样无respawn会无声退出(死则断网+WiFi无DHCP+桥被删),新增connman_ensure看护每10s检查,拉起后自动开gadget tethering并等cellular service重新枚举",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "565937816d984373c4b2a47de42c8867a706b7232c2cd8520d0ab250acc9a6d1"
+      "sha256": "353d0c3ddeae8ea91594a77e7939a37e4293ab0b816563acebab6a7d653212ba"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -82,7 +82,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "0a52e7f0f2b7ae9c5307d7ac76fe0b458bc6bfef420751a84c71f18f2bd25d0a"
+      "sha256": "54fa54f7492816e2fe03da360c7fe305bd1abf67dd327332d46cd89f0db1387b"
     },
     {
       "path": "/home/root/bin/ttyd",
