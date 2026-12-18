@@ -64,37 +64,93 @@ _get_reg_plmn() {
 }
 
 # ★ 2026-12-18 通用期望 PLMN 推导（四家运营商通用，与老机 net.sh 同逻辑）
+HPLMN_CACHE_DIR=/tmp
+_get_hplmn_crsm() {
+    # 输出：成功则为 5~6 位 PLMN；卡内为空(FF)或失败则无输出
+    # 编码按 3GPP TS 24.008 §10.5.1.13（octet1=MCCd2|MCCd1, octet2=MNCd3|MCCd3, octet3=MNCd2|MNCd1）
+    _hp_ril=$1
+    _hp_r=$(AT_CMD_TIMEOUT=8 ATCMD_NODE=$_hp_ril /sbin/atcmd 'AT+CRSM=176,28514,0,0,10' 2>/dev/null \
+            | sed -n 's/^+CRSM: *144,[0-9]*,[ ]*\([0-9A-Fa-f]*\).*/\1/p')
+    case "$_hp_r" in ''|*[!0-9A-Fa-f]*) return 0 ;; esac
+    [ "${#_hp_r}" -ge 6 ] || return 0
+    _hp_b1=$(printf '%s' "$_hp_r" | cut -c1-2)
+    _hp_b2=$(printf '%s' "$_hp_r" | cut -c3-4)
+    _hp_b3=$(printf '%s' "$_hp_r" | cut -c5-6)
+    # 全 FF → 卡内未写 HPLMN，走兜底
+    if [ "$_hp_b1" = "FF" ] && [ "$_hp_b2" = "FF" ] && [ "$_hp_b3" = "FF" ]; then
+        return 0
+    fi
+    _hp_n1=$((0x$_hp_b1)); _hp_n2=$((0x$_hp_b2)); _hp_n3=$((0x$_hp_b3))
+    _hp_mcc=$(printf '%d%d%d' $((_hp_n1 & 0xF)) $((_hp_n1 >> 4)) $((_hp_n2 & 0xF)))
+    _hp_mnc3=$((_hp_n2 >> 4))
+    if [ "$_hp_mnc3" -eq 15 ]; then
+        _hp_mnc=$(printf '%02d' $(( (_hp_n3 >> 4) * 10 + (_hp_n3 & 0xF) )))
+    else
+        _hp_mnc=$(printf '%d%d%d' "$_hp_mnc3" $((_hp_n3 >> 4)) $((_hp_n3 & 0xF)))
+    fi
+    _hp_final="$_hp_mcc$_hp_mnc"
+    case "$_hp_final" in ''|*[!0-9]*) return 0 ;; esac
+    [ "${#_hp_final}" -ge 5 ] || return 0
+    printf '%s' "$_hp_final"
+}
+
+# IMSI → PLMN（兜底）：取前 5 位（2位MNC）或前 6 位（3位MNC），按国内运营商归一
+_plmn_from_imsi() {
+    _pi_imsi=$1
+    case "$_pi_imsi" in ''|*[!0-9]*) return 0 ;; esac
+    [ "${#_pi_imsi}" -ge 5 ] || return 0
+    _pi_mcc=$(printf '%s' "$_pi_imsi" | cut -c1-3)
+    _pi_r5=$(printf '%s' "$_pi_imsi" | cut -c4-5)
+    _pi_r6=$(printf '%s' "$_pi_imsi" | cut -c4-6)
+    # 中国 MNC 均为 2 位（460xx），但部分 3 位有歧义，先按 2 位匹配
+    case "$_pi_mcc" in
+        460)
+            case "$_pi_r5" in
+                00|02|04|07|08) printf '%s' '46000' ;;
+                01|06|09|10)    printf '%s' '46001' ;;
+                03|05|11|12)    printf '%s' '46011' ;;
+                15)             printf '%s' '46015' ;;
+                *)              printf '%s%s' "$_pi_mcc" "$_pi_r6" ;;
+            esac
+            ;;
+        *) printf '%s%s' "$_pi_mcc" "$_pi_r5" ;;
+    esac
+}
+
+# 统一入口：HPLMN(卡内) → IMSI → SIM MCC/MNC
 _expected_plmn() {
     _ep_ril=${1:-/ril_0}
+    _ep_slot=$(printf '%s' "$_ep_ril" | tr -dc '0-9')
+    _ep_cache="$HPLMN_CACHE_DIR/.hplmn_${_ep_slot}"
+    # 缓存命中直接用（避免反复占 AT 通道）
+    if [ -s "$_ep_cache" ]; then
+        read -r _ep_c < "$_ep_cache" 2>/dev/null
+        case "$_ep_c" in ''|*[!0-9]*) ;; *) printf '%s' "$_ep_c"; return 0 ;; esac
+    fi
     _ep_sim=$(dbus-send --system --print-reply --dest=org.ofono "$_ep_ril" org.ofono.SimManager.GetProperties 2>/dev/null)
+    # ① 卡内 HPLMNwAcT（第一真值）
+    _ep_h=$(_get_hplmn_crsm "$_ep_ril")
+    if [ -n "$_ep_h" ]; then
+        printf '%s' "$_ep_h" > "$_ep_cache" 2>/dev/null
+        printf '%s' "$_ep_h"; return 0
+    fi
+    # ② IMSI 兜底
+    _ep_imsi=$(printf '%s\n' "$_ep_sim" | sed -n '/string "SubscriberIdentity"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _ep_p=$(_plmn_from_imsi "$_ep_imsi")
+    if [ -n "$_ep_p" ]; then
+        printf '%s' "$_ep_p" > "$_ep_cache" 2>/dev/null
+        printf '%s' "$_ep_p"; return 0
+    fi
+    # ③ SIM MCC/MNC 最后兜底
     _ep_mcc=$(printf '%s\n' "$_ep_sim" | sed -n '/string "MobileCountryCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
     _ep_mnc=$(printf '%s\n' "$_ep_sim" | sed -n '/string "MobileNetworkCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
-    case "$_ep_mcc" in ''|*[!0-9]*) printf '%s' "${_ep_mcc}${_ep_mnc}"; return 0 ;; esac
-    _ep_ops=$(dbus-send --system --print-reply --dest=org.ofono "$_ep_ril" org.ofono.NetworkRegistration.GetOperators 2>/dev/null)
-    _ep_exact=""; _ep_avail=""; _ep_cur=""
-    _ep_lines=$(printf '%s\n' "$_ep_ops" | awk '
-        /object path .*operator\/[0-9]+/ {
-            if (plmn != "") print plmn, st
-            p=$0; sub(/^.*operator\//,"",p); gsub(/[^0-9]/,"",p); plmn=p; st=""
-        }
-        /string "Status"/ { getline; s=$0; gsub(/[^a-z]/,"",s); st=s }
-        END { if (plmn != "") print plmn, st }
-    ')
-    while read p s; do
-        mcc=$(printf '%s' "$p" | cut -c1-3)
-        mnc=$(printf '%s' "$p" | cut -c4-)
-        [ "$mcc" = "$_ep_mcc" ] || continue
-        if [ "$mnc" = "$_ep_mnc" ] && [ -z "$_ep_exact" ]; then _ep_exact=$p; fi
-        if [ "$s" = "available" ] && [ -z "$_ep_avail" ]; then _ep_avail=$p; fi
-        if [ "$s" = "current" ] && [ -z "$_ep_cur" ]; then _ep_cur=$p; fi
-    done <<EOF
-$_ep_lines
-EOF
-    if [ -n "$_ep_exact" ]; then printf '%s' "$_ep_exact"
-    elif [ -n "$_ep_avail" ]; then printf '%s' "$_ep_avail"
-    elif [ -n "$_ep_cur" ]; then printf '%s' "$_ep_cur"
-    else printf '%s%s' "$_ep_mcc" "$_ep_mnc"
-    fi
+    printf '%s%s' "$_ep_mcc" "$_ep_mnc"
+}
+
+# 换卡/ICCID 变化时清缓存（由 sim_ccid_remember 调用）
+hplmn_cache_invalidate() {
+    rm -f /tmp/.hplmn_0 /tmp/.hplmn_1 2>/dev/null
+    return 0
 }
 
 # ★ 2026-12-18 SIM 丢失自愈：AT+CCID 能读到卡但 ofono Present=false 时，
