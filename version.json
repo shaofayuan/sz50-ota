@@ -1,8 +1,8 @@
 {
-  "version": "1.5.93",
+  "version": "1.5.94",
   "platform": "",
   "released": "2026-12-18",
-  "note": "v1.5.93 修复PLMN搜索逻辑：仅5G强制注册SIM原PLMN的NR、退出恢复自动、开机以AT回读校正128,1；不锁频段",
+  "note": "v1.5.94 根因修复：仅5G每30s校验注册PLMN，错选46011/emergency自动强制回SIM应有PLMN的NR",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -57,7 +57,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "d50c73aa4ec967233a9e7e95eb08baf67baead120e5cd8cac3fe6ce37a95bd11"
+      "sha256": "7d79754e4cf1670943ba27f155acbf18b64b68f484ddf44d138d930760263bb9"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
