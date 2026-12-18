@@ -1,8 +1,8 @@
 {
-  "version": "1.5.96",
+  "version": "1.5.97",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.96 老机WiFi5全档位PLMN校验：net.sh每30s校验纠正；PLMN正确但emergency时触发自动重选；新机同步该分支",
+  "note": "v1.5.97 四运营商通用PLMN：按SIM MCC/MNC+现场运营商列表动态推导期望PLMN；SIM有卡但Present=false自动单独CFUN恢复；不再写死IMSI映射",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "e2750086f5ffc418e776595936168619eb43babd802003e11aeeb94490435929"
+      "sha256": "ed96e641d3d5a5bfc754ee92a5e91b49a57aaaa5f1f1ea9abb9d9389c0427ce8"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "fc5c26270d08169134a2df611c2916fc0ff246d650fd35387e189ef9acc7ce21"
+      "sha256": "f2e515f0106eae3089d934f6c45ad780762dc25c2efc481789a30ec0ada9dea4"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "5469db4a3e266c8302523291e2b9b644544d7748293eea921862aa270ac5722c"
+      "sha256": "af28719a23cb76793a6f0c587556424eeb38be4b131ebbb9552a6c12ac49350b"
     },
     {
       "path": "/home/root/bin/ttyd",
