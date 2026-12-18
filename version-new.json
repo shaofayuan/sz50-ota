@@ -1,8 +1,8 @@
 {
-  "version": "1.5.111",
+  "version": "1.5.112",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.111 WiFi5老机适配全部修复+网络信息不留旧数据：①老机补rild_ensure/sim_present_ensure(与new同构,DBus版避开单AT槽) ②check_plmn空值跳过+60s限速 ③atcollect按ppid去重 ④前端get()仅SIM允许兜底,网络信息失败即失效(paintNet/nrCell/networkInfoHTML加空值保护) ⑤dev.cgi网络信息采空不再回退旧缓存+NET_TTL 6s->3s",
+  "note": "v1.5.112 修卡2支持5G+LED误亮：①sz50d重抢NR/档位兜底原写死128,1会把卡2的5G抢回卡1,改按conf netmode_ril动态(槽1=128,1/槽2=1,128)+_check_plmn同源 ②dev.cgi切档无条件纠正到数据卡槽导致给卡2设5G被改成卡1,改为目标槽有卡就尊重用户选择 ③LED熄灭后任何事件(含1%电量跳变/充电态跳变)都会rm标志重新点亮,改为熄灭是用户级状态只有主动动作才解除",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "cf8fe702f1becedf28132767553e2a4617b3765a49403b23faaf3b9216ace983"
+      "sha256": "5fe464eb8e2441da39ccf2fbf851808f5f08a4320a79bfb88740b5430820f85a"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "ed235ca8b2e8b289cf9287ac27678e04b376896a9c3bc7a0b9beced6c7595160"
+      "sha256": "500c6d2a120660ada35dfa74781c4b8486880ad1c1c7245719be102cbeb37b65"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
@@ -57,7 +57,7 @@
     {
       "path": "/home/root/fyapp/lib/ledw.sh",
       "url": "files-new/ledw.sh",
-      "sha256": "edd4d79edbf153a88072d177e5ed1e0234905b86193eff28f6b652dd12109024"
+      "sha256": "454ec5830a999c00090ee8932cfeacd3702b4db75e3de8e9b0fd22c3e9eda19a"
     },
     {
       "path": "/home/root/fyapp/lib/clients.sh",
@@ -82,7 +82,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "54fa54f7492816e2fe03da360c7fe305bd1abf67dd327332d46cd89f0db1387b"
+      "sha256": "6ab197371e5ec18baff49e7e95ae1f1b55f722bdbaf1e05ed3830d911cb13d0c"
     },
     {
       "path": "/home/root/bin/ttyd",
