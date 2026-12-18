@@ -1,13 +1,13 @@
 {
-  "version": "1.5.99",
+  "version": "1.5.100",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.99 HPLMN优先：AT+CRSM读卡内EF_HPLMNwAcT(6F62)为第一真值，读不到才解析IMSI；移除GetOperators扫描(抢占AT槽致parcel错误/rild断开/重启丢卡)",
+  "note": "v1.5.100 面板数据刷新修复：后台刷新落地即重绘(原来只更新S不重绘，切卡后旧数据一直挂着)；写操作后清前端快照并立即重拉",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "42024bc12953ab0f3ac2742c9af0da06275e97ae0fe86402772494ac9dc61a9e"
+      "sha256": "3af5ec690a16518d6da0bb4f44b03fff1c0abaf9fa5e58826b35930d2cb4ae44"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "60d18fe05fc3d59c6ab6b22206964002ed29a4c467d54c66f8958c0f8af381a8"
+      "sha256": "1e18d4427c340c72d8defa310497ea8801ea41f2ae899cdc920ad5ebfdbc610f"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
