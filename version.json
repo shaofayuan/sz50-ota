@@ -1,8 +1,8 @@
 {
-  "version": "1.5.91",
+  "version": "1.5.92",
   "platform": "",
   "released": "2026-12-18",
-  "note": "v1.5.91 仅5G锁定n41：避免驻留n78电信/联通NR导致46011 emergency；切出仅5G只清我方锁，新老机同构",
+  "note": "v1.5.92 撤销n41锁定方案：仅5G不再写SPLBAND/nr41_lock；保留开机5s回放、仅5G语义保持、无LTE回落",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -42,7 +42,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "3f9928c5f77f75b611c8d1addfa976ef66edb6adbbfa8eb0743c888dfb9c9b79"
+      "sha256": "d7c136b75cdcaf8e4718c3bd541642b2aaca7bdfaaecb832056a14a6470365f5"
     },
     {
       "path": "/home/root/fyapp/fyapp",
@@ -57,7 +57,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "5ad9ad8ade4caaff6db08b62c7513085105c5e34813be6c8f609dddd9ec9cc9e"
+      "sha256": "2264841d3e2538eea62c92a3af11ba3e141c0ab47af86ae733eafc49281a2b96"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
