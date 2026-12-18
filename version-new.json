@@ -1,8 +1,8 @@
 {
-  "version": "1.5.100",
+  "version": "1.5.101",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.100 面板数据刷新修复：后台刷新落地即重绘(原来只更新S不重绘，切卡后旧数据一直挂着)；写操作后清前端快照并立即重拉",
+  "note": "v1.5.101 AT通道优化：新增atcollect唯一采集线程(1s信号/2s频段/5s温度/启动一次标识)+atsnap快照层；CGI优先读快照切断Web直连AT；CNUM负缓存；URC订阅(PropertyChanged/NrRegState/NRCELLCHANGED)触发即时补采；前端1s轮询AT命令60→24(降60%)",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "1e18d4427c340c72d8defa310497ea8801ea41f2ae899cdc920ad5ebfdbc610f"
+      "sha256": "60e00203895a171391086bee70e13a64ffe2500b6b44d4d160ef61c16b9b3bd9"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -58,6 +58,16 @@
       "path": "/home/root/bin/ttyd",
       "url": "files-new/ttyd",
       "sha256": "b38acadd89d1d396a0f5649aa52c539edbad07f4bc7348b27b4f4b7219dd4165"
+    },
+    {
+      "path": "/home/root/bin/atcollect",
+      "url": "files-new/atcollect",
+      "sha256": "1b96828f8cc2c145963b04070794026856c901e53b03d72a2e4a37f6db756b8e"
+    },
+    {
+      "path": "/home/root/bin/atsnap",
+      "url": "files-new/atsnap",
+      "sha256": "11182ca81f76d76b36b472bb6a30416cdeed5d00b8abc0dcb75af6dea4a3cbbf"
     },
     {
       "path": "/sbin/atgate",
