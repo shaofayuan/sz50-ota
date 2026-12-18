@@ -2379,7 +2379,12 @@ _api_netmode_at() {
     # 切档前抓当前已注册 PLMN（auto/LTE 态），供仅5G复位后强制注册 NR
     _plmn128=$(_get_reg_plmn "$_tril")
     echo "$(date '+%F %T') PLMN_CAPTURE ril=$_tril val=[$_plmn128]" >> /home/root/fyapp/log/api_write.log 2>/dev/null
-    [ -n "$_plmn128" ] && _conf_set plmn_nr "$_plmn128"
+    if [ -n "$_plmn128" ]; then
+        _gp_imsi=$(dbus-send --system --print-reply --dest=org.ofono "$_tril" org.ofono.SimManager.GetProperties 2>/dev/null \
+                   | sed -n '/string "SubscriberIdentity"/{n;s/.*string "\(.*\)".*/\1/p;}')
+        case "$_gp_imsi" in ''|*[!0-9]*) _plmn_key=plmn_nr ;; *) _plmn_key="plmn_$_gp_imsi" ;; esac
+        _conf_set "$_plmn_key" "$_plmn128"
+    fi
     setsid sh -c "
         if [ '$_need_nr' = '1' ]; then
             sleep 2
