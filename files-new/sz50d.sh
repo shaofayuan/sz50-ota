@@ -63,6 +63,29 @@ _get_reg_plmn() {
     printf '%s%s' "$_gp_mcc" "$_gp_mnc"
 }
 
+# ★ 2026-12-18 根因校验：仅5G档下，RIL 可能驻留 n78 的 46011 电信/46001 联通 NR，
+#   而 SIM 是移动卡 → emergency/test PLMN 950D00。每 30s 校验当前注册 PLMN，
+#   与「切档前抓到的 SIM 应有 PLMN」不一致就强制注册回正确 PLMN 的 NR。
+_check_plmn() {
+    [ "$(conf_get netmode_pref 2>/dev/null)" = "NR 5G only" ] || return 0
+    _cp_want=$(conf_get plmn_nr 2>/dev/null)
+    [ -n "$_cp_want" ] || return 0
+    _cp_ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
+              | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
+    case "$_cp_ril" in /ril_0|/ril_1) ;; *) _cp_ril=/ril_0 ;; esac
+    _cp_info=$(dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" org.ofono.NetworkRegistration.GetRegistedOperatorInfo 2>/dev/null)
+    _cp_mcc=$(printf '%s\n' "$_cp_info" | sed -n '/string "MCC"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _cp_mnc=$(printf '%s\n' "$_cp_info" | sed -n '/string "MNC"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _cp_cur="$_cp_mcc$_cp_mnc"
+    _cp_status=$(dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" org.ofono.NetworkRegistration.GetProperties 2>/dev/null \
+                 | sed -n '/string "Status"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    if [ "$_cp_cur" != "$_cp_want" ] || [ "$_cp_status" = "emergency" ]; then
+        dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono "$_cp_ril" \
+            org.ofono.NetworkRegistration.RegisterManually string:"$_cp_want" variant:string:NR >/dev/null 2>&1
+        logi "PLMN校验纠正: cur=$_cp_cur status=$_cp_status -> $_cp_want/NR"
+    fi
+}
+
 # ---- 0. 网络模式回放（原厂 v510 被禁用后，没人回放 netmode_pref）----
 # 新机无 atcmd，网模只能走 ofono DBus 的 TechnologyPreference。
 # 开机时 RIL 常把它冲回 "LTE only"，导致配置写 5G 但实际跑 4G。
@@ -320,6 +343,7 @@ while true; do
     # 实测原逻辑要 ~90s 才把「仅5G」回放下去，这段窗口机器实际跑在默认自动档。
     if [ "$NETMODE_OK" = "0" ] || [ $((_tick % 6)) -eq 0 ]; then
         _netmode_restore >/dev/null 2>&1 && NETMODE_OK=1
+        _check_plmn
         # ★ 2026-12-18「仅5G」语义保持：绝不自动回落 LTE。
         #   SA-only 且 CEREG 非 1/5 时，只周期性重发 128,1 + 只复位目标槽重新抢 NR；
         #   是否退出「仅5G」只能由用户在面板明确选择。
