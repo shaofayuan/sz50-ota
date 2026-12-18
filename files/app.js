@@ -224,6 +224,13 @@
     var NEVER_AUTO_REPAINT = { lock: 1 };
     var PAGE_DIRTY = {};
     var PAINTED_REV = {};
+    /* ★ 2026-12-18 上一次成功拉取的快照。
+       **只对 SIM 类数据兜底**（用户明确要求：SIM 卡信息可以显示旧数据）。
+       其余数据（网络信息/状态/系统）**绝不保留旧值** —— 用户要求"网络信息的数据
+       都不要显示旧数据"，宁可显示空/刷新中，也不要把过期值当当前值误导人。 */
+    var LAST_GOOD = {};
+    /* 允许失败时保留旧值的路径白名单（只放 SIM 相关） */
+    var STALE_OK = { 'api/get/sim': 1 };
     function pageEditing() {
         if (PAGE_DIRTY[current]) return true;
         var a = document.activeElement;
@@ -385,10 +392,33 @@
     function get(path) {
         if (NO_CACHE[path]) return fetchFresh(path);
         var c = CACHE[path];
-        if (!c) return fetchFresh(path);
+        if (!c) {
+            /* ★★ 2026-12-18 修「切网络模式后 SIM 卡不显示」+ 用户明确的数据新鲜度要求：
+               老机是**单 AT 槽**，切档时会做 CFUN 复位/重新搜网，这段窗口里
+               api/get/sim 要串十几条 AT，容易超时失败。原来 dropCache() 之后
+               get() 发现没缓存就直接 fetchFresh，**失败时 Promise 拒绝 →
+               渲染拿不到数据 → 整块 SIM 区域变空白**，用户看到的就是"卡不显示"。
+
+               ★ 用户 2026-12-18 明确区分：
+                 · **SIM 卡信息**：允许显示旧数据（兜底，避免空白）→ STALE_OK
+                 · **网络信息等其它数据**：**一律不得显示旧数据**，失败就是失败，
+                   让界面走"刷新中/--"，绝不把上一拍的过期值冒充当前值。
+            */
+            var keep = STALE_OK[path] ? LAST_GOOD[path] : null;
+            return fetchFresh(path).then(function (d) {
+                LAST_GOOD[path] = d;
+                return d;
+            }, function (e) {
+                if (keep) return keep;
+                throw e;
+            });
+        }
         // 有缓存就先返回，页面立刻能画出来；过期了再顺手在后台拉一次
         if (Date.now() - c.t >= (TTL[path] || 15000) && !REPAINT_T) {
-            fetchFresh(path).then(repaintSoon, function () {});
+            fetchFresh(path).then(function (d) {
+                LAST_GOOD[path] = d;
+                repaintSoon();
+            }, function () {});
         }
         return Promise.resolve(c.d);
     }
@@ -647,6 +677,7 @@
 
     /* 取有效的 5G 服务小区：无 NR 时 14,2 全 0（Band/Arfcn 都是 0），那种不算 */
     function nrCell(net) {
+        net = net || {};
         var sc = net.ServingCell;
         if (sc && String(sc.Network) === '5G' && Number(sc.Arfcn) > 0) return sc;
         return null;
@@ -675,6 +706,10 @@
     }
 
     function networkInfoHTML(net) {
+        /* ★ 2026-12-18：网络信息**不允许显示旧数据**。拉取失败时 S.net 会被置 null，
+           这里必须安全降级成全 '--'（而不是崩或回显上一拍的频段/小区）。
+           用户明确要求：网络信息一律实时，宁可空也不要过期值。 */
+        if (!net) net = {};
         var tech = String(net.Technology || '');
         /* 未注册时 modem 会残留上次的小区参数（act=11/13、Band41 等），后端已把
            Technology 置 unknown；前端同步把 BAND/PCI/ARFCN/RSRP 全部按未连接出，
@@ -767,8 +802,24 @@
     function loadSys() {
         return get('api/get/sys').then(function (d) { S.sys = d; });
     }
-    function loadSim() { return get('api/get/sim').then(function (d) { S.sim = d; }); }
-    function loadNet() { return get('api/get/network').then(function (d) { S.net = d; }); }
+    /* ★ 2026-12-18 SIM 卡信息：失败时保留上一次的值（用户允许显示旧数据，
+       避免切档瞬间整块空白）。仅在确实有历史数据时才保留。 */
+    function loadSim() {
+        return get('api/get/sim').then(function (d) {
+            if (d && d.Slots && d.Slots.length) S.sim = d;
+        }, function () { /* 失败保持旧值（SIM 允许） */ });
+    }
+    /* ★★ 2026-12-18 网络信息：**失败时必须失效**，绝不显示旧数据。
+       （用户明确要求："网络信息的数据都不要显示旧数据"）
+       这里显式清空 S.net，让 paintNet 走"刷新中/--"分支，
+       而不是把上一拍的 PLMN/频段/小区当当前值显示。 */
+    function loadNet() {
+        return get('api/get/network').then(function (d) {
+            if (d) S.net = d;
+        }, function () {
+            S.net = null;      /* 网络信息不留旧值 */
+        });
+    }
     function loadWifi() { return get('api/wifi/info').then(function (d) { S.wifi = d; }); }
 
     /* ==================== 顶部统计卡 ==================== */
