@@ -1,8 +1,8 @@
 {
-  "version": "1.5.98",
+  "version": "1.5.99",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.98 老机PDP自愈入主循环：切卡切档后承载掉了自动重建(20s冷却)，修复多次切换后注册成功但没网",
+  "note": "v1.5.99 HPLMN优先：AT+CRSM读卡内EF_HPLMNwAcT(6F62)为第一真值，读不到才解析IMSI；移除GetOperators扫描(抢占AT槽致parcel错误/rild断开/重启丢卡)",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "863e87e723f2efb627eea409c9044b05b5d5901e5d37b4f3b0789bf9bb3a50df"
+      "sha256": "60d18fe05fc3d59c6ab6b22206964002ed29a4c467d54c66f8958c0f8af381a8"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "af28719a23cb76793a6f0c587556424eeb38be4b131ebbb9552a6c12ac49350b"
+      "sha256": "d711c014969d257698a0f0890ce1e7ceef93b9ab5e3f73853315097bf7ce481e"
     },
     {
       "path": "/home/root/bin/ttyd",
