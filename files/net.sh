@@ -267,6 +267,7 @@ batt_ensure() {
     batt_range_ensure
     netmode_zero_heal
     sim_present_ensure
+    pdp_ensure
     check_plmn
     # Web终端(ttyd)看护：conf ttyd_enable=1 时确保常驻，重启/被杀后自动拉起
     command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
@@ -434,7 +435,8 @@ pdp_ensure() {
     _now=$(date +%s 2>/dev/null)
     _last=$(cat "$PDP_HEAL_MARK" 2>/dev/null)
     case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-    [ $((_now - _last)) -lt 60 ] 2>/dev/null && return 0
+    # 2026-12-18：切卡/切档后承载可能掉，20s 冷却让网络更快自愈
+    [ $((_now - _last)) -lt 20 ] 2>/dev/null && return 0
     echo "$_now" > "$PDP_HEAL_MARK" 2>/dev/null
     # ★ 2026-12-16：激活前回填 APN（广电卡无默认APN会起不来PDP）。
     #   按运营商自动推断（广电cbnet/电信ctnet/联通3gnet/移动cmnet）。
