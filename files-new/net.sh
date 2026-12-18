@@ -54,14 +54,34 @@ pdp_ensure() {
 
     # ★ 重建承载：走到这里说明"无默认路由"，即使 Active=true 也是假活
     #   (PDP属性异步，IP/路由已丢)。必须先 deactivate 再 activate 才重新分配IP。
-    dbus-send --system --print-reply --reply-timeout=30000 --dest=org.ofono "$_ctx" \
-        org.ofono.ConnectionContext.SetProperty \
-        string:Active variant:boolean:false >/dev/null 2>&1
+    # ★ 2026-12-18 加 InProgress 重试 + 等地址回来：
+    #   ofono 的 ConnectionContext 是单槽，切档/CFUN 期间会返回
+    #   `org.ofono.Error.InProgress: Operation already in progress`（实测）。
+    #   原来一条失败就放弃，要等下一个 30s 周期 → 表现是「已注册但十几秒上不了网」，
+    #   加上档位校对同拍抢锁，就成了"多切几次就崩"的一部分。
+    #   这里短间隔重试 4 次，并在 activate 后轮询等待默认路由真正出现。
+    _pdp_set() {
+        _v=$1
+        _try=0
+        while [ "$_try" -lt 4 ]; do
+            _o=$(dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono "$_ctx" \
+                 org.ofono.ConnectionContext.SetProperty string:Active variant:boolean:"$_v" 2>&1)
+            case "$_o" in
+                *InProgress*|*in\ progress*) _try=$((_try + 1)); sleep 1.5; continue ;;
+            esac
+            break
+        done
+    }
+    _pdp_set false
     sleep 2
-    dbus-send --system --print-reply --reply-timeout=30000 --dest=org.ofono "$_ctx" \
-        org.ofono.ConnectionContext.SetProperty \
-        string:Active variant:boolean:true >/dev/null 2>&1
-    logi "PDP: 重建承载(deactivate→activate) $_ctx (APN=$_apn)"
+    _pdp_set true
+    _w=0
+    while [ "$_w" -lt 12 ]; do
+        ip route 2>/dev/null | grep -q '^default ' && break
+        sleep 1
+        _w=$((_w + 1))
+    done
+    logi "PDP: 重建承载(deactivate→activate) $_ctx (APN=$_apn, 等待${_w}s)"
 }
 
 net_ensure() {
