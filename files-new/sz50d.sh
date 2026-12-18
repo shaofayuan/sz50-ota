@@ -593,6 +593,41 @@ _bridge_ensure() {
     return 0
 }
 
+# ---- 3y. connmand 看护（★★ 2026-12-18）----
+# 实测：connmand 也会**无声退出**（pidof 为空），而 /etc/inittab 里**没有 connmand
+#   的 respawn**（只有 ofono/atrouter/pwrkeyd）。connman 一死：
+#     · cellular service 全部消失 → 无法 connect → sipa_eth0 DOWN → 断网
+#     · gadget tethering 状态丢失 → 67(DHCP) 消失、tether 桥被删 → WiFi 客户端拿不到 IP
+#   所以必须由这里兜住。拉起后顺带确保 gadget tethering 是开的。
+CONNMAN_RESTART_TS=/tmp/.connman_restart_ts
+connman_ensure() {
+    pidof connmand >/dev/null 2>&1 && return 0
+    _now=$(date +%s 2>/dev/null); case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
+    _last=$(cat "$CONNMAN_RESTART_TS" 2>/dev/null); case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+    [ $(( _now - _last )) -ge 60 ] || return 0
+    echo "$_now" > "$CONNMAN_RESTART_TS" 2>/dev/null
+
+    loge "connmand 进程丢失，正在重新拉起"
+    setsid /usr/sbin/connmand -n -d >/dev/null 2>&1 &
+    sleep 8
+    if ! pidof connmand >/dev/null 2>&1; then
+        logw "connmand 拉起失败"
+        return 1
+    fi
+    # gadget tethering 是 DHCP/桥的来源，起来后立刻确保它开着
+    connmanctl tether gadget on >/dev/null 2>&1
+    # 等 cellular service 重新枚举出来
+    _i=0
+    while [ "$_i" -lt 15 ]; do
+        _n=$(connmanctl services 2>/dev/null | grep -c cellular)
+        [ "$_n" -gt 0 ] && break
+        sleep 2
+        _i=$((_i + 1))
+    done
+    logi "connmand 已恢复，cellular service 数=${_n:-0}"
+    return 0
+}
+
 # ---- 3z. rild 看护（★★ 2026-12-18 关键稳定性修复）----
 # 实测事故：反复切换网络模式后，/usr/bin/sprdrild 会**直接消失**（进程没了），
 #   紧接着 AT 全部返回 error、ofono 两个槽变 Online=false、connman 停在 idle、
@@ -719,6 +754,8 @@ while true; do
     # ★ rild 看护（每 2 拍 ≈10s）：rild 是 AT/数据面的根，挂了 inittab 不会拉起，
     #   必须由这里兜住，否则整机断网且无法自愈（实测事故）
     [ $((_tick % 2)) -eq 0 ] && rild_ensure
+    # ★ connmand 看护（每 2 拍 ≈10s）：connman 一死则断网 + WiFi 无 DHCP
+    [ $((_tick % 2)) -eq 0 ] && connman_ensure
 
     # 网模校对 / PLMN 校验 / SIM 自愈：合并为「每 30s 一次、且互斥」
     # ★ 2026-12-18 重要修复（「多切几次网络就崩」的调度成因）：
