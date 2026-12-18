@@ -2343,7 +2343,8 @@ api_set_sim_switch() {
 }
 
 api_set_sim_flight() {
-    _sim_cache_drop
+    # ★ 2026-12-18 同 netmode：软失效而非硬删，避免重建期(约3s)面板 SIM 信息闪空
+    _sim_cache_soft_drop
     _body=$(_read_body)
     _slot=$(_jnum "$_body" slot)
     case "$_slot" in 1|2) ;; *) _err 1001 "slot 必须是 1 或 2"; return 0 ;; esac
@@ -2376,7 +2377,8 @@ api_set_sim_flight() {
 }
 
 api_set_imei() {
-    _sim_cache_drop
+    # ★ 2026-12-18 同 netmode：软失效而非硬删，避免重建期(约3s)面板 SIM 信息闪空
+    _sim_cache_soft_drop
     _body=$(_read_body)
     _slot=$(_jnum "$_body" slot)
     _imei=$(_jstr "$_body" imei)
