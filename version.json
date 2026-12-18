@@ -1,8 +1,8 @@
 {
-  "version": "1.5.100",
+  "version": "1.5.101",
   "platform": "",
   "released": "2026-12-18",
-  "note": "v1.5.100 面板数据刷新修复：后台刷新落地即重绘(原来只更新S不重绘，切卡后旧数据一直挂着)；写操作后清前端快照并立即重拉",
+  "note": "v1.5.101 AT通道优化：新增atcollect唯一采集线程(1s信号/2s频段/5s温度/启动一次标识)+atsnap快照层；CGI优先读快照切断Web直连AT；CNUM负缓存；URC订阅(PropertyChanged/NrRegState/NRCELLCHANGED)触发即时补采；前端1s轮询AT命令60→24(降60%)",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -30,9 +30,19 @@
       "sha256": "bae0396b7daa939fd7f987e2ac6a3bc61bc7164d2e7e738d15bf3b6e7843d36f"
     },
     {
+      "path": "/home/root/bin/atcollect",
+      "url": "files/atcollect",
+      "sha256": "1b96828f8cc2c145963b04070794026856c901e53b03d72a2e4a37f6db756b8e"
+    },
+    {
       "path": "/sbin/atgate",
       "url": "files/atgate",
       "sha256": "c933fdc0577dc2b80c9904a149a65d83ec6dffd6f4681e0cc27bc34f93287288"
+    },
+    {
+      "path": "/home/root/bin/atsnap",
+      "url": "files/atsnap",
+      "sha256": "11182ca81f76d76b36b472bb6a30416cdeed5d00b8abc0dcb75af6dea4a3cbbf"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -42,12 +52,12 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "25af48f10d12499ab6d211a11c2a4f5a38394002fbc4c5457bd3fafb683cf979"
+      "sha256": "e93bfc440a868b231cd323e2c2b4a3def8ca4f5c92e6f98ac29e4c306eb86abd"
     },
     {
       "path": "/home/root/fyapp/fyapp",
       "url": "files/fyapp",
-      "sha256": "f6c04b616e468ab607fcbff5acc218dde370ed4b1aad4fb3a1498bbfb6d07046"
+      "sha256": "378152a0b6b0e6de77ff3ed178d9985d873358a19809e9b250b3b98e222af8e3"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -57,7 +67,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "1e18d4427c340c72d8defa310497ea8801ea41f2ae899cdc920ad5ebfdbc610f"
+      "sha256": "60e00203895a171391086bee70e13a64ffe2500b6b44d4d160ef61c16b9b3bd9"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
