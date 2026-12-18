@@ -2376,18 +2376,7 @@ _api_netmode_at() {
     _tril=$(_ril_of "$_aslot")
     _need_nr=0
     case "$_amode" in 128|131|134|900) _need_nr=1 ;; esac
-    # ★ 2026-12-18 实测：n78 上是电信/联通 NR(46011/46001)，移动 SIM 会 emergency；
-    #   n41 才是中国移动 NR(46000)。「仅5G」必须锁 n41，否则会在同档位下随机失败。
-    #   nr41_lock 记录是否由我方加的锁，切出仅5G时只清我方锁，不碰用户手动锁频。
-    if [ "$_amode" = "128" ]; then
-        _conf_set nr41_lock 1
-        _nr_band_cmd='AT+SPLBAND=2,0,0,16,0'
-    else
-        [ "$(_conf_get nr41_lock)" = "1" ] && _conf_set nr41_lock 0
-        _nr_band_cmd='AT+SPLBAND=2,0,0,0,0'
-    fi
     setsid sh -c "
-        /sbin/atcmd '$_nr_band_cmd' >/dev/null 2>&1
         if [ '$_need_nr' = '1' ]; then
             sleep 2
             ATCMD_NODE=$_tril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
@@ -2572,13 +2561,10 @@ api_set_netmode() {
             131|134|900)
                 _do_nr_grab=1
                 _tril1=$(_ril_of "$_islot")
-                # 非仅5G档：清掉我方为仅5G加的 n41 锁（只清 nr41_lock 标记的锁）
-                [ "$(_conf_get nr41_lock)" = "1" ] && _conf_set nr41_lock 0
                 # 等 ofono SetProperty 完全落定后再写 AT 档位并只复位目标槽；
                 # 与 _netmode_settle 并发会被 RIL 把档位冲回去（实测 131,1 变回 LTE）。
                 setsid sh -c "
                     sleep 8
-                    /sbin/atcmd 'AT+SPLBAND=2,0,0,0,0' >/dev/null 2>&1
                     /sbin/atcmd 'AT+SPTESTMODE=$_mode,1' >/dev/null 2>&1
                     ATCMD_NODE=$_tril1 /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
                     sleep 1
