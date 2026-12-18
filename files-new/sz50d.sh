@@ -128,7 +128,24 @@ ATCOLLECT=/home/root/bin/atcollect
 ATCOLLECT_PID=/tmp/.at_collect.pid
 atcollect_ensure() {
     [ -x "$ATCOLLECT" ] || return 0
-    _pids=$(ps | grep '[a]tcollect --loop' | grep -v grep | awk '{print $1}')
+    # ★★ 2026-12-18 修复「AT 采集线程重复(2/3/4 份) 反复刷日志 + 反复被杀」：
+    #   atcollect 循环内部会 fork 子 shell 跑 AT 命令（`$(atcmd ...)`、`( ... )` 等），
+    #   busybox 下这些子进程的 cmdline *沿用父进程*，`ps | grep 'atcollect --loop'`
+    #   会把它们全算进来 → 每拍都"发现 2~4 份"→ kill -9 掉 → 父循环继续 fork
+    #   → 下拍又是"多份"。日志刷屏、AT 通道被反复打断，还会牵连注册。
+    #   修法：只认 **父进程**（PPID 为 sz50d 或自身即为该脚本 init 级）。
+    #   用 /proc/<pid>/stat 的第 4 字段（ppid）比较：只把 ppid=1 或 ppid=本脚本 的算实例。
+    _me=$$
+    _pids=""
+    for _p in $(ps | grep '[a]tcollect --loop' | grep -v grep | awk '{print $1}'); do
+        # 读 ppid；被 shell 包一层的子进程 ppid 就是 atcollect 主进程，跳过它们
+        _pp=$(awk '{print $4}' "/proc/$_p/stat" 2>/dev/null)
+        case "$_pp" in ''|*[!0-9]*) continue ;; esac
+        if [ "$_pp" = "$_me" ] || [ "$_pp" = "1" ]; then
+            _pids="$_pids $_p"
+        fi
+    done
+    _pids=$(printf '%s' "$_pids" | tr -s ' ' '\n' | grep .)
     _n=$(printf '%s\n' "$_pids" | grep -c .)
     if [ "$_n" -ge 1 ]; then
         if [ "$_n" -gt 1 ]; then
@@ -244,26 +261,61 @@ _check_plmn() {
     _cp_mnc=$(printf '%s\n' "$_cp_props" | sed -n '/string "MobileNetworkCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
     _cp_cur="$_cp_mcc$_cp_mnc"
     [ -n "$_cp_want" ] || return 0
+
+    # ★★ 2026-12-18 严重修复（「多切几次网络就崩」的真因）：
+    #   原来直接比较 `_cp_cur != _cp_want`。但 ofono 在「切卡刚完成 / CFUN 复位中 /
+    #   重新搜网中」时，NetworkRegistration 的 MobileCountryCode/MobileNetworkCode
+    #   会**整组缺失**（实测 /ril_1 Status=unknown、MCC/MNC 都没有）→ _cp_cur=""。
+    #   空串当然 != 46000，于是判为「PLMN 错误」→ 每 30s 调一次 RegisterManually
+    #   46000/NR。而 RegisterManually 本身又要重附着 → 又把注册打断 → 下一拍又读空
+    #   → 无限循环。日志特征：`PLMN校验纠正(): cur= -> 46000/NR` 反复出现，
+    #   同时 PDP 承载每 20~40s 被拆掉重建，最终数据面彻底起不来（断网）。
+    #   修法：**MCC/MNC 读不到（空）就一律不做纠正**，直接把这一轮当作"ofono 未就绪"
+    #   跳过，等它自己注册完成。注册状态一律以 +CEREG 的正向证据为准，
+    #   绝不用"读不到"来推断"错了"。
+    case "$_cp_cur" in
+        ''|*[!0-9]*) return 0 ;;
+    esac
+    [ "${#_cp_cur}" -ge 4 ] || return 0
+
+    # 已注册且 PLMN 正确 → 什么都不做（下面 emergency/manual 分支才需要动作）
+    if [ "$_cp_cur" = "$_cp_want" ] && [ "$_cp_status" = "registered" ]; then
+        # 非仅5G档若长期停在 manual，恢复自动选网（一次性，不是每拍）
+        if [ "$_cp_pref" != "NR 5G only" ] && [ "$_cp_mode" = "manual" ]; then
+            dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" \
+                org.ofono.NetworkRegistration.Register >/dev/null 2>&1
+            logi "PLMN校验: cur=$_cp_cur 已 correct，恢复自动选网"
+        fi
+        return 0
+    fi
+
     if [ "$_cp_pref" = "NR 5G only" ]; then
         _cp_tech=NR
     else
         _cp_tech=LTE
     fi
     if [ "$_cp_cur" != "$_cp_want" ]; then
+        # ★ 纠正限速：两次强制注册至少间隔 60s，避免把刚起来的注册又打断
+        _cp_last=$(cat /tmp/.plmn_correct_ts 2>/dev/null)
+        case "$_cp_last" in ''|*[!0-9]*) _cp_last=0 ;; esac
+        _cp_now=$(date +%s 2>/dev/null); case "$_cp_now" in ''|*[!0-9]*) _cp_now=0 ;; esac
+        [ $(( _cp_now - _cp_last )) -ge 60 ] || return 0
+        echo "$_cp_now" > /tmp/.plmn_correct_ts 2>/dev/null
         dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono "$_cp_ril" \
             org.ofono.NetworkRegistration.RegisterManually string:"$_cp_want" variant:string:"$_cp_tech" >/dev/null 2>&1
-        logi "PLMN校验纠正($(_cp_pref)): cur=$_cp_cur -> $_cp_want/$_cp_tech"
+        logi "PLMN校验纠正($_cp_pref): cur=$_cp_cur -> $_cp_want/$_cp_tech"
     elif [ "$_cp_status" = "emergency" ]; then
         # PLMN 正确但仍 emergency：手动注册会报 NotRegistered，改为触发自动重选
         dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" \
             org.ofono.NetworkRegistration.Register >/dev/null 2>&1
         logi "PLMN校验: cur=$_cp_cur 仍 emergency，已触发自动重选"
-    elif [ "$_cp_pref" != "NR 5G only" ] && [ "$_cp_mode" = "manual" ]; then
-        # 非仅5G档：PLMN 已正确则恢复自动选网，避免长期 manual 影响重选
-        dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" \
-            org.ofono.NetworkRegistration.Register >/dev/null 2>&1
     elif [ "$_cp_pref" = "NR 5G only" ] && [ "$_cp_mode" = "auto" ]; then
-        # 仅5G档：保持手动 NR，防止 RIL 自动跳到 n78 的其他运营商
+        # 仅5G档：保持手动 NR，防止 RIL 自动跳到 n78 的其他运营商（同样限速）
+        _cp_last=$(cat /tmp/.plmn_manual_ts 2>/dev/null)
+        case "$_cp_last" in ''|*[!0-9]*) _cp_last=0 ;; esac
+        _cp_now=$(date +%s 2>/dev/null); case "$_cp_now" in ''|*[!0-9]*) _cp_now=0 ;; esac
+        [ $(( _cp_now - _cp_last )) -ge 60 ] || return 0
+        echo "$_cp_now" > /tmp/.plmn_manual_ts 2>/dev/null
         dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono "$_cp_ril" \
             org.ofono.NetworkRegistration.RegisterManually string:"$_cp_want" variant:string:NR >/dev/null 2>&1
     fi
@@ -304,26 +356,41 @@ _netmode_restore() {
     # ★ 2026-12-18：不能只看 ofono 偏好。开机曾出现偏好已是「仅5G」但 AT 档位仍 131,1，
     #   结果实际跑在自动档。这里以 AT 回读为准校正，并在复位后强制原 PLMN 的 NR。
     if [ "$_pref" = "NR 5G only" ]; then
-        _pair=$(/sbin/atcmd 'AT+SPTESTMODE?' 2>/dev/null \
-                | sed -n 's/^+SPTESTMODE: *//p' | cut -d, -f1,2 | tr -d ' ')
-        if [ "$_pair" != '128,1' ]; then
-            _plmn=$(_get_reg_plmn "$_ril")
-            [ -n "$_plmn" ] && conf_set plmn_nr "$_plmn" 2>/dev/null
+        # ★★ 2026-12-18 重要澄清（此前一度改错，已按 dev.cgi 的既定语义改正）：
+        #      档位指令形如 SPTESTMODE(槽1码,槽2码)，是**按槽独立**的一对字段。让位值语义有三档：
+        #     3   = 仅4G（真正"让出 NR"）
+        #     1   = 无偏好（不参与 NR 争夺，也不强压 4G）
+        #   而 dev.cgi 的 `_api_netmode_at` 已把「谁拿 NR / 谁让位」算得清清楚楚：
+        #     槽1 拿 NR → 写 `128,1`
+        #     槽2 拿 NR → 写 `1,128`
+        #   ★ 而且本机硬件约束：**槽2 拿不到 NR**（写 `3,128` / `131,128` 类组合
+        #     AT 直接回 error），5G 只能靠槽1。所以这里**绝不能**按"数据卡在哪槽"
+        #     去翻转这对值，也不能每拍主动重写 —— 那会与 dev.cgi 的切换流程打架，
+        #     并且反复 CFUN 复位把刚建立的注册打断（"多切几次网络就崩"的成因之一）。
+        #
+        #   本函数的职责收窄为「开机兜底」：只在 **AT 档位非法（读空/含 0）** 时，
+        #   按 dev.cgi 同款语义补一个合法组合；合法就不碰。切换动作一律交给 dev.cgi。
+        _atpair=$(/sbin/atcmd 'AT+SPTESTMODE?' 2>/dev/null \
+                  | sed -n 's/^+SPTESTMODE: *//p' | tr -d ' \r')
+        _a1=$(printf '%s' "$_atpair" | cut -d, -f1 | tr -dc '0-9')
+        _a2=$(printf '%s' "$_atpair" | cut -d, -f2 | tr -dc '0-9')
+        _bad=0
+        case "$_a1" in 1|3|128|131|134|900) ;; *) _bad=1 ;; esac
+        case "$_a2" in 1|3|128|131|134|900) ;; *) _bad=1 ;; esac
+        if [ "$_bad" = "1" ]; then
+            # 档位非法（含读回 0，实测会导致卡搜不到网）：按「槽1 持 NR」补偿
             /sbin/atcmd 'AT+SPTESTMODE=128,1' >/dev/null 2>&1
-            ATCMD_NODE=$_ril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
-            sleep 1
-            ATCMD_NODE=$_ril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
-            [ -n "$_plmn" ] && setsid sh -c "
-                _j=0
-                while [ \$_j -lt 10 ]; do
-                    _cst=\$(/sbin/atcmd 'AT+CEREG?' 2>/dev/null | sed -n 's/^+CEREG: *//p' | cut -d, -f2 | tr -dc '0-9')
-                    case \"\$_cst\" in 1|5) break ;; esac
-                    sleep 3
-                    _j=\$((_j + 1))
-                done
-                dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono $_ril \
-                    org.ofono.NetworkRegistration.RegisterManually string:'$_plmn' variant:string:NR >/dev/null 2>&1
-            " >/dev/null 2>&1 &
+            sleep 2
+            _rb=$(/sbin/atcmd 'AT+SPTESTMODE?' 2>/dev/null \
+                  | sed -n 's/^+SPTESTMODE: *//p' | cut -d, -f1,2 | tr -d ' \r')
+            if [ "$_rb" = "128,1" ]; then
+                ATCMD_NODE=/ril_0 /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
+                sleep 1
+                ATCMD_NODE=/ril_0 /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+                logi "网模回放: 档位非法($_atpair) 已补 128,1 并复位槽1"
+            else
+                logw "网模回放: 档位非法($_atpair)，写 128,1 失败(回读=$_rb)，不再重试"
+            fi
         fi
     elif [ "$_changed" = "1" ]; then
         # 非仅5G：恢复自动选网，清掉手动 PLMN
@@ -520,44 +587,52 @@ while true; do
     # AT 采集线程看护：唯一发 AT 的常驻进程，被 kill/崩溃后负责拉起
     atcollect_ensure
 
-    # 网模校对（2026-12-18）：RIL 会在开机后延迟把 TechnologyPreference 冲回自己的 NV 值，
-    # 曾出现开机时 ofono 短暂报 auto→回放判成功→随后被 RIL 改成 5G only→设备脱网且不再重试。
-    # 现在每 30s 以 conf 为准校对一次：只在与 conf 不一致时才 SetProperty，不写 AT、不碰另一槽；
-    # 用户面板改档会同步更新 conf，因此不会和用户选择打架。
-    # 开机早期 ofono 未就绪时每拍(5s)重试，成功后才降为每 30s 校对；
-    # 实测原逻辑要 ~90s 才把「仅5G」回放下去，这段窗口机器实际跑在默认自动档。
+    # 网模校对 / PLMN 校验 / SIM 自愈：合并为「每 30s 一次、且互斥」
+    # ★ 2026-12-18 重要修复（「多切几次网络就崩」的调度成因）：
+    #   这三件事都会操作 modem（SetProperty / RegisterManually / SimRefresh）。
+    #   原来它们排在同一拍里**依次**执行：先 SetProperty TechnologyPreference，
+    #   紧接着 _check_plmn 又 RegisterManually —— 相当于自己把刚设好的注册打断，
+    #   下一拍再设、再打断，循环往复；叠加 PDP 自愈反复重建承载 → 数据面起不来。
+    #   现在：同一拍里只允许一个动作，且每个动作自带 60s 冷却（见各函数内部）。
+    #   三者轮流：tick%6==0 校对网模，tick%6==3 校验 PLMN，避免同拍连击。
     if [ "$NETMODE_OK" = "0" ] || [ $((_tick % 6)) -eq 0 ]; then
         _netmode_restore >/dev/null 2>&1 && NETMODE_OK=1
         sim_ccid_remember
         sim_present_ensure
-        _check_plmn
         # ★ 2026-12-18「仅5G」语义保持：绝不自动回落 LTE。
         #   SA-only 且 CEREG 非 1/5 时，只周期性重发 128,1 + 只复位目标槽重新抢 NR；
         #   是否退出「仅5G」只能由用户在面板明确选择。
         _npref=$(conf_get netmode_pref 2>/dev/null)
         if [ "$_npref" = "NR 5G only" ]; then
-            _cst=$(/sbin/atcmd 'AT+CEREG?' 2>/dev/null | sed -n 's/^+CEREG: *//p' | cut -d, -f2 | tr -dc '0-9')
+            _fril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
+                    | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
+            case "$_fril" in /ril_0|/ril_1) ;; *) _fril=/ril_0 ;; esac
+            _cst=$(ATCMD_NODE=$_fril /sbin/atcmd 'AT+CEREG?' 2>/dev/null | sed -n 's/^+CEREG: *//p' | cut -d, -f2 | tr -dc '0-9')
             case "$_cst" in
                 1|5) NR_FAIL=0; NR_REGRAB=0 ;;
                 *)   NR_FAIL=$((NR_FAIL + 1)) ;;
             esac
-            _fril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
-                    | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
-            case "$_fril" in /ril_0|/ril_1) ;; *) _fril=/ril_0 ;; esac
             if [ "$NR_FAIL" -ge 3 ] && [ "$NR_REGRAB" = "0" ]; then
                 # 第一段：现场有 NR 小区但 SA 没驻留，重发已验证序列抢一次
-                /sbin/atcmd 'AT+SPTESTMODE=128,1' >/dev/null 2>&1
-                ATCMD_NODE=$_fril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
-                sleep 1
-                ATCMD_NODE=$_fril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
-                _plmn=$(conf_get plmn_nr 2>/dev/null)
-                [ -n "$_plmn" ] && setsid sh -c "
-                    sleep 8
-                    dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono $_fril \
-                        org.ofono.NetworkRegistration.RegisterManually string:'$_plmn' variant:string:NR >/dev/null 2>&1
-                " >/dev/null 2>&1 &
-                NR_REGRAB=1
-                logi "仅5G未注册，已重抢NR(128,1+目标槽复位+PLMN $_plmn)"
+                # ★ 重抢也加冷却（3min），否则会与切档/校验互相打断形成死循环
+                _rg_ts=$(cat /tmp/.nr_regrab_ts 2>/dev/null)
+                case "$_rg_ts" in ''|*[!0-9]*) _rg_ts=0 ;; esac
+                _rg_now=$(date +%s 2>/dev/null); case "$_rg_now" in ''|*[!0-9]*) _rg_now=0 ;; esac
+                if [ $(( _rg_now - _rg_ts )) -ge 180 ]; then
+                    echo "$_rg_now" > /tmp/.nr_regrab_ts 2>/dev/null
+                    /sbin/atcmd 'AT+SPTESTMODE=128,1' >/dev/null 2>&1
+                    ATCMD_NODE=$_fril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
+                    sleep 1
+                    ATCMD_NODE=$_fril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+                    _plmn=$(conf_get plmn_nr 2>/dev/null)
+                    [ -n "$_plmn" ] && setsid sh -c "
+                        sleep 8
+                        dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono $_fril \
+                            org.ofono.NetworkRegistration.RegisterManually string:'$_plmn' variant:string:NR >/dev/null 2>&1
+                    " >/dev/null 2>&1 &
+                    NR_REGRAB=1
+                    logi "仅5G未注册，已重抢NR(128,1+目标槽复位+PLMN $_plmn)"
+                fi
             elif [ "$NR_FAIL" -ge 6 ]; then
                 # 仍无 SA 注册：打开下一轮重抢窗口（间隔约 3min），档位始终是 128,1
                 NR_REGRAB=0
@@ -567,6 +642,7 @@ while true; do
             NR_FAIL=0; NR_REGRAB=0
         fi
     fi
+    [ $((_tick % 6)) -eq 3 ] && _check_plmn
 
     # 每 10s：压制 wpa + AP 看护 + 桥看护 + Web 看护 + NAT + 清门户 DNAT
     if [ $((_tick % 2)) -eq 0 ]; then
@@ -586,7 +662,11 @@ while true; do
     fi
 
     # PDP 数据承载看护：每30s一次，仅当无默认路由才重建承载（修能注册但传不了数据）
-    if [ $((_tick % 6)) -eq 0 ]; then
+    # ★ 2026-12-18 错开节拍：原来和 _netmode_restore 同在 tick%6==0 那一拍，
+    #   两者都要动 modem，ofono 返回 `org.ofono.Error.InProgress: Operation already
+    #   in progress`，导致 PDP 重建与档位校对互相打断、谁都做不成 → 数据面起不来。
+    #   现在挪到 tick%6==2，与网模校对(0)、PLMN校验(3)三拍分离。
+    if [ $((_tick % 6)) -eq 2 ]; then
         command -v pdp_ensure >/dev/null 2>&1 && pdp_ensure
     fi
 
