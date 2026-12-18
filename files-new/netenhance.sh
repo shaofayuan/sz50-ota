@@ -55,8 +55,30 @@ ne_upstream()     { _u=$(_ne_conf dns_upstream); [ -n "$_u" ] || _u="223.5.5.5,1
 
 # 设备自身桥地址（客户端 DNS 指向它）
 _ne_self_ip() {
-    _ip=$(ip -4 addr show tether 2>/dev/null | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -n1)
-    [ -n "$_ip" ] || _ip=$(ip -4 addr show br0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -n1)
+    # ★ 2026-12-18 修「WiFi6 新机无法切到广告拦截」：
+    #   原来只认 tether / br0。新机走 connman gadget tethering，桥接口名可能是
+    #   usb0/gadget*/wlan0/bridge 等，探测失败就回退 192.168.0.1 —— 若实际网段不是
+    #   这个，dnsmasq 的 listen-address 会绑到不存在的地址，bind-interfaces 下
+    #   直接启动失败 → ne_dns_apply 回退 direct → 面板表现为「切不过去」。
+    #   改为：① tether_if 配置优先 ② 依次试常见桥名 ③ 再退「局域网侧任一私有地址」
+    #   ④ 最后才硬编码兜底。
+    _ip=$(ip -4 addr show "$(tether_if 2>/dev/null)" 2>/dev/null \
+          | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -n1)
+    [ -n "$_ip" ] && { echo "$_ip"; return 0; }
+
+    for _if in tether br0 bridge usb0 gadget wlan0 eth0; do
+        _ip=$(ip -4 addr show "$_if" 2>/dev/null \
+              | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -n1)
+        # 只接受私有网段，排除蜂窝侧 10.x（那是上行，不该被客户端 DNS 指过去）
+        case "$_ip" in
+            192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) echo "$_ip"; return 0 ;;
+        esac
+    done
+
+    # 扫全部接口，取第一个 192.168.x（最典型的热点网段）
+    _ip=$(ip -4 addr show 2>/dev/null | sed -n 's/.*inet \(192\.168\.[0-9.]*\)\/.*/\1/p' | head -n1)
+    [ -n "$_ip" ] || _ip=$(ip -4 addr show 2>/dev/null \
+          | sed -n 's/.*inet \(172\.1[6-9]\.[0-9.]*\|172\.2[0-9]\.[0-9.]*\|172\.3[01]\.[0-9.]*\)\/.*/\1/p' | head -n1)
     [ -n "$_ip" ] || _ip=192.168.0.1
     echo "$_ip"
 }
@@ -71,9 +93,19 @@ _ne_self_ip() {
 _ne_gen_dnsmasq_conf() {
     mkdir -p "$NE_ROOT" 2>/dev/null || return 1
     _ups=$(ne_upstream | tr ',' ' ')
+    # ★ 2026-12-18：listen-address 里只能放「本机真实存在的地址」。
+    #   带上不存在的 IP + bind-interfaces，dnsmasq 会启动失败（这也是新机切不过去的成因之一）。
+    #   这里显式过滤：只保留 ip addr 里真有的地址；一个都没有就只留 127.0.0.1。
+    _self=$(_ne_self_ip)
+    _has=$(ip -4 addr show 2>/dev/null | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | grep -Fx "$_self" 2>/dev/null)
+    if [ -n "$_has" ]; then
+        _listen="127.0.0.1,$_self"
+    else
+        _listen="127.0.0.1"
+    fi
     {
         echo "# 由 netenhance.sh 生成，勿手改"
-        echo "listen-address=127.0.0.1,$(_ne_self_ip)"
+        echo "listen-address=$_listen"
         echo "bind-interfaces"
         echo "port=5353"
         echo "domain-needed"
