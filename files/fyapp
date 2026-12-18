@@ -68,6 +68,15 @@ fyapp_loop() {
         # connmand 保活: 每 10s（热点/数据网络的前提，原厂开机拉起常失败，需更快兜回）
         [ $((_tick % 2)) -eq 0 ] && module_call connmand_ensure
 
+        # ★ 2026-12-18 rild 看护: 每 10s（/etc/inittab 只有 ofono/atrouter/pwrkeyd 的
+        #   respawn，**rild 没有** → 反复切档后 rild 会直接消失，AT 全错+彻底断网且
+        #   永不自愈。老机实测 kill -9 后 25s 仍未恢复。必须由这里兜住。）
+        [ $((_tick % 2)) -eq 0 ] && module_call rild_ensure
+
+        # ★ 2026-12-18 SIM 射频看护: 每 15s（切档 CFUN=0 残留会让该槽 SIM 直接
+        #   "消失"，只发 SimRefresh 救不回来，必须先 CFUN=1）
+        [ $((_tick % 3)) -eq 0 ] && module_call sim_present_ensure
+
         # v1.10: LED worker 保活: 每 10s（worker 挂在 5s 兜底灯逻辑也能跑，这里补拉起）
         [ $((_tick % 2)) -eq 0 ] && module_call ledw_ensure
 
@@ -137,7 +146,22 @@ ATCOLLECT=/home/root/bin/atcollect
 ATCOLLECT_PID=/tmp/.at_collect.pid
 atcollect_ensure() {
     [ -x "$ATCOLLECT" ] || return 0
-    _pids=$(ps | grep '[a]tcollect --loop' | grep -v grep | awk '{print $1}')
+    # ★★ 2026-12-18 修复「AT 采集线程重复(2/3/4 份) 反复刷日志 + 反复被杀」：
+    #   atcollect 循环内部会 fork 子 shell 跑 AT 命令（`$(atcmd ...)`、`( ... )` 等），
+    #   busybox 下这些子进程的 cmdline *沿用父进程*，`ps | grep 'atcollect --loop'`
+    #   会把它们全算进来 → 每拍都"发现 2~4 份"→ kill -9 掉 → 父循环继续 fork
+    #   → 下拍又是"多份"。日志刷屏、AT 通道被反复打断（实测累计误杀 712 次）。
+    #   修法：只认 **父进程**（PPID 为 1 或本脚本）——用 /proc/<pid>/stat 第 4 字段。
+    _me=$$
+    _pids=""
+    for _p in $(ps | grep '[a]tcollect --loop' | grep -v grep | awk '{print $1}'); do
+        _pp=$(awk '{print $4}' "/proc/$_p/stat" 2>/dev/null)
+        case "$_pp" in ''|*[!0-9]*) continue ;; esac
+        if [ "$_pp" = "$_me" ] || [ "$_pp" = "1" ]; then
+            _pids="$_pids $_p"
+        fi
+    done
+    _pids=$(printf '%s' "$_pids" | tr -s ' ' '\n' | grep .)
     _n=$(printf '%s\n' "$_pids" | grep -c .)
     if [ "$_n" -ge 1 ]; then
         # 多于一份：保留 pid 最小的（最早启动），其余杀掉
