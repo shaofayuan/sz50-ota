@@ -1,8 +1,8 @@
 {
-  "version": "1.5.107",
+  "version": "1.5.109",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.107 修WiFi6多切换网络崩溃：_check_plmn在PLMN读空(切档/搜网中)时误判为错误并反复RegisterManually打断注册+加60s限速；atcollect去重按ppid只认主进程(原来把fork出的AT子进程当重复实例,712次误杀)；网模回放仅在档位非法时兜底不越权写AT；netmode/PLMN/PDP错开节拍避免ofono InProgress互撞；pdp_ensure加InProgress重试+等路由回来",
+  "note": "v1.5.109 修WiFi6网络/WiFi崩溃：①rild无respawn→新增rild_ensure看护(kill后1s恢复AT/12s恢复路由) ②切档CFUN=0残留致卡消失→CFUN=1校验重试+sim_present_ensure改15s节拍并先查CFUN ③connman切档后不自动连cellular→pdp_ensure改走connmanctl connect(10s节拍) ④connman重启删掉tether桥→_bridge_ensure自动brctl addbr重建+dnsmasq重绑(实测18s自愈) ⑤gadget tethering被关→自动connmanctl tether gadget on",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "3781b3a39967688f946330147deac66fad9ffd91894741739683211627562bb3"
+      "sha256": "565937816d984373c4b2a47de42c8867a706b7232c2cd8520d0ab250acc9a6d1"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "b3d5543e9beeaa3f18f8ab6bacfb4d0f088d2d09ab527e85eb37aef11a139d4a"
+      "sha256": "44f02761d48339bcb87db0641e7ed31b6cf9a50e1e441b25f9e87f941217f87d"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files-new/net.sh",
-      "sha256": "d2966ebe6a52e02cf70ac6a12256873beed782868de7eeb28260697147a2afca"
+      "sha256": "dd2e75d7135671525cc0f37529c54f5f28d5f17e77c7d23cba8c2b6d68def32d"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
@@ -82,7 +82,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "b75a50719676d9c52bab41c1008103766711adf6e9fc40fe17b9b9e26c8f02f9"
+      "sha256": "0a52e7f0f2b7ae9c5307d7ac76fe0b458bc6bfef420751a84c71f18f2bd25d0a"
     },
     {
       "path": "/home/root/bin/ttyd",
