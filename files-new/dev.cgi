@@ -49,7 +49,8 @@ NET_STAMP=/tmp/.devcg_net.ts
 # 单次冷算 1.2s、小区缓存热时 0.83s，所以缓存不能省。
 # TTL 由 3s 放宽到 8s：快照现在由 fyapp 守护进程按 ~5s 节拍强制重算（见 __collect），
 # 面板请求基本只做一次 cat；TTL 只要盖住采集节拍与抖动即可，偶尔算漏就自行冷算补上。
-NET_TTL=6
+# ★ 2026-12-18 用户要求「网络信息不要显示旧数据」→ 6s 收到 3s
+NET_TTL=3
 
 SIM_CACHE=/tmp/.devcg_sim.json
 SIM_STAMP=/tmp/.devcg_sim.ts
@@ -635,7 +636,12 @@ api_network() {
     #   若缓存里有上一次有效快照，直接沿用（保留显示，不等空白）；否则才出空包但不缓存。
     case "$_data" in
         *'"ServingCell":null'*)
-            [ -f "$NET_CACHE" ] && { _oldbody=$(cat "$NET_CACHE" 2>/dev/null); [ -n "$_oldbody" ] && { _out "$_oldbody"; return 0; } }
+            # ★★ 2026-12-18 用户明确要求「网络信息的数据都不要显示旧数据」：
+            #   原来这里采到空（本次 AT 失败/切档中）会直接返回上一次的缓存快照，
+            #   面板因此一直挂着过期频段/PCI/ARFCN。改为如实返回空、清缓存、不回退。
+            #   （SIM 卡信息另走 api/get/sim，用户允许保留旧值，不受此影响。）
+            _body="{\"Code\":0,\"Error\":\"\",\"Data\":$_data}"
+            rm -f "$NET_CACHE" "$NET_STAMP" 2>/dev/null
             _out "$_body"
             return 0
             ;;
