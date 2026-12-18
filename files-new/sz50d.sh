@@ -91,10 +91,15 @@ _check_plmn() {
     else
         _cp_tech=LTE
     fi
-    if [ "$_cp_cur" != "$_cp_want" ] || [ "$_cp_status" = "emergency" ]; then
+    if [ "$_cp_cur" != "$_cp_want" ]; then
         dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono "$_cp_ril" \
             org.ofono.NetworkRegistration.RegisterManually string:"$_cp_want" variant:string:"$_cp_tech" >/dev/null 2>&1
-        logi "PLMN校验纠正($(_cp_pref)): cur=$_cp_cur status=$_cp_status -> $_cp_want/$_cp_tech"
+        logi "PLMN校验纠正($(_cp_pref)): cur=$_cp_cur -> $_cp_want/$_cp_tech"
+    elif [ "$_cp_status" = "emergency" ]; then
+        # PLMN 正确但仍 emergency：手动注册会报 NotRegistered，改为触发自动重选
+        dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" \
+            org.ofono.NetworkRegistration.Register >/dev/null 2>&1
+        logi "PLMN校验: cur=$_cp_cur 仍 emergency，已触发自动重选"
     elif [ "$_cp_pref" != "NR 5G only" ] && [ "$_cp_mode" = "manual" ]; then
         # 非仅5G档：PLMN 已正确则恢复自动选网，避免长期 manual 影响重选
         dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" \
