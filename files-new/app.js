@@ -1122,15 +1122,16 @@
             /* 活动槽优先用实时读到的 ICCID，待机槽只有历史记录值 */
             var iccid = (on && x.IccidLive) ? x.IccidLive : (x.Iccid || '');
             /* 号码（MSISDN）取自后端 Phone 字段 = AT+CNUM 卡内登记号码。
-               电信/移动等很多手机卡 SIM 内 EF-MSISDN 未烧号，CNUM 同样为空，
-               不能据此判定为物联卡。为区别于"无卡"(--)，这里标「数据卡」并附提示：
-               仅当读不到本机号码时显示，不表示一定是物联卡。真正无卡时才显示 --。 */
+               本机这两张都是**物联卡**：EF-MSISDN 未烧号，AT+CNUM 直接回 error，
+               所以读不到号码是正常现象、不是故障。物联卡本身就是纯流量卡，
+               面板显示「流量卡」即可（用户 2026-12-18 明确要求）。
+               只有真正无卡（Present=false）时才显示 --。 */
             var cardIn = String(x.Present) === 'true';
             var phoneTxt;
             if (x.Phone) {
                 phoneTxt = '<span class="mono">' + esc(fmtPhone(x.Phone)) + '</span>';
             } else if (cardIn) {
-                phoneTxt = '<span class="tag orange" title="未读到本机号码">数据卡</span>';
+                phoneTxt = '<span class="tag orange" title="物联卡/纯流量卡，无本机号码">流量卡</span>';
             } else {
                 phoneTxt = '--';
             }
