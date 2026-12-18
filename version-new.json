@@ -2,7 +2,7 @@
   "version": "1.5.109",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.109 修WiFi6网络/WiFi崩溃：①rild无respawn→新增rild_ensure看护(kill后1s恢复AT/12s恢复路由) ②切档CFUN=0残留致卡消失→CFUN=1校验重试+sim_present_ensure改15s节拍并先查CFUN ③connman切档后不自动连cellular→pdp_ensure改走connmanctl connect(10s节拍) ④connman重启删掉tether桥→_bridge_ensure自动brctl addbr重建+dnsmasq重绑(实测18s自愈) ⑤gadget tethering被关→自动connmanctl tether gadget on",
+  "note": "v1.5.109 修WiFi6网络/WiFi崩溃：rild无respawn新增rild_ensure看护;切档CFUN=0残留致卡消失-CFUN校验重试+sim_present_ensure 15s节拍;connman切档后不自动连cellular-pdp_ensure走connmanctl connect;connman重启删tether桥-_bridge_ensure自动重建+dnsmasq重绑;gadget tethering自动开启",
   "files": [
     {
       "path": "/srv/www/app.js",
