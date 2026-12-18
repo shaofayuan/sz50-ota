@@ -1,8 +1,8 @@
 {
-  "version": "1.5.106",
+  "version": "1.5.107",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.106 修切模式后SIM卡不显示：前端post()不再置空S.sim/S.net(repaintSoon仅60ms而api/get/sim需3s,置空会画出空卡槽),改为保留旧值待新数据落地重绘；飞行/改串改软失效",
+  "note": "v1.5.107 修WiFi6多切换网络崩溃：_check_plmn在PLMN读空(切档/搜网中)时误判为错误并反复RegisterManually打断注册+加60s限速；atcollect去重按ppid只认主进程(原来把fork出的AT子进程当重复实例,712次误杀)；网模回放仅在档位非法时兜底不越权写AT；netmode/PLMN/PDP错开节拍避免ofono InProgress互撞；pdp_ensure加InProgress重试+等路由回来",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "1f41132d876a2926e2ffb4b90795d879fb77f21109e8bc180b8b61c66eb3a9a3"
+      "sha256": "3781b3a39967688f946330147deac66fad9ffd91894741739683211627562bb3"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -37,7 +37,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files-new/net.sh",
-      "sha256": "acf6758b8a4992e4d484832ce0df7e2fc37ebfd92eef79c83cae8f1824a85738"
+      "sha256": "d2966ebe6a52e02cf70ac6a12256873beed782868de7eeb28260697147a2afca"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
@@ -82,7 +82,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "76f463866abba44dfb35c680d21bf7b6dc928920fa88a83fcf076b4eca18916e"
+      "sha256": "b75a50719676d9c52bab41c1008103766711adf6e9fc40fe17b9b9e26c8f02f9"
     },
     {
       "path": "/home/root/bin/ttyd",
