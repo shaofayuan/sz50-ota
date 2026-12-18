@@ -1,8 +1,8 @@
 {
-  "version": "1.5.94",
+  "version": "1.5.95",
   "platform": "new",
   "released": "2026-12-18",
-  "note": "v1.5.94 根因修复：仅5G每30s校验注册PLMN，错选46011/emergency自动强制回SIM应有PLMN的NR",
+  "note": "v1.5.95 全档位PLMN校验：任意档位下注册PLMN错于SIM应有PLMN即纠正(5G用NR/其余LTE)，纠正后非5G档恢复自动选网",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "7d79754e4cf1670943ba27f155acbf18b64b68f484ddf44d138d930760263bb9"
+      "sha256": "62a250331693b2f5b09bdf29526b6c01d38ddb4e35ef030c2cd2714e4fdb6877"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "47a484003de11a06ace36e32dbe5f21ec10da2aa383d1f33efcd075f5c2f0ea3"
+      "sha256": "167aed8951b9bb76e510405d8acd1ae7d03714aa4c758ac5ee17994f99444e09"
     },
     {
       "path": "/home/root/bin/ttyd",
