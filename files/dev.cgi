@@ -1434,6 +1434,47 @@ _at_slot() {
 
 # 取指定卡槽某条 AT 响应里 +XXX: 之后的内容
 _atval_slot() {
+    # ★ 2026-12-18 AT 通道优化（用户 10 步方案 第1步：切断 Web 直连 AT）
+    #   这些高频只读查询（CEREG/CSQ/C5GREG/COPS）由 atcollect 常驻采集线程
+    #   按 1~2s 节拍落到 /tmp/.at_snap_*.json。这里先命中快照，命中就不碰串口，
+    #   面板刷新再快也不会增加 AT 压力；快照过期/缺失才回退直连（保持可用性）。
+    _as_kind=""
+    case "$2" in
+        'AT+CEREG?'|'AT+CREG?'|'AT+CGREG?') _as_kind=sig ;;
+        'AT+CSQ')                           _as_kind=sig ;;
+        'AT+C5GREG?')                       _as_kind=cell ;;
+        'AT+COPS?')                         _as_kind=cell ;;
+    esac
+    if [ -n "$_as_kind" ]; then
+        # 快照只对「当前活动槽」有效：它是跟随 GetDataCard 采的
+        if [ "$1" = "$(_active_slot)" ]; then
+            _as_ts=$(cat "/tmp/.at_snap_$_as_kind.ts" 2>/dev/null)
+            case "$_as_ts" in
+                ''|*[!0-9]*) ;;
+                *)
+                    if [ $(( $(date +%s) - _as_ts )) -le 6 ]; then
+                        # 注意：快照里 AT 回包自带转义引号（\"950D00\"），
+                        # 不能用 "(\"" 这种贪婪匹配——会在第一个 \" 处截断成 "2,1,\"。
+                        # 统一用「取到下一个 ,\"<下一个键> 为止」的方式还原原值。
+                        case "$_as_kind:$2" in
+                            sig:'AT+CEREG?')  _as_hit=$(sed -n 's/.*"Cereg":"//p' /tmp/.at_snap_sig.json 2>/dev/null | sed 's/","Creg.*//') ;;
+                            sig:'AT+CREG?')   _as_hit=$(sed -n 's/.*"Creg":"//p' /tmp/.at_snap_sig.json 2>/dev/null | sed 's/","st.*//') ;;
+                            sig:'AT+CSQ')     _as_hit=$(sed -n 's/.*"Csq":\([0-9]*\).*/\1/p' /tmp/.at_snap_sig.json 2>/dev/null) ;;
+                            cell:'AT+C5GREG?') _as_hit=$(sed -n 's/.*"C5greg":"//p' /tmp/.at_snap_cell.json 2>/dev/null | sed 's/","Band.*//') ;;
+                            cell:'AT+COPS?')   _as_hit=$(sed -n 's/.*"Cops":"//p' /tmp/.at_snap_cell.json 2>/dev/null | sed 's/","C5greg.*//') ;;
+                            *) _as_hit="" ;;
+                        esac
+                        # 还原转义引号：快照存的是 \" ，AT 原值应是 "
+                        _as_hit=$(printf '%s' "$_as_hit" | sed 's/\\"/"/g')
+                        if [ -n "$_as_hit" ]; then
+                            printf '%s' "$_as_hit"
+                            return 0
+                        fi
+                    fi
+                    ;;
+            esac
+        fi
+    fi
     _at_slot "$1" "$2" | sed -n "s/.*$3: *//p" | sed -n '1p' | tr -d '\r'
 }
 
@@ -2004,8 +2045,28 @@ api_get_sim() {
             _creg=$(_atval_slot "$_s" 'AT+CREG?' '+CREG')
             _rstat=$(printf '%s' "$_creg" | cut -d, -f2 | tr -dc '0-9')
             _csq=$(printf '%s' "$(_atval_slot "$_s" 'AT+CSQ' '+CSQ')" | cut -d, -f1 | tr -dc '0-9')
-            _num=$(_atval_slot "$_s" 'AT+CNUM' '+CNUM' | cut -d, -f2 | tr -d '"')
-            _num=$(printf '%s' "$_num" | tr -dc '0-9+')
+            # ★ 2026-12-18 用户 10 步方案 第4步「IMEI/ICCID/型号启动读一次」同理：
+            #   本机号码(AT+CNUM)属于静态签约信息，卡不换就不会变。原来每 2s 采一次，
+            #   实测几分钟内 158 次全是这条，是 AT 通道最大的浪费点。
+            #   ★ 负缓存：本机实测该卡 AT+CNUM 直接回 error（EF-MSISDN 未烧号），
+            #     这种情况下每拍重发毫无意义。空值也缓存为 "-"，换卡(ICCID 变)才重试。
+            _num=""
+            _numcc="${_live_cc:-$_cc}"
+            case "$_numcc" in ''|*[!0-9A-Za-z]*) _numcc="" ;; esac
+            _numkey="simnum_${_s}_${_numcc}"
+            if [ -n "$_numcc" ]; then
+                _num=$(_conf_get "$_numkey" 2>/dev/null)
+                [ "$_num" = "-" ] && _num=""
+            fi
+            if [ -z "$_num" ] && { [ -z "$_numcc" ] || [ "$(_conf_get "$_numkey" 2>/dev/null)" != "-" ]; }; then
+                _num=$(_atval_slot "$_s" 'AT+CNUM' '+CNUM' | cut -d, -f2 | tr -d '"')
+                _num=$(printf '%s' "$_num" | tr -dc '0-9+')
+                if [ -n "$_numcc" ]; then
+                    # 读到写号码，读不到写 "-" 表示「这张卡没有号码，别再问了」
+                    [ -n "$_num" ] && _conf_set "$_numkey" "$_num" 2>/dev/null \
+                                   || _conf_set "$_numkey" "-" 2>/dev/null
+                fi
+            fi
             # _slot_tech_text 回 "制式|PS注册态"：PS 注册态来自 +CEREG，是 5G SA 下
             # 唯一可信的“有没有网”判据（_rstat 用的 +CREG 在 SA 下会回非标准 8）。
             _tech_all=$(_slot_tech_text "$_s")
