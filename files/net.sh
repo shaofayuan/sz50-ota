@@ -156,65 +156,141 @@ BATT_CHG_DIR=/sys/class/power_supply/sgm4154x-charger
 #   充电阈值控制必须用活的电量计 fgu，否则"充到80%停"永远不触发。
 BATT_CAP_NODE=/sys/class/power_supply/sc27xx-fgu/capacity
 
-# ★ 2026-12-18 通用期望 PLMN 推导（支持移动/联通/电信/广电四家）：
-#   不写死「某 IMSI = 某 PLMN」，而是从 SIM 的 MCC/MNC + 现场运营商列表动态推导：
-#   1) 列表里 MCC/MNC 与 SIM 完全一致 → 用它（电信/联通/广电通常如此）
-#   2) 否则取同 MCC 且状态 available 的（移动 46008 卡实际用 46000）
-#   3) 再否则取同 MCC 的 current；都没有才回退 SIM MCC+MNC
-_expected_plmn() {
-    _ep_ril=${1:-/ril_0}
-    _ep_sim=$(dbus-send --system --print-reply --dest=org.ofono "$_ep_ril" org.ofono.SimManager.GetProperties 2>/dev/null)
-    _ep_mcc=$(printf '%s\n' "$_ep_sim" | sed -n '/string "MobileCountryCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
-    _ep_mnc=$(printf '%s\n' "$_ep_sim" | sed -n '/string "MobileNetworkCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
-    case "$_ep_mcc" in ''|*[!0-9]*) printf '%s' "${_ep_mcc}${_ep_mnc}"; return 0 ;; esac
-    _ep_ops=$(dbus-send --system --print-reply --dest=org.ofono "$_ep_ril" org.ofono.NetworkRegistration.GetOperators 2>/dev/null)
-    _ep_exact=""; _ep_avail=""; _ep_cur=""
-    _ep_lines=$(printf '%s\n' "$_ep_ops" | awk '
-        /object path .*operator\/[0-9]+/ {
-            if (plmn != "") print plmn, st
-            p=$0; sub(/^.*operator\//,"",p); gsub(/[^0-9]/,"",p); plmn=p; st=""
-        }
-        /string "Status"/ { getline; s=$0; gsub(/[^a-z]/,"",s); st=s }
-        END { if (plmn != "") print plmn, st }
-    ')
-    while read p s; do
-        mcc=$(printf '%s' "$p" | cut -c1-3)
-        mnc=$(printf '%s' "$p" | cut -c4-)
-        [ "$mcc" = "$_ep_mcc" ] || continue
-        if [ "$mnc" = "$_ep_mnc" ] && [ -z "$_ep_exact" ]; then _ep_exact=$p; fi
-        if [ "$s" = "available" ] && [ -z "$_ep_avail" ]; then _ep_avail=$p; fi
-        if [ "$s" = "current" ] && [ -z "$_ep_cur" ]; then _ep_cur=$p; fi
-    done <<EOF
-$_ep_lines
-EOF
-    if [ -n "$_ep_exact" ]; then printf '%s' "$_ep_exact"
-    elif [ -n "$_ep_avail" ]; then printf '%s' "$_ep_avail"
-    elif [ -n "$_ep_cur" ]; then printf '%s' "$_ep_cur"
-    else printf '%s%s' "$_ep_mcc" "$_ep_mnc"
+# ★ 2026-12-18 期望 PLMN（HPLMN 优先，IMSI 兜底）：
+#   第一真值 = 卡内 EF_HPLMNwAcT(6F62) 里的 HPLMN，用 AT+CRSM 读，比 IMSI 解码更可靠
+#     （实测移动卡 IMSI=46008 但卡内 HPLMNwAcT 指向 46000）。
+#   只有卡内 HPLMN 全 FF（未写入）或读取失败时，才解析 IMSI 前 5/6 位作为基准。
+#   ★ AT 通道限制：CRSM 会占唯一 AT 槽，所以结果必须缓存，且每卡只在开机/换卡时读一次。
+HPLMN_CACHE_DIR=/tmp
+_get_hplmn_crsm() {
+    # 输出：成功则为 5~6 位 PLMN；卡内为空(FF)或失败则无输出
+    # 编码按 3GPP TS 24.008 §10.5.1.13（octet1=MCCd2|MCCd1, octet2=MNCd3|MCCd3, octet3=MNCd2|MNCd1）
+    _hp_ril=$1
+    _hp_r=$(AT_CMD_TIMEOUT=8 ATCMD_NODE=$_hp_ril /sbin/atcmd 'AT+CRSM=176,28514,0,0,10' 2>/dev/null \
+            | sed -n 's/^+CRSM: *144,[0-9]*,[ ]*\([0-9A-Fa-f]*\).*/\1/p')
+    case "$_hp_r" in ''|*[!0-9A-Fa-f]*) return 0 ;; esac
+    [ "${#_hp_r}" -ge 6 ] || return 0
+    _hp_b1=$(printf '%s' "$_hp_r" | cut -c1-2)
+    _hp_b2=$(printf '%s' "$_hp_r" | cut -c3-4)
+    _hp_b3=$(printf '%s' "$_hp_r" | cut -c5-6)
+    # 全 FF → 卡内未写 HPLMN，走兜底
+    if [ "$_hp_b1" = "FF" ] && [ "$_hp_b2" = "FF" ] && [ "$_hp_b3" = "FF" ]; then
+        return 0
     fi
+    _hp_n1=$((0x$_hp_b1)); _hp_n2=$((0x$_hp_b2)); _hp_n3=$((0x$_hp_b3))
+    _hp_mcc=$(printf '%d%d%d' $((_hp_n1 & 0xF)) $((_hp_n1 >> 4)) $((_hp_n2 & 0xF)))
+    _hp_mnc3=$((_hp_n2 >> 4))
+    if [ "$_hp_mnc3" -eq 15 ]; then
+        _hp_mnc=$(printf '%02d' $(( (_hp_n3 >> 4) * 10 + (_hp_n3 & 0xF) )))
+    else
+        _hp_mnc=$(printf '%d%d%d' "$_hp_mnc3" $((_hp_n3 >> 4)) $((_hp_n3 & 0xF)))
+    fi
+    _hp_final="$_hp_mcc$_hp_mnc"
+    case "$_hp_final" in ''|*[!0-9]*) return 0 ;; esac
+    [ "${#_hp_final}" -ge 5 ] || return 0
+    printf '%s' "$_hp_final"
 }
 
-# ★ 2026-12-18 SIM 丢失自愈：让位档位/端口复位会让某槽 Present=false，
-#   但 AT+CCID 仍能读到卡（说明物理有卡）。此时只对该槽做 CFUN=0/1，
-#   不碰数据卡、不借卡，避免卡一卡二跳。
+# IMSI → PLMN（兜底）：取前 5 位（2位MNC）或前 6 位（3位MNC），按国内运营商归一
+_plmn_from_imsi() {
+    _pi_imsi=$1
+    case "$_pi_imsi" in ''|*[!0-9]*) return 0 ;; esac
+    [ "${#_pi_imsi}" -ge 5 ] || return 0
+    _pi_mcc=$(printf '%s' "$_pi_imsi" | cut -c1-3)
+    _pi_r5=$(printf '%s' "$_pi_imsi" | cut -c4-5)
+    _pi_r6=$(printf '%s' "$_pi_imsi" | cut -c4-6)
+    # 中国 MNC 均为 2 位（460xx），但部分 3 位有歧义，先按 2 位匹配
+    case "$_pi_mcc" in
+        460)
+            case "$_pi_r5" in
+                00|02|04|07|08) printf '%s' '46000' ;;
+                01|06|09|10)    printf '%s' '46001' ;;
+                03|05|11|12)    printf '%s' '46011' ;;
+                15)             printf '%s' '46015' ;;
+                *)              printf '%s%s' "$_pi_mcc" "$_pi_r6" ;;
+            esac
+            ;;
+        *) printf '%s%s' "$_pi_mcc" "$_pi_r5" ;;
+    esac
+}
+
+# 统一入口：HPLMN(卡内) → IMSI → SIM MCC/MNC
+_expected_plmn() {
+    _ep_ril=${1:-/ril_0}
+    _ep_slot=$(printf '%s' "$_ep_ril" | tr -dc '0-9')
+    _ep_cache="$HPLMN_CACHE_DIR/.hplmn_${_ep_slot}"
+    # 缓存命中直接用（避免反复占 AT 通道）
+    if [ -s "$_ep_cache" ]; then
+        read -r _ep_c < "$_ep_cache" 2>/dev/null
+        case "$_ep_c" in ''|*[!0-9]*) ;; *) printf '%s' "$_ep_c"; return 0 ;; esac
+    fi
+    _ep_sim=$(dbus-send --system --print-reply --dest=org.ofono "$_ep_ril" org.ofono.SimManager.GetProperties 2>/dev/null)
+    # ① 卡内 HPLMNwAcT（第一真值）
+    _ep_h=$(_get_hplmn_crsm "$_ep_ril")
+    if [ -n "$_ep_h" ]; then
+        printf '%s' "$_ep_h" > "$_ep_cache" 2>/dev/null
+        printf '%s' "$_ep_h"; return 0
+    fi
+    # ② IMSI 兜底
+    _ep_imsi=$(printf '%s\n' "$_ep_sim" | sed -n '/string "SubscriberIdentity"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _ep_p=$(_plmn_from_imsi "$_ep_imsi")
+    if [ -n "$_ep_p" ]; then
+        printf '%s' "$_ep_p" > "$_ep_cache" 2>/dev/null
+        printf '%s' "$_ep_p"; return 0
+    fi
+    # ③ SIM MCC/MNC 最后兜底
+    _ep_mcc=$(printf '%s\n' "$_ep_sim" | sed -n '/string "MobileCountryCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    _ep_mnc=$(printf '%s\n' "$_ep_sim" | sed -n '/string "MobileNetworkCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
+    printf '%s%s' "$_ep_mcc" "$_ep_mnc"
+}
+
+# 换卡/ICCID 变化时清缓存（由 sim_ccid_remember 调用）
+hplmn_cache_invalidate() {
+    rm -f /tmp/.hplmn_0 /tmp/.hplmn_1 2>/dev/null
+    return 0
+}
+
+# ★ 2026-12-18 SIM 丢失自愈（纯 DBus 版，绝不发 AT）：
+#   根因：本机只有一条 AT 槽，rild 自身每 ~15s 轮询 AT+SPTESTMODE。
+#   若守护再用 /sbin/atcmd 发 AT+CCID / AT+CFUN 探测，就会抢串口 →
+#   实测日志出现 `parcel is too small`(125次) / `invalid RIL_Token` →
+#   `radio self-powered off!` → `io_disconnect: disconnected from rild` →
+#   整机重启、两张 SIM 全部重新枚举（用户感知「操作一会就不读卡」）。
+#   改为纯 ofono DBus：Present=false 且曾识别过该槽时，用 SimRefresh 重新枚举。
 SIM_PRESENT_MARK=/tmp/.sim_present_ts
 sim_present_ensure() {
     _now=$(date +%s 2>/dev/null)
     _last=$(cat "$SIM_PRESENT_MARK" 2>/dev/null)
     case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-    [ $((_now - _last)) -ge 30 ] 2>/dev/null || return 0
+    [ $((_now - _last)) -ge 60 ] 2>/dev/null || return 0
     echo "$_now" > "$SIM_PRESENT_MARK" 2>/dev/null
     for _ril in /ril_0 /ril_1; do
         _present=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.SimManager.GetProperties 2>/dev/null \
                    | sed -n '/string "Present"/{n;s/.*variant *boolean *\(.*\)/\1/p;}')
         [ "$_present" = "true" ] && continue
-        _ccid=$(ATCMD_NODE=$_ril /sbin/atcmd 'AT+CCID' 2>/dev/null | sed -n 's/^+CCID: *"\(.*\)".*/\1/p')
-        [ -n "$_ccid" ] || continue
-        ATCMD_NODE=$_ril /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
-        sleep 1
-        ATCMD_NODE=$_ril /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
-        logi "SIM丢失自愈: $_ril CCID=$_ccid 已单独CFUN复位"
+        # 只对「曾经识别过卡」的槽重枚举，避免对空槽反复动作
+        _known=$(conf_get "sim_ccid_slot$(printf '%s' "$_ril" | tr -dc '0-9')" 2>/dev/null)
+        [ -n "$_known" ] || continue
+        dbus-send --system --print-reply --dest=org.ofono "$_ril" \
+            org.ofono.SimManager.SimRefresh >/dev/null 2>&1
+        logi "SIM丢失自愈: $_ril Present=false，已发 SimRefresh(DBus)"
     done
+    return 0
+}
+
+# 记录两槽 ICCID（纯 DBus，10min 一次），供上面「曾识别过」判据使用
+sim_ccid_remember() {
+    _now=$(date +%s 2>/dev/null)
+    _last=$(cat /tmp/.sim_ccid_ts 2>/dev/null)
+    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+    [ $((_now - _last)) -ge 600 ] 2>/dev/null || return 0
+    echo "$_now" > /tmp/.sim_ccid_ts 2>/dev/null
+    for _ril in /ril_0 /ril_1; do
+        _cc=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.SimManager.GetProperties 2>/dev/null \
+              | sed -n '/string "CardIdentifier"/{n;s/.*string "\(.*\)".*/\1/p;}')
+        [ -n "$_cc" ] && conf_set "sim_ccid_slot$(printf '%s' "$_ril" | tr -dc '0-9')" "$_cc" 2>/dev/null
+    done
+    return 0
 }
 
 # ★ 2026-12-18 全档位 PLMN 校验（老机 WiFi5 版）：
@@ -249,11 +325,11 @@ check_plmn() {
             org.ofono.NetworkRegistration.RegisterManually string:"$_cp_want" variant:string:"$_cp_tech" >/dev/null 2>&1
         logi "PLMN校验纠正($_cp_pref): cur=$_cp_cur -> $_cp_want/$_cp_tech"
     elif [ "$_cp_status" = "emergency" ]; then
-        # PLMN 是对的但仍 emergency：手动注册会报 NotRegistered，改为触发自动重选
+        # PLMN 正确但仍 emergency：手动注册会报 NotRegistered，改用 DBus Register 触发自动重选
+        # ★ 不发 AT+COPS=0（会与 rild 抢唯一 AT 槽，实测导致 parcel/RIL_Token 错误与重启）
         dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" \
             org.ofono.NetworkRegistration.Register >/dev/null 2>&1
-        ATCMD_NODE=$_cp_ril /sbin/atcmd 'AT+COPS=0' >/dev/null 2>&1
-        logi "PLMN校验: cur=$_cp_cur 仍 emergency，已触发自动重选"
+        logi "PLMN校验: cur=$_cp_cur 仍 emergency，已触发自动重选(DBus)"
     elif [ "$_cp_pref" != "NR 5G only" ] && [ "$_cp_mode" = "manual" ]; then
         dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" \
             org.ofono.NetworkRegistration.Register >/dev/null 2>&1
@@ -266,6 +342,7 @@ check_plmn() {
 batt_ensure() {
     batt_range_ensure
     netmode_zero_heal
+    sim_ccid_remember
     sim_present_ensure
     pdp_ensure
     check_plmn
