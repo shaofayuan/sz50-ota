@@ -1,8 +1,8 @@
 {
-  "version": "1.5.108",
+  "version": "1.5.109",
   "platform": "",
   "released": "2026-12-18",
-  "note": "v1.5.108 ★修WiFi6多切网络崩溃根因：rild(sprdrild)在反复切档后会直接消失，而/etc/inittab只有ofono/atrouter/pwrkeyd的respawn、没有rild→挂了永不自愈只能整机重启。新增rild_ensure看护(sz50d每10s检查,丢失则按原厂命令拉起+等AT可用+重启ofono重认modem,60s冷却)。实测kill rild后1s恢复AT/12s恢复路由,连续8次切换0异常",
+  "note": "v1.5.109 修WiFi6网络/WiFi崩溃：①rild无respawn→新增rild_ensure看护(kill后1s恢复AT/12s恢复路由) ②切档CFUN=0残留致卡消失→CFUN=1校验重试+sim_present_ensure改15s节拍并先查CFUN ③connman切档后不自动连cellular→pdp_ensure改走connmanctl connect(10s节拍) ④connman重启删掉tether桥→_bridge_ensure自动brctl addbr重建+dnsmasq重绑(实测18s自愈) ⑤gadget tethering被关→自动connmanctl tether gadget on",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -77,7 +77,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "3d188cd55478532247d7a5d5a342ba56e71910d6e1dc050acc473299ac0df35a"
+      "sha256": "565937816d984373c4b2a47de42c8867a706b7232c2cd8520d0ab250acc9a6d1"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
