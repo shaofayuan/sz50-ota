@@ -2,7 +2,7 @@
   "version": "1.5.122",
   "platform": "",
   "released": "2026-12-20",
-  "note": "性能优化+代码加壳(重推)",
+  "note": "性能优化+代码加壳",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
