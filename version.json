@@ -1,13 +1,13 @@
 {
   "version": "1.5.122",
   "platform": "",
-  "released": "2026-12-19",
+  "released": "2026-12-20",
   "note": "性能优化(atcollect 30s缓存+全内建解析, 老机idle 8.6%->60.8%)；lib/*.sh 代码加壳(AES-256-CBC 内存解密，11个文件加密，含 sh -x 防泄漏)",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
       "url": "files/apnctl.sh",
-      "sha256": "780231b816fea9775e56092097b70781005b07c427026b26e23f2d9aa3d1cf31"
+      "sha256": "d29b774e47ae6e1a671f08772bd2fcde9de1851eca0a5fa9877fe401cb9d4fb8"
     },
     {
       "path": "/webui/app.css",
@@ -72,7 +72,7 @@
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
       "url": "files/hotspot.sh",
-      "sha256": "dd559853cd70dc419476dd43d40dbc92a2d12a86da95fee53fc1a0fea1524e97"
+      "sha256": "dcff18359f63bf6deb38620fe20666b50046551355161947caa02f4975d4f272"
     },
     {
       "path": "/webui/index.html",
@@ -137,7 +137,7 @@
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
       "url": "files/netenhance.sh",
-      "sha256": "3c7a82d3f67f29bac8e7dc72e6b15f7c330849c30eb6c52f6cf792b4f0b7f34f"
+      "sha256": "7adb4e57f5af780912c444e2cfd1f968665a6f287f2bb19affef62950f723dd3"
     },
     {
       "path": "/usr/bin/pwrkeyd.sh",
