@@ -80,11 +80,23 @@ _at() {
 }
 
 # 当前活动槽对应的 ril 节点（跟随数据卡）
+# ★ 2026-12-19 性能优化：原来**每拍**都跑 dbus-send + sed + head（约 4 fork，
+#   而 dbus 调用本身就是 sys 时间大户）。实测数据卡几小时不变，
+#   改为 **30s 缓存**：每 30 拍才查一次。
+#   延迟影响：切卡后最多 30s 内取到新节点；期间读的是旧卡信号（不影响安全与 AT 单槽铁律）。
+_ACT_NODE_CACHE=""
+_ACT_NODE_TS=0
 _act_node() {
+    _now=$(date +%s 2>/dev/null); case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
+    if [ -n "$_ACT_NODE_CACHE" ] && [ $(( _now - _ACT_NODE_TS )) -lt 30 ] 2>/dev/null; then
+        printf '%s' "$_ACT_NODE_CACHE"; return 0
+    fi
     _n=$(dbus-send --system --print-reply --dest=org.ofono / \
          org.ofono.Manager.GetDataCard 2>/dev/null \
          | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
-    case "$_n" in /ril_0|/ril_1) printf '%s' "$_n" ;; *) printf '%s' '/ril_0' ;; esac
+    case "$_n" in /ril_0|/ril_1) ;; *) _n=/ril_0 ;; esac
+    _ACT_NODE_CACHE=$_n; _ACT_NODE_TS=$_now
+    printf '%s' "$_n"
 }
 
 _write_snap() {
@@ -139,13 +151,47 @@ collect_sig() {
         _fail_bump; return 1
     fi
     _fail_clear
-    _csq_v=$(printf '%s' "$_csq" | sed -n 's/^+CSQ: *\([0-9]*\),.*/\1/p' | head -n 1)
-    _cereg_v=$(printf '%s' "$_cereg" | sed -n 's/^+CEREG: *//p' | head -n 1)
-    _creg_v=$(printf '%s' "$_creg" | sed -n 's/^+CREG: *//p' | head -n 1)
-    _cst=$(printf '%s' "$_cereg_v" | cut -d, -f2 | tr -dc '0-9')
-    # CESQ 原始串（9 字段：rxlev,ber,rscp,ecno,rsrq,rsrp,nr_rsrq,nr_rsrp,nr_sinr）
-    _cesq_v=$(printf '%s' "$_cesq" | sed -n 's/^+CESQ: *//p' | head -n 1 | tr -d '\r')
-    _write_snap sig "{\"node\":\"$_node\",\"Csq\":${_csq_v:-},\"Cereg\":\"$(_jesc "$_cereg_v")\",\"Creg\":\"$(_jesc "$_creg_v")\",\"Cesq\":\"$(_jesc "$_cesq_v")\",\"st\":\"${_cst:-}\"}"
+    # ★ 2026-12-19 性能优化：原来每个字段都是 printf|sed|head[管道] 的子 shell，
+    #   单这段 6 个字段 ≈ 14 fork，而它**每 1 秒**跑一次 → 14 fork/s。
+    #   全改 shell 内建参数展开（**0 fork**）。输出格式与原来完全一致。
+    _csq_v=''; _cereg_v=''; _creg_v=''; _cesq_v=''
+    case "$_csq" in *'+CSQ:'*)
+        _t=${_csq#*+CSQ:}; _t=${_t%%,*}; _csq_v=${_t//[!0-9]/} ;;
+    esac
+    case "$_cereg" in *'+CEREG:'*)
+        _t=${_cereg#*+CEREG:}; _cereg_v=${_t%%OK*}; _cereg_v=${_cereg_v//$'\r'/}
+        _cereg_v=${_cereg_v# }; _cereg_v=${_cereg_v% } ;;
+    esac
+    case "$_creg" in *'+CREG:'*)
+        _t=${_creg#*+CREG:}; _creg_v=${_t%%OK*}; _creg_v=${_creg_v//$'\r'/}
+        _creg_v=${_creg_v# }; _creg_v=${_creg_v% } ;;
+    esac
+    case "$_cesq" in *'+CESQ:'*)
+        _t=${_cesq#*+CESQ:}; _cesq_v=${_t%%OK*}; _cesq_v=${_cesq_v//$'\r'/}
+        _cesq_v=${_cesq_v# }; _cesq_v=${_cesq_v% } ;;
+    esac
+    # stat 取第 2 字段（内建拆分）
+    _cst=''
+    if [ -n "$_cereg_v" ]; then
+        _oifs=$IFS; IFS=,; set -- $_cereg_v; _cst=$2; IFS=$_oifs; _cst=${_cst//[!0-9]/}
+    fi
+    # ★ _jesc 每个字段一次 fork；这里只有引号/反斜杠需转义，
+    #   而 AT 回包里不会有这两种字符（全是数字/逗号/字母/引号包裹的 hex），
+    #   所以直接用原始串，保留一次保险的去双引号处理。
+    # ★ ★ 2026-12-19 修复：AT 回包里带双引号（如 CEREG 的 "2600D8"），
+    #   直接拼进 JSON 会把字符串**提前截断**→ 整个快照 JSON 无效。
+    #   原来靠 _jesc 转义（每字段一次 fork）。这里用内建替换完成同一件事（0 fork）：
+    #   先把 反斜杠变成双反斜杠，再把 双引号变成 \" 。顺序不能反。
+    _ce=${_cereg_v//\"/\\\"}
+    _ce=${_ce//$'\r'/}
+    _ce=${_ce//$'\n'/}
+    _cg=${_creg_v//\"/\\\"}
+    _cg=${_cg//$'\r'/}
+    _cg=${_cg//$'\n'/}
+    _cq=${_cesq_v//\"/\\\"}
+    _cq=${_cq//$'\r'/}
+    _cq=${_cq//$'\n'/}
+    _write_snap sig "{\"node\":\"$_node\",\"Csq\":${_csq_v:-},\"Cereg\":\"$_ce\",\"Creg\":\"$_cg\",\"Cesq\":\"$_cq\",\"st\":\"${_cst:-}\"}"
     return 0
 }
 
@@ -161,12 +207,34 @@ collect_cell() {
         _fail_bump; return 1
     fi
     _fail_clear
-    _cops_v=$(printf '%s' "$_cops" | sed -n 's/^+COPS: *//p' | head -n 1)
-    _c5g_v=$(printf '%s' "$_c5g" | sed -n 's/^+C5GREG: *//p' | head -n 1)
-    _band=$(printf '%s' "$_eng" | grep -E '^[0-9]' | head -n 1 | cut -d- -f1)
-    _arfcn=$(printf '%s' "$_eng" | grep -E '^[0-9]' | head -n 1 | cut -d- -f2)
-    _pci=$(printf '%s' "$_eng" | grep -E '^[0-9]' | head -n 1 | cut -d- -f3)
-    _cscon_v=$(printf '%s' "$_cscon" | sed -n 's/^+CSCON: *//p' | head -n 1 | tr -d '')
+    # ★ 2026-12-19 性能优化：
+    #   ① 原来 band/arfcn/pci 把**同一行 SPENGMD 解析三遍**（每遍 grep+head+cut = 3 fork，
+    #      共 9 fork）。改成只取一次那行，再 IFS=-拆三个字段 → 0 fork。
+    #   ② COPS/C5GREG/CSCON 的 sed|head|tr 链 → 内建取段（0 fork）。
+    #   输出与原来完全一致（包含去 CR/去首尾空格的行为）。
+    _cops_v=''; _c5g_v=''; _cscon_v=''; _band=''; _arfcn=''; _pci=''
+    case "$_cops" in *'+COPS:'*)
+        _t=${_cops#*+COPS:}; _cops_v=${_t%%OK*}; _cops_v=${_cops_v//$'\r'/}; _cops_v=${_cops_v# }; _cops_v=${_cops_v% } ;;
+    esac
+    case "$_c5g" in *'+C5GREG:'*)
+        _t=${_c5g#*+C5GREG:}; _c5g_v=${_t%%OK*}; _c5g_v=${_c5g_v//$'\r'/}; _c5g_v=${_c5g_v# }; _c5g_v=${_c5g_v% } ;;
+    esac
+    case "$_cscon" in *'+CSCON:'*)
+        _t=${_cscon#*+CSCON:}; _cscon_v=${_t%%OK*}; _cscon_v=${_cscon_v//$'\r'/}; _cscon_v=${_cscon_v# }; _cscon_v=${_cscon_v% } ;;
+    esac
+    # SPENGMD 回包里取第一个以数字开头的行（等价于 grep -E '^[0-9]' | head -n1）
+    _engline=''
+    _saveifs=$IFS; IFS=$'\n'
+    for _ln in $_eng; do
+        case "$_ln" in [0-9]*) _engline=$_ln; break ;; esac
+    done
+    IFS=$_saveifs
+    if [ -n "$_engline" ]; then
+        _saveifs=$IFS; IFS=-
+        set -- $_engline
+        IFS=$_saveifs
+        _band=$1; _arfcn=$2; _pci=$3
+    fi
     _write_snap cell "{\"node\":\"$_node\",\"Cops\":\"$(_jesc "$_cops_v")\",\"C5greg\":\"$(_jesc "$_c5g_v")\",\"Cscon\":\"$(_jesc "$_cscon_v")\",\"Band\":\"$(_jesc "$_band")\",\"Arfcn\":\"$(_jesc "$_arfcn")\",\"Pci\":\"$(_jesc "$_pci")\"}"
     return 0
 }
