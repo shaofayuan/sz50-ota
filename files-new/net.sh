@@ -89,6 +89,31 @@ pdp_ensure() {
         apn_restore_auth >/dev/null 2>&1
     }
 
+    # ★★ 2026-12-18 修「PDP 反复重建刷 324 次日志、且重建必然失败」：
+    #   实测断网时 `AT+CGATT?` 返回 **0（PS 未附着）**、`CEREG` 是 `2,8`（仅紧急服务）
+    #   或 `2,0`（未注册）。此时对 context1 做 deactivate→activate 会直接回
+    #   `org.ofono.Error.NotAttached: GPRS is not attached`——**重建根本不可能成功**，
+    #   只是每 30s 白跑一次 12s 等待 + 刷一条误导性日志（用户看日志以为在修，其实无效）。
+    #   PS 未附着的根因在**注册/选网**（COPS 停在 manual 无运营商、或该卡被网络拒绝），
+    #   应该由 `_check_plmn` / 档位回放去救，不该在这里硬重建 PDP。
+    #   ★ 所以：CGATT=0 时直接返回，把机会留给 PLMN/注册自愈（它 60s 一次、有限速）。
+    _cgatt=$(ATCMD_NODE=$_dc AT_CMD_TIMEOUT=4 /sbin/atcmd 'AT+CGATT?' 2>/dev/null \
+             | sed -n 's/^+CGATT: *//p' | tr -dc '0-9' | sed -n 1p)
+    case "$_cgatt" in
+        1) ;;
+        0)
+            # PS 未附着：不重建 PDP（必然 NotAttached），只记一次（限速 120s 防刷屏）
+            _na_ts=$(cat /tmp/.pdp_notattached_ts 2>/dev/null)
+            case "$_na_ts" in ''|*[!0-9]*) _na_ts=0 ;; esac
+            _na_now=$(date +%s 2>/dev/null); case "$_na_now" in ''|*[!0-9]*) _na_now=0 ;; esac
+            if [ $(( _na_now - _na_ts )) -ge 120 ]; then
+                echo "$_na_now" > /tmp/.pdp_notattached_ts 2>/dev/null
+                logw "PDP: PS未附着(CGATT=0)，跳过承载重建，等注网自愈"
+            fi
+            return 1
+            ;;
+    esac
+
     # ★ 重建承载：走到这里说明"无默认路由"，即使 Active=true 也是假活
     #   (PDP属性异步，IP/路由已丢)。必须先 deactivate 再 activate 才重新分配IP。
     # ★ 2026-12-18 加 InProgress 重试 + 等地址回来：
@@ -356,7 +381,14 @@ batt_apply_one() {
 }
 
 net_traffic_guard() {
-    _limit=$(sed -n 's/^liuliang=//p' /webui/traffic.ini 2>/dev/null | tail -n 1 | tr -dc '0-9.')
+    # ★★ 2026-12-18 修「流量上限不生效」：新机 web 根 /srv/www（老机 /webui），
+    #   原来写死 /webui/traffic.ini 在新机根本不存在 → 上限永远读到空 → 限速不触发。
+    _tf_ini=""
+    for _wr in /srv/www /webui; do
+        [ -f "$_wr/traffic.ini" ] && { _tf_ini="$_wr/traffic.ini"; break; }
+    done
+    _limit=""
+    [ -n "$_tf_ini" ] && _limit=$(sed -n 's/^liuliang=//p' "$_tf_ini" 2>/dev/null | tail -n 1 | tr -dc '0-9.')
     case "$_limit" in ''|0|0.0) net_traffic_unblock; return 0 ;; esac
 
     _tif=$(tether_if)
