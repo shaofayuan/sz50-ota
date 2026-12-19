@@ -1,1239 +1,477 @@
 #!/bin/sh
-# hotspot.sh —— 热点（fyapp 自管 hostapd，支持信道宽度）
-# 依赖: common.sh
-#
-# 平台事实（2026-09-27 本机实测，勿凭经验改）：
-#   1. 要设置**信道宽度**必须让 hostapd 独占 wlan0。connman 的 wpa_supplicant AP
-#      模式没有带宽字段；且本固件的 connman apmanager/SetProperty 是残缺桩
-#      （Unisoc 的 sprd_wifi_ap_config 那条路走不通）。
-#   2. 信道/带宽不支持热切换：`hostapd_cli reload` 返回 OK 但值不变，
-#      `chan_switch` 报 "CSA is not supported"。改频段/信道/带宽/SSID/密码/隐藏/
-#      最大连接/名单，一律**重启 hostapd 进程**（≈3~8s AP 中断），**绝不重启整机**。
-#   3. connman/wpa_supplicant 与 hostapd 同时操作 wlan0 -> 驱动 wedge ->
-#      硬件看门狗整机重启（实测 2 次）。故必须把 wlan0 交给 hostapd：
-#      `connmanctl disable wifi` + 杀 wpa_supplicant。注意：disable wifi 会**软屏蔽
-#      射频（rfkill soft block）**，必须紧跟 `rfkill unblock wifi`，否则 hostapd
-#      启动报 "Operation not possible due to RF-kill" 而起不来。
-#   4. 热点参数（SSID/密码/频段/信道/带宽/隐藏/最大连接/名单模式/地址池）以
-#      fyapp.conf 为唯一真相源；老设备首次读取时回退 connman 旧值，SSID/密码不丢。
-#   5. connman 不再做 wifi tether 后，DHCP 由 busybox udhcpd 绑 tether 桥提供，
-#      NAT 由 iptables MASQUERADE 提供（复用旧 ap_keepalive.sh 的实现）。
-#      若 connman 自身仍在做 tether（如 USB），则跳过自建 DHCP，避免两个 DHCP 抢答。
-#   6. 5G 信道宽度与主信道强相关（实测）：
-#        HT40 方向必须与「主信道在其 2 信道对里的位置」一致，否则 hostapd 静默降为 20MHz：
-#          主信道是下信道 -> HT40+；是上信道 -> HT40-。
-#          例：ch36(+) ch40(-) ch44(+) ch48(-)；ch149(+) ch153(-) ch157(+) ch161(-)。
-#        VHT center 必须与主信道同 block：
-#          80MHz:  36-48->42  52-64->58  100-112->106  116-128->122  132-144->138  149-161->155
-#        DFS 信道（52-64、100-144）不能作为 AP 的 secondary -> 80 只用
-#        36-48 与 149-161。选到不支持的组合时自动收敛到可用的最大宽度。
-#        本机不支持 160MHz：唯一可选 block 36-64 跨 52-64 DFS，
-#        实测 hostapd 配置被接受但一直停在 state=DFS，CAC 永不通过，故不提供 160。
-#   7. 2.4G 的 HT40 由 hostapd 的 OBSS 扫描决定（周围有邻居时自动保持 20MHz），
-#      属正常行为，不是配置错误。
-
-HS_MSG=""
-
-HS_IFACE=wlan0
-HS_CONF=/var/run/fyapp_hostapd.conf
-HS_PIDFILE=/var/run/fyapp_hostapd.pid
-HS_CTRL=/var/run/hostapd
-HS_UDHCPD_CONF=/var/run/fyapp_udhcpd.conf
-HS_ACCEPT=/var/lib/wifi/hostapd.accept
-HS_DENY=/var/lib/wifi/hostapd.deny
-
-HS_SETTINGS=/var/lib/connman/settings
-HS_STAMP=/tmp/fyapp_hs_retry
-# 静默窗口: 300s 太长(固件卡死时用户要等 5 分钟才等到一次重试, 期间表现为
-# "wifi 死了得手动重启"), 改 30s 让看护更快自愈(移植自 mifi 世代修复 2026-10-23).
-HS_RETRY_GAP=30
-HS_FAIL_COUNT=/tmp/fyapp_hs_fail   # 连续拉起失败计数 → 达阈值升级为驱动重载
-
-# 2026-10-25: beacon 活性看护(治"WiFi 搜不到但一切看着正常"的固件楔死)
-HS_BEACON_STATE=/tmp/fyapp_hs_beacon      # carrier 判据: "连续 carrier=0 的次数"(单字段)
-HS_BEACON_MISS_MAX=2     # 连续几次采样(每次 30s)零增长 → 判定楔死，先软重启 hostapd
-HS_BEACON_DRIVER_AT=3    # 连续几次 → 软重启无效，升级为驱动重载
-HS_BEACON_COOL=/tmp/fyapp_hs_beacon_cool  # 驱动重载后的冷却戳(避免连续破坏性重载)
-HS_BEACON_COOL_SEC=300   # 驱动重载后 5 分钟内不再判死(固件加载慢, 且重载本身会断网)
-
-# 2026-10-25: beacon 判据的**固件自适应**。
-#   背景：不同批次固件的 wlan0 tx_packets 是否计入 beacon 并不一致 ——
-#   2024-04-29 批次(913/1344)计入(楔死时计数完全冻结，可作判据)，
-#   2024-01-18 批次(97257124985562)不计入(AP 正常广播、PC 满格扫到 SSID，
-#   但 tx 只有分钟级 +1)。若一律按"零增长=楔死"判，后者会被误杀：
-#   无客户端时连续 3 次采样相同 → 软重启 hostapd → 再升级驱动重载，每次约 1 分钟断网。
-#   故加一层基线自校准：AP 起来后先量一次真实出包速率，达到阈值才启用 tx 判据，
-#   否则本固件置 off（按内核 build 日期记档；刷了别的固件会重新校准）。
-#   人工可锁：fyapp hotspot beacon {auto|tx|off}
-HS_BEACON_BASE=/tmp/.fyapp_hs_beacon_base   # 校准档: "t0=<秒> tx0=<值> kb=<日期>" → "mode=tx|off kb=<日期>"
-HS_BEACON_BASE_MIN=50   # 基线窗口内的出包增量达到这个值，才认为"本固件 beacon 计入 tx"
-HS_BEACON_BASE_SEC=30   # 基线窗口(秒)，取满一整拍
-HS_BEACON_BASE_UPSEC=90 # AP 至少稳定运行这么久才允许校准
-   # ⚠️ 为什么必须先等稳定：AP 刚起来那一下 wlan0 会有一波出包突发（实测计数从
-   #   212 直接跳到 106214），在突发期取基线会得出「beacon 计入」的错误结论 ——
-   #   2026-10-25 首次自校准就是这样误判成 mode=tx 的。稳定后真实速率：计入的固件
-   #   约 10 包/s（30s ≈ 300），不计入的固件 30s 只有个位数。
-
-CM_BIN=/usr/sbin/connmand
-CM_RETRY_STAMP=/tmp/fyapp_cm_retry
-CM_RETRY_GAP=20
-
-# ---------------- 底层 ctl ----------------
-
-# connmanctl 封装：强制 < /dev/null，带 20s 超时。轮询粒度 0.1s。
-hs_ctl() {
-    _o=/tmp/.fyapp_hs.$$
-    connmanctl "$@" < /dev/null > "$_o" 2>&1 &
-    _p=$!
-    _i=0
-    while [ "$_i" -lt 200 ]; do
-        kill -0 "$_p" 2>/dev/null || break
-        sleep 0.1
-        _i=$((_i + 1))
-    done
-    kill -0 "$_p" 2>/dev/null && kill "$_p" 2>/dev/null
-    cat "$_o" 2>/dev/null
-    rm -f "$_o"
+# -*- enc -*-
+# xolokh=810212
+# hoyvggdf=386462
+# svmaskuxsnq=675700
+# okian=311791
+# skjnhbcj=627558
+# xkhlw=369635
+__z() {
+    __d=""
+    __d="$__d"'SzK2LG5KlARbo4BDOImrtzRZoUInLfXwPyflodhw2Jd53vmk/TXiaP216f1+yqKc1iXD375t9FAiV7CH1hqMtOzKA7VJayaXkCO/5qTClGBikoX1RtNVjdswPa1q7RrJpiO9dCEM0ajo33oInAP680mfZKImePNU'
+    __d="$__d"'ZfuJeN9LZrTlLVAB+g9obWOkQbHpuHyFijccBdxz8AV2r/B1how1OR73z+O1oxAcR4Ss+fNZ7GXlc5wCnEyHP3fnUO0aZH0fhCUhaVXJpuFOXBEmuFOQiy+fhg0iofD3NEMWQ2UZkRv9OXY9WF2GKVL42sXq6ajk'
+    __d="$__d"'pDwQgiZM4AfTYKDqp6/FsZt2F2Buyt/DOVyDTs3paVDtsT6kxGxRtPAR9MoWs70lrQ73m6eL+/tJwI1XULfd0UttFYXC3bpTSx/AcYpI8CX0juH14aVJGPGrZDdXdbwIqYkdG0As5S/eMIm1oYZzyeszy7p7l5CT'
+    __d="$__d"'OTJ/lXOKG7QtV73WQfzXGBpUt7tjjIH+fg2doLVJ37JxAc/JAUs094/+udIYvTWOsmCaM13V1GvTP3UtZPp2Tm7eU8bcAGoPAiyxb81atFWpFfRahSIMH1og1Y18I/PM+iRUc4orFyayckeRm2MXRuvhRdsfbc/n'
+    __d="$__d"'V4zfhH4Z3bIaGqQf51jhr302Xp7xjXfSpZhw4/AbZQd1UFyO2SRYdj/q/7sLwKxyU6mZFRq9kNVPNCa0DHIAkK/z3xIX2W9P2FzSyAR+cxrAaUoTHHbEkWE5XMI+nbGXp6DOtZicC7wQ2DccOD2MkRAzagpi+Uit'
+    __d="$__d"'jUNWl7HgshaViSeJxS8DUU5ub5XSpN7k5UjrV7FNWeGTCwaH0VB+OMJj5KUxw2YFiccmV17TlsZEduW+Xv5XH71TMhfifIRmEG3eEWZsYsShQvDok7b60//ZnsYoLSRcT5QYvWhVjDk/VHPJhpu7H4e70H3LhKne'
+    __d="$__d"'vn7Bua1k3DguPaXp629+vmJXRthdXOkEt1+SKIUq2R0Q6pvVrerdaQZiyXkk3Qb+z1CaJygKGBFnXSliXH/kujzwyjUl/4nloFpk+yRFTBvsYkVSp0eT2Mjzwma6stCXcjSvwXFQqNevEoH1Gpolk/t1BzZ+VHbR'
+    __d="$__d"'9YeedJOri6h3FluoOKN/IQM4NnaV2JzhSyruhEIODAlFVScibLnYLWE4JaD72V6xd+YYY5mkAYJB8rmQxwnczwzm+VgXKSWf0RtCO5XpRWD9pwZOR6g+dE3w2E97b2c3KhWDU4elYZScig8mytZJabVRni244abA'
+    __d="$__d"'JrQWG4lpQNWFIA5XrgHj49SRUuBh9Ao8OlJRXmpsk+RpwZtAt8FSFBdzr6b8XHfnOPdGyxdlWq/u09F8k9k0bdlxvRz2jfdw6liWyLmDi9GutOu/pWxXj9fQh8G5RQaWCu1+Du1RfGn6tagoRW+N8WaXchz3Eepn'
+    __d="$__d"'opimqNlHF2kSfPP1WCta+kMM4k8gEq0AkMjYxN91GphCbE2Cxq6eF/m9xO4wJ/NUgDZ84IZaOG/PhFyS9FykY8P0t/4dvQnGezGmKarQAjNNX+baU9MkoUfsXqMX8UN/eDa2rPSdpCmTWJSgWMFkCK4+5GN42h8/'
+    __d="$__d"'GmZFhDYcxPPoWiY3Z5uXdwva7EcdMnNNZEcVit5naDvAX4nDOrrb50pGh6KOaNbigb67ZSIxpu71bk4MumuTZoXUokA6RJuxjQOAMG20Vu3dmUnFnY1zVXFhyt9rzPiV++sOYr+oO/XcxJHTN/2riR3vfwgXomcM'
+    __d="$__d"'CjCY1zRGNk7NBUMFxb7QoItnzKvQNc+Afu6sa40GsoHfGgaqOUReOcS7orv15IcqjyVhPNXv0wT9uOmiI9LOHqQu8UYHVI+9BkURL60X/iIAlylh4LqkdOsRolT5eYXlaGQu2Im1WJ1gaCtEeU2/gJA2VcVlbxuo'
+    __d="$__d"'gr5Hgxv4PhRZnUcvpVSGslKzQ+/9Dmsbye0nGPf/vQtQKBENELIswQ/sicr36BIGyhnQIctiJAnyBWAjAqQFL/lxiZCucjVSJ/Lsh6wlfv4QRL7ET0yERUmKvRelHV+F6ktzlDl7PZP1v3tdPIV73ReOgpoyuOWu'
+    __d="$__d"'xtY7NruoAKvOTyclrQFMZ+vZi4Rvs6AvsdjS/RrpCR+Xz7TwxdrqhZl2vUHSJRbH6A9x1vjQenjgWcIe18db8HoPlLziaXBkpEZD/RYrKkh775ltfkeX+IqdTOm+Le1Sh28yWc9NTSqCRhX2J/DGZnUsF7ueEeIf'
+    __d="$__d"'ZMiCeH2k4bqr+jp8atsS2oInQ3vQew0/vHNqQ51GO/Le05rehlDZs97mkmrOpoj2K87byoZVkNmd5+vUU1TqIZGl4tngsfC7YYD0J2K2upGEpL2lGp5e6vETseMkWMpmAvuJEiYW7bJ0kE40V0AYwQK+9LTQ3SmX'
+    __d="$__d"'9Yk6KIFMJ7A/YZS2Z72AxF1dPFFQOHHoHKls4Q3Mi4oSESfMdHdon4yY0NsV+bKBMDXkBv2nIEmFxcJiygZggJx0k1OaiFxbPBajkb18rwqU5my6+RxnYBH34TPWCl7Fpkk+Eypso2nydbzC65mGi0ICHmiH4RQh'
+    __d="$__d"'T28jorjMao0fP5C2en4gbj+XlW64iNxZnLE+OPZ2Wa7SZzGSv2BfOOg7V74iDUkU+o6Hkc5PL6Z+cK2zkGGsx/utwfL5arRd8OejGDElgz80HcmAixmtu/fP5cLx8LWwE9y/z7alUINl985VmpjB0glSLliFqITa'
+    __d="$__d"'n0YEHaQWLAOZrj0DUQQmyoyzPVYQK/CPSIivDXObaWmaVvRqUfQsANcGAhrsr9ADlXopkf6U2FMIf/KwHgMgxScp1cEllmf0Ca3gb7aGCZ8/pyoJy7J7nxGcvrJEaW/nvqTQfn+et+ZMG2T4BKaeSuNnLB/GWxT2'
+    __d="$__d"'qRNKtB0fbfAzLdR+HWFNYnpOVRr7y6G6Y+atIlb/zEj6H9ozNGgrlVVcZCQqW7qSZDEHGCH8L6PKJ4MMGU41DK2UyVWRrhJmDNww+WenkQzWdB5HJFLcjydkHQKEhRURm4BFxxKkszQKAADf6AIx2DPsR5NVUkjH'
+    __d="$__d"'WipOJAqpW8ZjdE8eZmPyey3moVcXAQeSTxmG2/xQ15UpkK7EDAs5y2lz3ybrqsCwzGLF70WQx7/MS+oxMBF/pHAlSOJyeU5bxT69zB6y71VxTCgzD1eVvh8i480YyqLkrLtr+GnumBKemATcwaNG4dbuRqVix35X'
+    __d="$__d"'CUj+ORwtGiFr24j3ublJCazXJiUhMRi44inm5pPAKccGtzIVmmV2UWRL4tUHT9z3nj4glJcQ1ZmfBdNRL1uAhJ0cy41+VEuDL+E+nJB3iqByDWcT9DDorXXTWrinCT5JbPDyBtrW/mEZUktyY+y3TWPoBpIf6CgE'
+    __d="$__d"'Ivhoc8v7xVlc3O7XtJZuGDYeKA+fjmu1e8uxgbraZtTCOxCFaq5HQxtetbMX+XrolWNkP72F8LRo/aGFDUwXbEna7qtv5R812/j5Ws9ibRstDlbTpgNYCWppKQOiA5zWazLwITTcsEHGnJaWed+XLb45M/yfXIKi'
+    __d="$__d"'TpOqOm3udybLdG55gbK303VG7W3P9/IPK4+xA4K/fIZwM7wHj2OtoatwOoorEjTHH8OD6Bs4LK1LT1E30c5i5CIT+7ZZiBhLbMNJ4qhS8ohyU5vWw/ufwgjlwWb9PHxkjr/5Skdi9zsdtX0Ks7jhbuFqXYzi0f5z'
+    __d="$__d"'hiDtIXKNm+VwF3ML/91qmNs4Zs/NKdktmF6FOq53t903wJyGmk3eFZkeYERNe8zeVRzNNLKVb69ZyGxRmmA3bFSA37jXMNywFYkwtkvHEyvs6S55ZLP5Ea0UAf08hyqGre7ztCMe/vxlcXHK6fFmdxDcY32DVQ93'
+    __d="$__d"'2oUniuy1hbVzqbbBLpDwN7Z0hGOd+qg4kLkFpZ5SyF8oEZC/fB3p5eiyHFnmk1eVv9NSvgOmgV/OkzK2zAoba9LSqGSlp/fAonDSAonwiM8iqubg3iKi6JCpQkKbirsWfmh9rpzRCsL8L1x5GZ3VOltZvxo/vc0y'
+    __d="$__d"'hTBOsYRJ47DKxn+geESM0ytRP7qfaxbRFxYWP8uYadbPN9Jl8C1t+wSbXaKUvcqHJhKfvcyLuP8zaVd1AM+s4XFDTxkBuIlrKeaEYRjEAcz0n0CtB4nF6K73tnXLgcz3alveVsR30Z153of5k4tn5DKrIxOBeVHk'
+    __d="$__d"'x5U7GDh2USXgxPTgq/Fpk8rWSWPzs8J0EUsOeN4xNhoG9urEpl9xntFH9GaTaJDcg/PmmgRhvr82hne04YZp0TtIXK3nTTn2j1p6pO1rbotGQSFHD+w4hQkOe6MJfl30VDveSEE2CcEaiGL4Ejv5AvKm9CeMnAYl'
+    __d="$__d"'FRJ64LD3/P+VYceTM0TshEKFM1jdowct2wJ5CSdZCYQ9thOGjYyUTzepVOWJHLDXwECoTlHXMCDw1B5rAk/Jui0J7r+i0ETc9KQb9H4l5sO3WhBEG4RdiT1a5gjob0729ojqhprGee9Cbq4/pccwJlGpieFvFZmL'
+    __d="$__d"'adsPRV648AVBMOPx+RIqDkMuLtyf87uSmyigCZpiG7u9J7xJRb1PvkHW+BEwC/QInvkpaG528SjdDuKdWxO0KEG6FLVfRWW4KkUt4So/QYa3E+W7cr6YCpZS+/Y1R2RKMytsVJcCBsMUbYnGAbINieHVmEz+oBXc'
+    __d="$__d"'635Xqrzj//ivscdLiAFuMqterCJ+3RvHMOK8H9i6oHuF/LJ1UwzFLfFkzaV2sGFu1VRY6wn2h+Aaxp+2t3aOlVj+nzv6vE2SkMDLl9BisomXWyEXsj101sW2uPLj5OVE+aTJZKhJJMGn3Gz+2hmYBgie6TCnecfQ'
+    __d="$__d"'wZqfQN14t6aEJdOa0f1jwn1aFo2T+Sbx42UERgphRiPLiiIJvrkuCoBYoUdalxPQzmanx01MrSPg6jChe1sJB3lT6ahF33DER8/xRuq1Pxx81b1ZbJSeiOjSeslQt2FkkgGzqDARLcCzF8N0aSG3vBz188NKljJQ'
+    __d="$__d"'aBqVyGWTn8e+iF2QB+W8HSbQmGX01PQRbHL8rlw+REazyePppF/IdHAlN7XyNT/eedVIXW6TzO3y68IjbAPCZtPhY0dlnaf5sI08GqwWbVYBTJk84HXQtkg+FewaVszyh+kCna6yOyhoMDiUHK21nK/35Mhzewwn'
+    __d="$__d"'hx8fPggCnePNIrh+dvvZd7ijj7EgPSrsmpv0/u3nCr53dh2b9ABfvLQ2RgwHA7cxG+v1wGfNmiVQ/2GsimRYTRyAP/P9rbp0ghC3c3y4DpvnFiRsIZTLLuglI5bBA/sxKsKs/k+D6b4Ctm21qqPQYyp4llaUM2ZM'
+    __d="$__d"'JsPaxn63XU5xVyNVG6NJD8DXRtkM4xa68Y9LLfU3xPmvBljgc418vZ8EfMzfuUwkCgIOfTiLa7fR/nxoWMPu7wU1ZWhlvoVebvpFN+qnAYQ+XGYWZNqNx/jQkwxFmM3f+1dMFsNTSZ/Q1pBqWGi06/adVigpFMHv'
+    __d="$__d"'Zos+RVhpC33qMhlCjhDLcpA13lAd50avzfOvF0uMzMSbm+XM1QqiO+2O8dR/sezOngDx65AGExYVamASvvzuN/gPNW05VmutYPM5f4Y3Vbgo5VCDhdXqOHaDjm373x0cFZzAy5nJMcFbXWgZxgbVA3dEiFzUdeMv'
+    __d="$__d"'Gup2ZapZ5DRugzJDrmGItzOXLvF7cBE4dQlRmmTXHn0znuQMHYOShSuBMTxDwr6Dl1aJJJXbQz1jPwOsO9j88ZfsWwyKxv+RxrSAhxNAUuleXFmYlSbZHBMDyMMavMb0hxk41VLkC8hl/sBU0FUJR/QtYSHV2vc1'
+    __d="$__d"'ThFP4znmcvKyg9IskAj2wEeK0XlHtMoQr2NXcDdl7fKmQP46FkwvwDtVkJ3mwhiEe3BvmcPp3w9jhgxQ1HNro6JcxwCujcVfZfOjDuhGabs3yD+/fTmfW3YmqLRZEc/ZUbw2+nsqPCcR6b5BruNEdiUg5UR+rW95'
+    __d="$__d"'SCMutJTJUL3NooqcxFSPL2N6BkclzCHtQcKXqGlOel+U/vIZUOVsHK3JEpmnWhMAuaKtEEiD0DcMOUm/LmIP2GxRR2ve/j4i3vbApZkbw04zLr1PVyL/PYXdnKsfG0ADnGeBfTN4u3hg5Mn2EZ5aJidQroGNSWUu'
+    __d="$__d"'XBu64NpaQzQK4HM4jZy/dVqSWhiomtD2BhgNMQ5Fhe/+OuembXDOEIyLIfqlwtYOyGtT1mr+l/GMkRj0ReroPeRrN+jaAJu3f3T6bJLA5MHDd/3FdZBdU2yP4cXvaNhXm1KyrVI2BRwRWfqVR2fTCnmbHJAlpQvY'
+    __d="$__d"'lG/CQ2NtppCd5uEfLizo3vUEDwMQ1u9JalRwSu6Pw58S7OpWtqfeKPJw6yNqZV6cI0l0Iv0vA7OB1m8qOMDUkNkW8S934/yqUhrn4kja4zLs56xT90STTCdVjiAQ4uuCok7cHmaKtMZTtGu6+2V9OwaheM2Xg8kf'
+    __d="$__d"'to68O+Sz6YP8Wax2Alj3r3yY+JMVO2p1dC436h1fIGGR01eMXLg3sx9RLClPCS489O0u/PqmzqHcbRPdQEw3mgeffblT1Zlbc4STYqm4rxhIYOUWOa2hILhl8vC0NaeVL7t7YThInmGfvB2XmIXXg/AsvM/6H3Lx'
+    __d="$__d"'38ajUPEuSVJBkx0TIWUSM3HcQBkox6qNhADpqTtorVDa3K/j7Bk9PSNGzxvVA0lZOMwHwTQoVGCu6Asndex18PgWzlpmO9+/Hq7ysMgwPO7sE6AsVbSjQUK56ZteWe1VooUcrh2VoW5+pFW+OW62PpCE/bMKGicN'
+    __d="$__d"'l+uyFxEsBcd/7nhZ0McwvOG/WgJYcluoRaKpTjglFthGnIEU9voQ6Z5NedI00x9mzut0xnkbQ/fbGgEjbofatJIdgzyEDej485M8y+IVo745XDdjIQkz1UEajht06zjPV/7tetfiNvCOD16M415xCkG8FDVsBTcm'
+    __d="$__d"'VRlOiU6S5puP3S+YrAKPZyMR+vbc0L4xaD00hQYpJSzoxQDISpmWXYIHHf/ffv66a0LIfewMJHbF+to+BpbNRGlx+7iBwZ3ZXrvMibif10Y9Bf9xxpV72VfVBTvXxfUQhFR3uNIobzw6i5ShoC079TGi3gJbsmAA'
+    __d="$__d"'1t+LXQBDZWa1tX8nzMl0IOB+SVQ7gtQalrQvFACuFDwzWIexaLCAokmx65A/FBSxZg9Z7drziD2XI/wP6ht/LrS0kmjiDeL8v8TFJrF3zoF8+Utdy5SA5r16w/s/hvTqOSe6b7bgpCn7uDEkMTjTlHd/IbTn+C9B'
+    __d="$__d"'AVH2HjS/BflqCz84YYy0k4L0AgNOYtn7+mwQWemOMaRGt5nhGbC4t3zXtBKenp7eLgBf0rQOmOJP8bFEWdd70L3tGaJ7vr4ed7bf6QiKBUbuFEU5DlUwCp9/mBoWkMys5353/SxoE4f51Na8rjg9i3SijjCLpUqM'
+    __d="$__d"'0Ev2y8Si/9V3QjQ/RiSL4IhV+Tybp6lk7PIOurxERJfC7Ar1qmRJCRiaU6+Lmjigq/LMWuuRJ7ucpehfPHNFODlCFzJ4EHeYQ73pd1/oQnDf4eCQMcdnHbwTquL9VKcbnpdena4OiD0m75qMV+M4sfmj9B7cIGw5'
+    __d="$__d"'e4Z3DezGxA0aZUwf0QNPVU9DOdxbg2IdIYB1mLhM32eE7fpCriZ0riPrrEkplJzN/3duwKQVEtnCYOPSZTMEuawarCoQbwSMg4r1PgkasIVqdhYI+nCklZ5tAubn+xId5mfddzJPJ8ghTxNIqf3+y2MaF5+Rn1d0'
+    __d="$__d"'I4BY9ETUg2Phy49z29HRI6Du/+pTR8Hb2vGZmrgjjOb3hjBhRF8KNO2PBkW0jb6O8fPhrJlFQ4ezSenIQWjF/x+quOW1UMEemm4CqyQSIVvTd3ehC1/tqezXfrBH0NUChWg5icLFoItZCKrL+pa9Y/W5qAAKSaiB'
+    __d="$__d"'sqXDgrG5PrfXgG7bzFPHZd7PF32FKL3JzQbE3c7iDB2vneHhWdGe3NUr19i5dR+zwz0/Utl94jB0O8d6ZfwjUZSLv7CW1Clg7FtvIVGwzESst5dHmpLj5EBZ6vZLdQ4Jx3Ppusja76cImai/N9Gf+UHYTDUF9lhW'
+    __d="$__d"'qfV3aDVXihJxNwZh7yz2mgz0pQAvMZgh8KXiRWOg834pwIKgEw7yyEaUpJic7r7dfQC6axM9WTy4qNg0Q8ineez8miOQ4qdL1y/K0Yg8L+7P6EeP77tMRAAOnu/8h375LD7UC+WHf/YBzZgi2H6iHB+lpaPhScgk'
+    __d="$__d"'uwnfK+bygITgQOICIHSyku4CgdpkmTkgH6IgMjydtywSK1VNJHUAfH7xLR5z0+nNztIr10bZpLt4Gk5QQvSHbYiWfg7DTXJzBwVzujDu9nzO5BDdGqahtSkzQJo7nkNA0mcFwJGQ13LBIhhpTNdN5K44L4NQg3f/'
+    __d="$__d"'eIQK12WwdqzhzKeBjcj046wK6TjH8Sw4fCJ9NeL6aR8+ei5B1JD38Xy0VMtgaT2cpUkvBCRVS8Pw+8Rck/CkpprKEe1KYo+tjQl2JR8XM22wAOHOdQ801SX7V5J4+s6QSF5ZycqdiCupUbTKuumgtFFJUFJkGavq'
+    __d="$__d"'J5cRGzmGUmpFn4DIwPkeuRwq1q4f33hVbbDdgE3erydzfLpOUwvUBfTvkTLi6PmqN1r4CzFmKyHAcqOSb7Ucz8oTWXWdvsF8T9NlbXFrNyqaT7K6OfWC/3qKlI+pt59tfdy7h2hoHT++4HjhRPOWT1ypRktZkEQn'
+    __d="$__d"'cCKLVaIBC9nSeFQztvKdy7t9vgF3uZnacux0SEJCU7bA/VyRnYJfur9WzPezj07Pc3AY7dtKhl6cIGQxzIi17Obsj5Da6Dz8xrzCvc1mUzclwdxdxSJWfEug1O6lzud/+eCHSW3/Y3nbt7G0aP2H3vq8Z/nfkqBI'
+    __d="$__d"'+9+id2lSVrUhwMC16KrZ7hoEkOOcGShASVd7y0XiHohW+tUpdl/mYpnt9a0SQEWBgxj6VQiivtaLhL1WEDtOhgF9nkhMyt+iI1y3DX18fBSjnllqeeH/26Eo2qG+3fOLZ9IuKcADzvf8l9fnZKKGhd1ZsecKDZeB'
+    __d="$__d"'TNSZeUmOmXOJpD98/lhKkuzznaQIafdkQkiZN4NMOZFJcJ6DLwvPM4xYiFI7rfVluYGhNzd9YMGP5GwaDhqxCg8UsVlxKlzp4qT+sxhF+uXVsM2iOx7E9DVib4wAaFPON+I0HJW9LhnVApkUaIOHeNXnetzC3nRU'
+    __d="$__d"'jVE3Z+AHJAXgGc/C2h6y24wgJ1udURjHlGggpPOIzLsI8dM6AhUi44rNNgA1cT2JSOEdt8uGeAbFJLelsIin0mK5XIOsk2C2haEj6r0lcS7Vx1qT6wCu/BgH35Z2WcmMjf5iGcxRINOu44damSQRUstmEINCxrtY'
+    __d="$__d"'Ss8A1K5s60y3KEkQCVkL6wbCT3HLhofSFB30ORxDAzII5kMJ2gk3b0Z/lh6joKsca5oVzQRuU9gwkX5+y9QIeQ4w+KI+dFPXOeUnqwbIe97F8YUrl8F5E3A3E5Q+S7gptFrkjh+IufKAcfIfstySX2wBjev9mqzT'
+    __d="$__d"'MeM83HQ+HZvyGjqmHCCiVsHWZxEqB7d+OhUJjorsYyU2r+apVbkU1UxTqERgwHV4AaeKfeD/w+UZPeeomTMQL90nS/SC+lgY48IyUptkCaunU2wY9FZhZFEg1A82sPFt8waeKwTIpkt1Xk59H5ZWgOo8OXwQdEjE'
+    __d="$__d"'DlAuA0srVt6gLYv+MJeLLbF5QipOR0pqQNNQFf9VGDHBLUTdGpbhn41inKynjE0KaQ8TSe+3B0Fx8g0f5PLHvQ3kkZXd7ZLb+3i3XEM/5qbMTMhfVo9crWz6Lmk0/MPMX+0Fh2OrhbO7Pp8YHiJALb0uuvBetuvy'
+    __d="$__d"'P23hQXf0QnO30n0BarIn/tLlmkAKmSjY19F9ITagZ4Hcq/EUgrAFi2DY94cUGH7vChWKiVz3wJncPTvkZfG5kDksQyxKg+9qy/dRmyzyLEP5AX855NdDUngFPKun7GjmRCQdBzzYwryabj3Pgd0uAa8oDByZR2+x'
+    __d="$__d"'rY9Xc+WTWY51AFzE9eMNP8xdAZRKeF/D/LDevoqi33liKstoi8fqqmRixH8czkE9YRj5O71SPYpzmpNqw+Lx8d/qiQvDqIWz53kjrFvlK6O2vZbv7/Q8nvMTpub9Lz4794NJFcAeplKWCFJcd/xEf0A975ACm5KU'
+    __d="$__d"'oE5ZFy0VLCjwK8mWeKfHPS+JLYta5Iih3snDtQZ52l8x+P3/KJ4XHWD3Lzk3KDV84a3NkOIm9hCol0038wbbDUk7mHSlamFarFZZmPmK30a8d71NGheV+TX55qpWBwawFMi2iwFEt6VuCmVF/hv+jJdIjQnXzDQH'
+    __d="$__d"'aaeD7/rBZYpvu/Jnm1dVv2w9B5M+0sWtj6HoYRXCZBB0UfWcDZ18AHy1uzvftK8qQ3BXyM0FBF2sckc7u4ri5dkkoyBrD3AErTQYiWRrI4ykwSJveZ24CAR49LUa8JuALj3O05cIA2xP65PPBL2U4NQFWSIhQ5eO'
+    __d="$__d"'o+tCruMREU7J7k3vmcpOgY0+Ea+ihNJZYUk5bzG0QzdcJ5tjKfn59hbh1y/+TJEJ29vZxkZa2Ty9mzoL2XQYzrlWCdP8gMBGe50dsa3E7F5u6AHO83RVyxiJzypP1S2E+UToY8BDww/NbLQ/F4e196s1a1S5dWdh'
+    __d="$__d"'5r+mxohkpxWRu77wBKGf49J42JOvDx/M63pVbgorJ7DGiH0YarmImKBMOuB6GDr7QEfOWRNGuD+bq/dTALucYLLzEpN6D6HOCsLrJtD9WYBDRD7UMNTBDXOoPAaIZ79GNwSVi+4qgF1h6kKg5F5NA+oeZCT5JTIN'
+    __d="$__d"'bsn1se/4UnX73quuSzyeLng0xn3A+PG/sETfdWiARhgY8BiOT6o8EgpZP01jS9NH7g5vLPBc9/ZwbxMjBFJvGdK6Th2lqg1urJTqelZS0wcqlTqu9FahW8PQ9X9hwmzD1uzhwsHHLSEum9LJOzXp0TBDtsbUVaEj'
+    __d="$__d"'+NCOJKvCU/MoBPsE1EGzXtmYU9udk3T3z16PIYmka17giSIyo5v0z+BIWEU/+GkYluS0iZTp9BDUXXRIxbTP7hRAmAS+omTlOQndCrGJDVgQxYQanh2LS/3/wGx17Ty0x13Gmr2wN5US2GxR2tvEjdS6Bo2WFXle'
+    __d="$__d"'C6YS2IL8LmA1wgDzP623P92kHq6ZmIglD54RJdVxR+QzD3g8iFYHGNHjM87WARmaTyNDy8nNs6gWJfU+6EJ3RANWwk+37cttZY2HeukjYLVq+/K2WLkPvqXkz/LxtFyiu3qiXbIF1h6WSNoYUByf3jc6OcMMADBf'
+    __d="$__d"'TWtrqfF447m2ZWoboRckW551zLzOXKDTwPo3louJMayehX2ZEJPX/o4IsBEWP1TLC0BfvUAeylJgzEy6RddQ5qdyjsUJmZhuIqCGvJ2walunHwf8+cebFA5vAPBMIqzqNtrR8chF+2CwlSmvq50Pp+ifVLSrqdzr'
+    __d="$__d"'/Q3WUg+LPXao2Bt0fogn03V0G1DaFt7A6NQmar9m9pKznZz3+OhYuqTRRL7guLa03Cy15d/3XPcJMTzEH8TEqVS29/08sqCoyirDN5znja6Gp5UILqRDboeyecbdk7LSndo8vK5OAR+SZddV3yQ5H6+M0/rirefg'
+    __d="$__d"'5sdnKNM0AUz/BkCImNxN1269f9O5V91akvveGgdB9AVb7LKQwAj0/85YGlZTSZ0f8skCROh7GGad+9qIOghOk9TOnk/Uud9grdikagIaF/VYZKIxbVoHT5i5z4qsViSC1RG1Dlyv8GTqpfoJ6PtJqUM0y4i9FYq2'
+    __d="$__d"'lWgpG2hMrz/ToxSy5sA6R0u8pu87arVCidwez9Roa6NqL7rdpa/qpgMR2IWv3aTUbQht6YxEAeGN6CvAN+px2YNuj4bkNePBDcocHKv4dklTxfIM502NDd5LsAtszrNr4kGnq0hrVew79ulxgzD7vPuBESQzcptc'
+    __d="$__d"'zm45gHcizeqmlsfBnJupKFym5NUS2uv0ktWzH4csG1jMwHVfZ4YTGMa9YRlFH8lP8UkIPnk4+YOfyxlFB6A2Kw7JJo3wXEid5c7vlhUBcDU201gw70cKRifX5o6QVn0p1QBKbl/G9CRSjaM4gFKA6MBXjCtxH48P'
+    __d="$__d"'kNR1tanFhMbKcFrFAp22jDca01RkeyxQ0lAVLAH98tcRDwSftq0DYK4nJUcl1toVuP91lDOh4eE8+gxX1F7nJsLDANCnidmervFWdU780ay98sOwpTFRqpLbPbLwBWUXPTwaTC6UMMCPTQBesAQxxq0Frl93DdGr'
+    __d="$__d"'Tl/z2iftERsxX9qFOBfL34eqA9WmXiSSu7U5C2/yQCcc7pj5tf6VYw6HBv0i7bTxXzh7jjY/vWK7Tcu3GXBmCM27vE224zWBvm9pf8QZpsCG8W2vA8qXJhMJHfK6F4RZ3o6buMlSr9XA5ypfDViwU+QQyI2NFSvN'
+    __d="$__d"'QSWgDu018+iKYYCtZGjU2vap/svozDy+LAhPNZk7HXZ3VORcaEhslrpo35Ud+7WSXW5D2ySBChKshV8HmPBtCHjH8UrflegY/vMbLChaTfqr+Pf1m7/+mdrosMLhGjouMZf+5LvZgmw9UNz3nKpHYilXTodIe5CB'
+    __d="$__d"'XYecMw6zndggUd/53ZJNdlgZzooH5jBqm7xLFvvsNEmGwtlCwBI5xvVFCyGGnf2ERs/NUUq6kh/fwuV0g2wfCUv06EPaNAca4qJbFNtnA/YfLnHJ4VVKf1RrfpTGKcJl5+FmKMNGKltE8NWWJZh+2j2Zr78NBYTb'
+    __d="$__d"'VSHxkhqWDIj3Zla1nt0xzU/a8Lez9ZkdaD698isqQvIsGn4V8Fl2/QbFOz4irYfIJBkTtGaR9kJh5TTf61OwW3ztW778B3VVrI+7/GKJMzPMKr7jf8SFijtVAvjtOOXXbOmrRZa+MQ/c27p3hF7BBkE1m5UppRFB'
+    __d="$__d"'HriqStOvFMacrtnwj8Ip3kEww0AvbyU0IZXAyg4UmOPAfau5zIZbitVr5QA6K1A5SihYpInJVqgYcG/MoDYYlD2dY+JEzlE1hrUvC02dQyvjV6gxVnQZlSNtEMYyEDsBMnrFvTMbX4jyzlZiIj4LakzdlPlXLdBj'
+    __d="$__d"'8+Tb5Qy3iaodGmWLso11TytiCPw+lG/zcBWvF75+1aOB/CfA4kcH8NdYNSemeUoDwg3wZZKdWU9MnBqShcm4V047/J8Dbuib6xcRgjJ240SrD+cxSDDPWBd/Xe9RuT4KQwfQT3vrJFd3P2q0I4nhbAF/bp5KRPXd'
+    __d="$__d"'QSipRn5x32HppwlbAA5t5dUEJr0d4GNWy9CyzghFLeBiwqMsuYr0NSb+T3yD38Q1GAS6GHooaEfzheUuBt09NDwimhYcGcE71XvLseiVdbFn4xuW4gPFccObro4flXZCYCI15+sDwWW98Smf+XryAo9pw7aAwmDo'
+    __d="$__d"'pSjAaS5MsFSuOmQhXtNsanzhTa/HlJYr1GmfD6qE6ExawQC+IG88wA7UIuhlN5S7P5Nu1Ky76vcp/+1jXM11X3DBgcZTw1kz5FpOTyy3p5vPG4rObFq7wjwkLA+JHIZjDzuxNHU5RsfLgzK0FpWbOS40NMlKfDX2'
+    __d="$__d"'KjJPU1k+fH3ZjXa/St3HbPmK8yeMb+XyyKHFavqEfholSEjDEmbw1zvE6STJcoDIuG7aF87g3SC1EHFKRwIBw6OWfkFmL7A/mDscfJvoB0Yv4ZXPcz01uSSPwzZMyC0KPUhK1iiYlx4YaX+mxnHxkvPb/m0ObfcH'
+    __d="$__d"'JHo6DwcIMT0JGc0c5bg5y+X479euTTB9ikQ9r3PvQpFmmDugLt0trNRSuro9+TveNC2vownEv2mjAnp6BL7ELXAR8npFP3BeaZw81UWYvvSXSoZOq4u++upJejCTkR6dx1kkH+OIq8OzRqafeEeIZSUOynyF2jN+'
+    __d="$__d"'LEG3BqvYb0BuduFOyeRrEoIJpnxlx4ALN/9mnFoP85guRMtLWLZb4B3cSOJDJ66byUkQBB8NmVX5PG5AJVCwEE+LP17fXE39eHiHNkW7kRzOFs+WHtqnlLQz9nqKV4yKCk7+QB4eG9DSSRdNyNSMaLQF2O8u27QJ'
+    __d="$__d"'mNRfjnGDnn5FpSKtXwRxisQt3TglSWaSbpaLOnoEsceztnRJk0w4zIMtvkXEfQDjVfdSmQk0vjzDn+ZDdYytOmQAOwApiqU3OFN9tiBu6cu7BLuBsH2+No/UJmeX7XG8WwpeX99+Il5jUEn+4Tb0jt+21fv4FIHG'
+    __d="$__d"'Wa4Qxs+oiFllETlQcPA+MmjUFlX5UcGV2ElRLBuY49y/ZT8NGaHdjwyDFnUw5lmmJOb5sGK71FenGlIounl06HGrrDPH7g8g8JgeBVq4JVgkoNravBovqjVrLkhJ72/Fj38bzJnxIV2aMvze7TjhJpxrjndABhPn'
+    __d="$__d"'WwCiqg9rNNZx8KBYS9FSF8OZUymqXWYeurfLCj395OErLXVFEYCNjYIFDC8WlK5gqf3tty3Z4wwWuTCRBDba6zkVBxqg2bWFd5RraWallXGUXY9kB2h3/t6tpLxlCgVWB9T4OKr/BzwiRtLh8XBVucXfW55+mCZo'
+    __d="$__d"'dFi0N1xMLQVSLz1w9mLvAPvjP7tRD4JNnoTtVolgZBb+ZgZzNbF2JRk1+ZBCRdrZZoAqgiOFq9CkLWx0mlUDxCZ0JNav2u7CyZrdJYyC7f+M2Q7fjlmygzDBT6eB56XO3x7mcihOLR5cTnXdww4ehX5xadrdHK2q'
+    __d="$__d"'TLFBa5RIogS3c6BEU2uwwfI6VyoegTZFwqaw3TXGgeRaZK50ENrtXiCjh2QV7uQApRwognRvaGQ0cc58c0bXaghrXzmoQyXdwK2xv9re/Kfl2wFpc8ZnxHcXNtV1ZooITQhVtzRkKouhxhNFsgXqnDtx0mCPxXNS'
+    __d="$__d"'BYJTtwzGVFz8x4bXv/Ko5jBjq38vDE7uP35sJ5Vdg3aKF+bKbECAV/wMHU1QHGbUUcIu1oBa36ahLhV+LJkEiHfgJ22iMXZ/o03gbgP2v5/A8NNUFM9X6pkK3RlLSeyK/McR5uzTCAgbmDYuMIm0saG6O00FEQ/K'
+    __d="$__d"'aCphSYQZAvKByRIwKCKH9F5OcwBF1W3znNMj8nghTc8gy/9X53UBhk6XznGyGLt/TxMVqESXPQN4mckHIv+QOV3JJArR2NElg/dZ6m3ZJPsyf3lbGTFpKBJopQc4zhPTzrFYcnHBmxkYHcUUpAOqka5kdSzzfdl1'
+    __d="$__d"'z5KqysYczCUKn08MSuTXZvELcF7KmODygzHFxF6cnfOrkaJhx7bkGNPeRNWM+swCoBKFqlfgvxjg4/vS7MJbC1SNpYwuNPw+N5fodBAHMQUcaeb9naMyHgIhfpagUmogqt06VP+v+Bk3OlOpktxUw03HZP7TZnqm'
+    __d="$__d"'MB3WCmjkWDf3cOU+UTzzt6qhKV+jaHN6ZKC7OMq1RvGCtsKzmPS10Nqcqa9pRipCg6CQQOt8W2BVcPgshvGxfpXSt+S3rOSFl0xZu9CdQ3zV+eo7rGnKoBWoEDZ6M84GrVR2voDoJB7JXcKzEdGANOJqg1H+O8py'
+    __d="$__d"'jONooLJHg4rp8dAv9XSqr++VG+TWLW5Jjwf4rPbSKXnGiZ7dZSNuBMpUeYzozR8/y/HWi1rq1NQbchydv9L2QxCtDxSMqGGQYvb6frpOEawl9wYhnUV/lVrDi/d5TI+JobkL4mJewnJ3Y4RFYtmYBYOpZsmNyl+E'
+    __d="$__d"'/9K6ijr90r7Mzz+0tJmfgGMLfYcRRdtF9srZhSdxv3ELYTw0aYY2cMc2QKOygtzusqgdVM5AQRm/2IaCG/PCWRjrU/D5Nf4w8yaioWeAX8k2Ml7gGMElo2fyU7KpSEQ9OTJkQHk6z0cc/m5dbXBGhdb7Yio0w4V9'
+    __d="$__d"'PckyJdBZSiy+OBAd+e2gNcX8VCq3A7/FAMemVmLI9O0gmhRL+/DjdlanWp8xEMUMQPRRHYmIN6PABkBelFPFHdqk1AKSsXC3d7CsvI3yYjS6nu4K09pX6oi+TgZlrxlxoRmhDaXyl7pbjmwPb6cA6FgZ/Pn7vn5D'
+    __d="$__d"'OJYnM5qrqk8acWcGWK8clarkHYia0K1wb7kbwQhdaVxRlTOCAdYBRHi57JjQawnD6bl4MIrCIWB2tT6ZUZYWM0RTUQXcgXefaQhNxw/a+y0Veq0EHVWN0gydyDlLIgSx7VONKO/YuOdJmGGu/zIKRxtsdDcJq6Y1'
+    __d="$__d"'FzzS4Ny70/axZyiguPzW4XFmqZfrZUCONbN4bu59t5gvRYVHYzyCkIVsP1eBpLfk6Rc2vK2aldjDm86LLX4e9o/30nkvR+9yBGKKdIXaetZ8RsFUWPkilg1SQh9uYquuO1hJpnHiGVmdt+FUDmD1KPY12ZbQg9gu'
+    __d="$__d"'b1l8w0aL5TesfTOrYeAyZCnPoHmaxE9zuhzZHXrRQJI5Aev7dZ80i0cQ/FTsoG974z+jN8/bYCUy11gCvwrVcn0dVsX64E4sEciNcpWXES/HUk3LVeADQI64TS3cOeXxyG9laGxAOvotqA3WpNtgNVhrBVOM1KuL'
+    __d="$__d"'iHi4abTocwBYBWkvMVggAautOyMDrtvFp+edq88f9dpGzP0jKBrmpVBie/n7I4KUSA2mbSBopdhQ48iq41ecICd+ie7uHQd8A9zkDH3tH12dCkBj0f2Z4BmAEaBdO8h6URmk916msnD58LbQdBK83WkiCIK1EgKz'
+    __d="$__d"'EiaPT5f9pqFiZLzG4MK8oocZD6Poazo3ek/+YvPVEJQlDXVDfaotfnnQm3cxXnuFlHT+6/DffMP7yEVoQHktKv6rD7OKUIjodF3BGFHyyx6gKulj8iqbvc3SEP5I1pqOTfQY0XHq1U/cDFjemF6MXZxY/kpnAdUv'
+    __d="$__d"'shb663cXug5TuZ+MLqnoSmIB6liLCOjpZd+Vi4ZagTYd7k7q7+xOC4/n/XTDcXDIc6hdK2QybI71EKNPHy4pDg/qLyIT4s8mT9poN15ei2geSbJVnsVy/nZUNPX7K0My4p492OjBqUJTH4MiwU4Dkr0fL3hLQawv'
+    __d="$__d"'Jw+SPWuz3JvMwkdRvLE5pCeOzoWi4mkK5aJbGzGo7ur9wNxswh4tFCpiKpCT69RfMg8Nm4edxjEAqwi+DzC4/pZlNy7nzqzyKUbKb7qtUxe4J+4/fUnZImOLIBGHATVWHECmbHfyLquLG0g0pJORdKu4Br71z/GF'
+    __d="$__d"'htys5VFTlkiW/yu0roUHinkxVr2yz27LDIppgFWR/Y6NTqdNqNNbz/lLXSndXQKQzDe4TQHduPvcEAyTGuNUlFX9vLS5DBuZCQF2Jaj1Ad+tQeelK3CDJRFHFc7anl64XF7Ph95jALHIeZPCwBxwvTYyU+RRWc2Q'
+    __d="$__d"'TiSKtxpxp2UoMYei9OhowJNIXSDqrutZewaoZ+DZpIfi2PqKYtVU3p73RvnjK0DgxrbKevT4FQNgbgr0hu0ExAOEcPhteJW6dMZ3Fb+U0tNvocXcfVlFaEWieKV25ZDyL3ICBlHgD4hgUR3WR9Pz6nuEFD0Cbu5S'
+    __d="$__d"'OppR/VskFLQmeuYZCA2WTvmaTbKvhQhG8Zs2IE5enU2L0WXmkKiZ8px+G/E9A77l7mXmQ0GMFld9uSOaJty5Kp+8wBz/XIeiR3hTMs/M7jwbS6IibmKF9IBbKANlLkgd5ogWRqD2xQQiyHghge0iE2EkxbSEbsWX'
+    __d="$__d"'zKJQM/J2UhwFJActFeq+RftT3cXvPbXUAUhKjRNjqWMw7Ta9Egvh9fW5UdLXFkfj1AGR26S6TxbgapiVPIG4Y5MlBQfilrdCfqt07npvzi7zGmmqdgP2pc7A8qBffxFTR0KI7ats9ilLdZ8ds4gj7y7vmQywgMGU'
+    __d="$__d"'VZHScJj2j08rnWN3EsQ1xNGa4nqNZGbALL39U9CT/irbdPDeaqzm7juiuB3YR9HbbMl0tyZTwTT8rFDjNO+ZOHyz9BwbncfzC2n0y3bnXzBQQKyHgZu5YFW68E2GOMdjmiwaG6pwCTJsx/3Vg1OFX2EYNY3jGEfV'
+    __d="$__d"'zS+bJGOB/NrrU6M0tOZnNeoFpx+I9AdWDEImC5qMJHfFhFViQnXYf/hROKUnEKVgip8IvFpNdF2WWBGI3nRqXJa8EGuvpFxuhkDIideteVQVWeUKZe2L5X3RHDjsG68gn/d9lTRtvScPAlCiV+XKEhT4KNdTQZQk'
+    __d="$__d"'2M1jWDwDzZIbaYCYNkJe61HhK+vnOrC6lR0t7el/tCKrVED6H3zxRkKQFGT4jnfd9euOykCusGp/KIxEd+aBYw92tw3IqkmIoAWGAjKyB9X3gCwrIeV8n7Bh7YjZ2oltKo7BHjmmUZ8QX/Wzse0hN5iizFq57PlM'
+    __d="$__d"'55uKnn8jq/dtlOrJPLDWYTPAMTBgtlkFxi32CoECgzhXhq0PyLEiecjlzE/kayQ9zuvgjGClOXh425quy8Gu7FqJN1CX9g2Dy45wi1hSUJ8JUDFtEnjHk7owQCxXX9+68G5SLLdwgV4wFGDQAsb2GwtWIPzoPf6P'
+    __d="$__d"'QNDpbyN6hRUHpI1ggdEf5QYzeIa2XV2yo/fBFFzXX4VgDenU1ykYKtyOLV5Hl6tHDx8vJ3VqGNV4IYhGTvYCPcdAVLt/BvNUW9UXWrWRbs59gir+m8PSx2jfS+jziON2XvV2KYIA8p4CWM5/43znBGlYjZIXzh5E'
+    __d="$__d"'gacJoyoD9a8ncsII8xhmYlB3hgsgKNf2W3VpswFC6s0as1hiEKR3Pqklw8dJcJ+vziLLbTjblM/gstzUowDLVH3kbsedjfgiAY+VZhu2PcMmvKCd0wmO1MR84X0P/T+eA+8bF6oXI3xf7wLXhgh9LRXkuMitksab'
+    __d="$__d"'tEM01Bf8i1S8a4tylQb5WikP86BcgfAUP7/DlMuPHNuhAXYcHGJqaOWakWq0TJryvHsy5UbeuEGYNi4CT6NaF8vYtDAWULht1MKaPYj1QSa//fTRUO/HST0MxSAN5f9FEd+B/IelQmNtohDVunXBgZ4wvqQbAoqW'
+    __d="$__d"'zeFQN09FvxrtLQPHSMcePYWuRtv4xy1ImnUCpVSrzctz00TSHPekU6kZnAyDlZRg6dr0bCdgd21cALxQZs4Ig554w1aB7VFPouYmuGWkOMO+RtFLry/1wzc6hKkj1MnLnN1jJ7JrRiB5LCYMJOL0Ls9g01UzNbZB'
+    __d="$__d"'jyfkXDuVeLWWeih2ynwBCdknGBQZScOCySSCWrBquja85wSNZWAj8Ryw7WgL8AERglP/vzr7rX+U62W6nkwaJ8StJoUkaQ9SP5JinS7fA2Xs6gnIfQoRV39UKrnqx3GyqIoHsbKmQepUmFcIZMqd+kIUDf+yDOpd'
+    __d="$__d"'vRoitmFJeb6MIZaTa+nWUt710Ytm0x+p/mBLXKiO3MDzWSb5PAgTpr//qsagyAP7ydx9hCbY1nCq2681uqgzgyweF8eE6GY5ZgVZb/GPdGBr5eKsvcpLdZxtgRz80b8IlrzBrugTpAQt+KGHZUfY+xPueILLSrvl'
+    __d="$__d"'2k22L4QdCF6O3U6fhg1WN3Lbz8F5mlZcO6ha7ac72k2kYSCl7ZEAnHKRgyQXOUUyGYtQ2Ro2fgq+BX2sgbNlS1bIS7mn8BJJInWGNAFuR7pVbBfhmXu78gYvmYo4oc2L3/ohodCXz5ZX+eQiPh6hC+MAueMyFkyu'
+    __d="$__d"'DjCUnp1sE0VhdxlXKHDk0eufI3WFdeKn03PTwRElnzzplE+i6BkfVB41kIQHZkJx7NWHMIlRho3DCZkVvxV/PLUbR3ZeWJiM15hcKQwxXSsAoJafldXgf4cA0cDFV0jMzcaO2d0wXG9pLxLyOjxtxUSaGGF69574'
+    __d="$__d"'cUz5Ja6DQxYCCmTPzJJYiwmrLjLvoyC5lFMUZFan2Te23wa5RjHnRyf03wdsdTibopG7Y8Fw7lU00qV+ySmz40Ode4uYRwIt/hjt0yaMSbO5I0wsTwptc2PgsF/LJDrAmpFjHRPCqVl8Fb7qqO5k7z/3n56woRuv'
+    __d="$__d"'bnCgOp1lV6kD2DPOB9sAxJ5nWBUWz0/soeZ6d9EQiUTMzGtzeYWqUw7hvpOEUNBQ830+jA/wTWiS5b0E1NTr4/hnli4UyY7tqoqmVvLVrIP/diJo+5CU6s+b84EbIWXaCnEdABDZ/MCBnbE9dKfOJ/GTkFbCShE4'
+    __d="$__d"'vyu8cu3j2uYqsXJL7ja0YsB8dbubOp+5dyJJ7C8CPQyIP6ZFbSRujydJh7/DdiMy30uBbpeaR5HT0I58fR5aTDx7NoLE1leJLCymUdrdkO74NKOoWzly5SIZG9krmNPKhQhcIg3i4k/qqoOw90X1vU5/mh3nkYN0'
+    __d="$__d"'JuDmS7UlfNHDKk67UsfBykKZbSpbZIE7EYkS4zE/C9YuquzTW8wag4CKKHltF8tOQm5RNFX3jVJI1Kfb7CN7DYnzy0zk/WA1RoXqo72rWcnC8DchJl97I0KQBDB6cBJbAnEpNLNWhyI9q6URQ//ROsMhQizytZ9r'
+    __d="$__d"'B0tbxlPfRCRT23Yyb0GnznMDcN4H+XURwZXsJk7V9g9S/8iHZNG2ZVGnxKdNdetnptEnqRlqlsaDnxxSzUWaqNHgZRxf3N4Z5NGCxydFQvXTfcB0fxIYRo+NRtEN2NWoCXYm19Qr9vz/uYbdxxWAHMuO7/+hoppN'
+    __d="$__d"'mD1Tbj633WzdOuo3IO/p2w6ZVSHipCtDTjKC4mo2wdZpzm/m18JRFflejdyr8BGSOoX+1hbSAD/qabkhKfYpiPLAg5w/6rP6C++81wwPGAiF23539JMY/7IvmkZJtX7CX7C5gAJ26yB0h/yFLIQYRiKYw3njp0r+'
+    __d="$__d"'OUn4oqvFLG53LCZXDBdb4sZCYniQitdmg0p2SFsG92KhK2tNs+RLXgIii3NDdzMyqoXaF58iC1l5fXbk1uGkXib2iKjrNpFDVLyxlgmYGyu2GH4Km0pWBMEUixppUigFi/4GO3ElBrrDTzQBaSjHTN685gyfQiqN'
+    __d="$__d"'3j7HlchmdWLNjgZBfDn3Hw8iptCJSURc3BzwmlR4wBRlQWIMZA/Pe8WThpKyYLNMNQ/JR+hIxUlXdSy8qInlAqLZCfGdA1ibvLX9Kp1Hq2qu8GuDsIAWA1q44e/nDxTY514sCGHVDnP1pDdhxg1uGEoCeij6EUKX'
+    __d="$__d"'06DiqgFSUMFbRV1VupWh2oKI3m603QGYGHkUjiJwNMpajAzHSXRbhL5BJOe5DCLk734fe2qkvw5c/J9kkudJJ4EBjJxUptkK3CTRXBQ/jDHzE3xq3cA2m0G4KqijkR3+mwez+g85CEe6PtU3skU71Bf3GOLcV3tB'
+    __d="$__d"'Evr9gUJ0+pOQ/FA/O80y5PaKxE9qA+oCBxs2/rbz7V2Lo39Xx4cHBkTab/O7Oi4sdFS/KnOfLcqTbL5r1bIzzZvUeNo5Uo0xvXEQ+9g9ZpYWnBFfIhvqjipU/qgI5McovZW2ON2Xg8RdJ9mn/uTq9WMO4CXw4s96'
+    __d="$__d"'IL5BJArXY9shsMnqWIRwCry3YjEzJw2TLGXMjsBSauRaEG5LRRsLzBWXJlzqFU17YKMBzvuUJcMkCmkMs9uzpgk2pC6SaC1BWjM+u/TKWhqP2J+OeRCy3f4or0sQqYiHqooYKAgaWEiis4WjNTb/bE+RuLKncCFm'
+    __d="$__d"'TjRLCVALy3hlMqCRvvpyAr0aOuaLPpKtSVTW80m4se0e++7m5javZsARTxrcYL67pqT5hkOD9bwz4ew2A5cgIqEVTXJMiKWuVoYLJEH3Bp9SFEwg8Ujf7/kbsVkM7db/ZMqNhhUbmTqfWi9yl2Z+lVfBE0cctsQt'
+    __d="$__d"'6WRLNXi3uJf1ArbZKQKV6lUFpI+KaKvCnExLGe9J1vDsx7/56DpjJ5GfDLJukrM1BVNvJYJESUwKNhQ88ZW13VK8pVfRY6AA7qOS3W860YdJL7y8G4p7T+ei1J5dnQ5Jm7ofKh1HuxyvpC6hlRB19ZEy7cUHLlU7'
+    __d="$__d"'KBssnJJvvtlSyvJQgk9x2+3VqRRtEhEmVwogPB71I5r3sEEIf7hTWhGn5ZOMkSImNyzH16gBW04RxpGZtvFFI6UrvqMqUgiNxqaFn/9nIwvxXsCAyuIpA4lBKcKvgyCIL1mOr0+5TroIQiaGn6voQ2VleBlSaBCD'
+    __d="$__d"'AJphDx9SzIijZ/xsy6+avBgFnrIqHwalrTeHghtZDXChbsW1IPoBYwfqT4F0pn7qcIpYYnSJOrBn89MIKE8B09fOFji9KQa8HeTbwYLmHzw+6ymZNLTvU1SbcsV9FdLd6lCF4dq4vIJb+8ps/H8YjISx69k1vOjc'
+    __d="$__d"'PjxrMGsXJEW4hfWmtEE2YG4eKUfyP24NKsJFN10k1ecf6O0z46yJjBX59SHNVh9P0ngKnqRnkFEwjctUmTfEI28H1Bh8vMe5hzP0XYFNCGTHSlzojGFSmMmvxCcybgHfi27KYseFv1Z5E8779UeYxO6ve41WgrQN'
+    __d="$__d"'feQofnC8zdMUQWNlHjTm4Igjdu26joL1rG6loSCAhzL8SauGg+vdWPcBYT4Ca3EmHH3412mQaEX/KgAp+9BpNIRKfPLX3CKQU0OEDXcpqb0IZV0FDXby7flFVbM19D5zzs9Vc9nUKlBw6aKTuVmJvASmN/+oJfhv'
+    __d="$__d"'IvpSDeZT+jzAitGves1BHdUwO3aGCVvJgLDzV15TbUGLxWWXmnsAIo1ezCbAFKxlMyC9uuL/yDa5tKranSDHugUGuTCqD9Ooexu+FJ6SKdmAjZlGcx6q9vdj+Orma6ghEWP2bK5chjsbDWCZKR0oG46+Tn2Sb2t1'
+    __d="$__d"'h6CVBOUwzYiT/ZN/COy+amaa0AdHprMxhzPIBiDiKWKAjLY2BY7GkwlM4Boj0vrsYAgmUQOPlJlGYKaJozMHLNpMkwHtaDKnoyNYKjP7NuPEMudUJnzCWtmH1CwlaqPl/zoZI174YdbdcDskj/MpTcl4lD/bKhhL'
+    __d="$__d"'KKq+FHcLEIYfh/hsioh6H1qveinqWCLAlYNcnG/ZMkXq+0yDJtjj/T89gqmpe5GhBKUmsqyJRWmJILxD8/TfFoErbgET9QrwcGvOnAJowbDQFQIGXeEEO+filC7TEMFSwk825bFXfqOt0XPHvAqubTGeSuUfRJQo'
+    __d="$__d"'/OMLgQ6F847PqiaFlkutNKP2ZBDLbMGdWa0GJmhxYRxMB9DOOJbwlmuyG5SrhdMxsUd6AL7K5HQZIUCQXI+Fb7r298hz8ovtT9ylZAIZeJDa6PqTi7B3LI8S2T/6hzQgD5UYVx0shTRBMNDA76F3unD9aMihZ9nK'
+    __d="$__d"'1/RFmiNzWy549pOWqiWQVKkd9mXRZ6YLqHD7foaXMRwGAQrvYiTGdzZaSBIyN2tmb3Rk6tLaiuyLu5oEi/DfxpScK7JOb5Ca0+RYRjsp4Fnb752ax8jr4RqA6WRO8aVPZX7wP5hV6UEimuQQm6kUkuvO9HUhvRdW'
+    __d="$__d"'upxIYjWYcEk6oe45AJXEwOhFCIP1rIzK+YjPGVBgY1aPAuiFFSCnHY2gAI9GHoE0Zzl3KqLA2ParjjmoBSPiJephEcnP1s9OgohChNyyA5flhAdY6nv8mMopMu0GDo1shQrJQJyKEHQSCKesComosFAnYnYnOXvg'
+    __d="$__d"'rLufa1I6vSstt93oiE13bWkMdVCsZqv/gj491kKJuAi9evmc4Ed98yQYG/Ij5gYxQ8SS9zrAMu6d/ZfzrsKr38M8rjoxmt0q0+06LPmrPrI5TqdmRi/1g1AlyyY1dCpho07RTJlj0fMh7KGYEEsO4DmtidLYYINU'
+    __d="$__d"'TdK/8VYdJtNMTNHOGYAIa2xVtv+R7NQpPDvSLtWIWysI5bf6QfX+on9OxHO48SkDPmesl4nLfijI5g3bnJhR8D6CRnXX0BaJWnDeZdBQoCn3yyIciIiNVIjoJRpD60UfRkWZfolN3SYcoPNZZ7sW07BpS5DqcBHK'
+    __d="$__d"'PrOW0ivGtSuCCN0E1VCm6T+jB3W+KIYdFBvJ07s79onbKArcKZsOZPSdtT7wmBS08kgRqQRqfYzAikjj9tKaOdTwS+OuHoKOgGouM7PAUfQmduB5Yu9Hh7C0i5lBE/wePV5gzACEZY5MqVbdW4s0ACrxX8ziV4GR'
+    __d="$__d"'l9acjFFWCTCIzEjJj1nofzyqp9THwdRKrFTGm55VQt5KX9g4Y+nLZqnq5FjpnEOAgLFe3KwDEGzpA3NDTNbWlj60wMeV/sjDew4Wu3cGqYrp4l7n2byFQBAnEvyowplzf2qOZQKsxnNFvz/lw4apHxCibv/8w0zi'
+    __d="$__d"'L6ETjwBSPCEm+reTfgqF/ysX3vnXMVhFaxZNuk6ibrkX8mES5Kc3YuApK6kTfo9bUPjPVmISUxbGPzy8dY41diBqpgAjEfbFtHX5FSND56iuNB1i8aGKPEqve2AACSLZDMii4Gav1FPXFEWdwWV9CaF7C2O0a50s'
+    __d="$__d"'w98OonYkKWvIKxNz1tjS+OKBcT7LJQf2li/h7ppXrledWuCgMuM/RmOilReY9P+zb69w1T/R1LsjyK4viEyY4c8AybPU96rBo+wnOEbMIQ1TbaN7Ruqyy8cmf1TwPkamw0siDgzy4qC5U2AOROnHnfq57C2vA7i4'
+    __d="$__d"'fElH+KIYcOAihqcNCypBQUY2jpYTK4i7sABwSOdDCqmmo7CrkL/yHQLLbTwTHiUxI6xRdZOXxdvDqOKG9Tr18t8cv7tMCG0weAoqq1o4ZYsD0Q3u1xmxkzJzjlU0TC2gBwbcKrSNp7CENuff8GsvXRTQgK9en8f9'
+    __d="$__d"'zhzVuup0+qcrgZzAa0Kj8Z1SJ10j+HHZKUkDcWzb0jxGLfWhyvbTcQJXtj/xD2sPcfv1TOA6j8I2qgWW/wKycJXmyPI6OU0vPzJRa9ENjrBC2Ac6LNM56s5EhVTygSCAKBKTIzNkTCm/ioYMWtBsuw2qJvsyZhMG'
+    __d="$__d"'QI963ST4kjRpdu3OmPqJ954h11OofYgZ09/6rkXYgMM5zOR/ND6qh77hXE8oMmk61jgRPe4etO9EQBCaOOATG3Bmmrbs2jWY1Z5MInau9P2Zz1EGdJ4Rbnw2buxggZVmZxvukKEVXzftyKbDSlXYz8tqGQHmJ/7G'
+    __d="$__d"'iJEIVThpcZqBzYjzSJ25C9Mb5ABU4tvGpQA4QAlfnzIgoVIQRhjh0COGacnJUKJM/IL0mv56XEFcx+bjBMP7lHRFKzQwRN7tNBw/ZU4sY7b09O9ntr2Hqi9wa++HJQ0gCUZeSn6vWpbsjf/WYImKshM0gXYxXUnq'
+    __d="$__d"'rR+i+2HPo3HLaYpi7D3vVJEpnOL5bMtjhiQzkU2MkCEZwtEqZXiGgiN9E/LMYUj0/grkQr1jp6QHD1G0spJWPfNCjSVkgMBbTRA9tJp9EzBlBNhLYS1OzaHmaZ7AMmPtP4H78ADvvYdk5B0wPZ3+h6r6Q3JWJrI2'
+    __d="$__d"'lr3GN2RgKB8GIZ0671LSvb4JIqrZmfq3kVc4ghammXYwzNtwHLw9iXBHo+L2YM63YhOv7T3UNhCJ4mEZRRlJWiLu7tmjt6jCHVGxaUx5iVWHVQ6OR28LTpX9IpBxrC1OLVqnOne4JBx01NuqMnFNeMUGIeflTFPz'
+    __d="$__d"'0ey57Se+9pBRkI8pk8FLcayM/NGNDsc0Yx9WDyIdfmfDRJUDvlFiRwSJ9TQzXyJQB0c5JUTKVyeSUmYOZKpb/TjQJzJWrSVQEC3vo/t3IlmQkisGijMpLW/Xl+mDRk+62uLgw5LWPe1iJKage3M1+NwmFsQVY8P1'
+    __d="$__d"'hqooZhyZXnaUeeLsvac6FAOIED1gLpdHXxNInOeWL4IKu8kUp1mAALheQQDEbgTBc0WtmgpbuJkO+VPrU56BSC6tNOF0wkvxEla5KSNEAapn75CWb50PLVsYcytBVKx9jdEFdAkm3BiIy0Z7xk3WIcxCts/EgPaa'
+    __d="$__d"'IqADQXnN2my8flBqwftEgNAVHwJD0W106+2H/fUS4EU8xYDnBoPFCu4IYao5rOjZdMZUwXYDYIZi7Mx3qvAk/Qv+ylMFoSwFCdRnJ6aT3Et3DFseJK+CwQwjfJwJOa4chrmCihb0NTyueJsrtsQXsKAqEvQvpDUO'
+    __d="$__d"'sf9Pl8bif6Gjt19Q6rvQZK5/lmDUV2ZgvOLXlRX9aPlMReQpeE0NNBRaPHD+Mmw6twOiaPqmLq77wKcxfRtnlPEFONQaoyRgoPLtaHAixZbf+UwqSA5Z1uRGfwUNWaz34jmmCVTlc93QRMSnV5l7hcG6K8hAMyhf'
+    __d="$__d"'2wUY+EY9UAiFMWGmDklLIBPai60jXh/enZsVl9BAiMxeoLhrcMXJhbeXRLvwhRPUGyiLlo0sE0/SDESpQZfh9WPG78CMeMdyF9hzfdYynfyVqVXN8TwRXJnEacZmfTtRhY7YUXE+1RF3xE9/TuVX6hgD2XmFLDvY'
+    __d="$__d"'ZCi5F+QFPhi+DTpvG+2/TWGKPjKJngQxp8iaIBxHVgrnQgQr7jO2YG7+MABwNpSV9mcWC9QhO55i9cfhd1DvpcbuL35s/ut0jEj1+oX2/7FtHIJ+HbjAfkKxTTxdo+mhsiYiS+3TF0sg8KD54Fs++UxvWNns22Cz'
+    __d="$__d"'rZrJIOOb6wDRZf+RDWCNlDNjnwZm6GVimzwdykE8iUikvstnJzXN42l/XDz7eMUob7L4WWTUA2z9o5AHJEGq0Sb3r2ShhkbzG3An92rXknTeeJuBBiIvxN3aL0xNNCGtyAU7m1QAWki8NpUJupdyYPZFkcJXrbA2'
+    __d="$__d"'f9gbLKdZWosbCVvecwG1/TgrjL5yT8/1WnK8+PhClHV3mxTvOolOqsJbmoL9gA9TQLQobgyw1ySYUhHPL2uMZ9sbt9sUPlBJ4IhSvTWIogPbLbnfwNm20gdmmLUU5h/lTwrpTfIoJAxySRj8PX1mBLinZmTGyYm+'
+    __d="$__d"'cvWvEP1gy33YTevKp0CbXE2v1f7oYyCaS9PFj23bCEcYqT781B/oJXKnMQwuo20neM7o5+/fEpOBAgWaHlP9OjmeDkJvy3jbjcUvdydrqvkO+Xa7KlcBU8qMl09LsG9GhByx5XWgLla3sQ5kWFhRq6NXcZM+2RLu'
+    __d="$__d"'WzZ4Q2iX8sJeSD3Kv9L9F/70xubPBk1amZ/X1cm4XUFl0UZh4XjmM1J65OVyTnCV9Ti3gd7QxHhiDIxTwlzbRCczf0X2cZ6IVXOo5tIm/5wLLGZLJ0rAQ9vKrw6eNoPlvQ9+ULd9yMT9BOvNsY3B85YJdZ2cZF/A'
+    __d="$__d"'AD8oaJiBYZG012+kIGVpR3A3w22mQdre4B4oPutCdqZ4+jddzikNVLZ7k6V61wBjoaed6aT6fbPIFE0BlmlKk9HqQwYkoJzaYl67kKeJ4dZ+y9BxscvXt3vtI2i2TXsHc8KtcPmQoBrpqXa4iVG3HoLdTLfq/c9s'
+    __d="$__d"'1mM+XfhwuZ8XCZCH0fI0Pg+UqewIrVhD072xDGjIgI2UZoUvFJNC5lboL2UkAbkcOMotvy68a6HGzn7K67rh0HfyMNFildMVx5DDWasZNocdWSncjiBzlAdE5Nu4bF85TKoNs1jHDd66Va/cF97CwOP4pKlWgZn6'
+    __d="$__d"'7T1aEZ8p+ECAA9tQO0Y6uxuCbK+M+q6lEbn/0GrRGCXFI+zl/n3uterId/1EQFndhYl9ILQze/JK645kHW8UPLJzvN1Vz+Tz2PUWdoUNlPgYFzFUOC7CD3Dja4jvTzZpmUakvJFui2wyQL09keah0b+cE2ExRUV8'
+    __d="$__d"'YtSKf9kdBzHyQNqxj5S49lST5vZVrxq+8JNnl83Y/Dt0dlv2QudubHK0kY/QMm8lH2soVUpotdqPt0hUrDfRq9+hcgZ4Ppi4K6NpMdht3vDv/+a8F1BnzvXk/3etni+T8WfCSuqCWY7+ifIVfU/i0E+prbbtq19e'
+    __d="$__d"'pgTv83eO6JKiwsNORE5HktipX/diA1sX7nR1xdqcbAAI9zVz3mUVYgZAI7CBSIE8toDk5eA+PcbsQ09VUvrp7+2zt1HXGjvgLlYUGapynYeNbAPhSmwyB4L9lwV1IbpsgN6r/+nZkbLR2zHMRDt7O9Mk6T0Rx6PH'
+    __d="$__d"'PzmjZRYmqOOQjC5F9wPJ+Zi9CHkoX6Yz+MM8m9iIX1SmFg6nW4ohuVLgMmYDmG7FHbYv2Z+U38eq5TwH3yRPJfvMwQ5Bw3eyWolPFe0V7DcOhpPycKxb79J/x7nokCNau4Mfo2pFsauqogzpj+A6IHojG8xIv5S/'
+    __d="$__d"'XMhz9gHWzLIZdTshh3QIBTaOZ1cWKsHoVflecusxsKVR21YK16eKf4l6TdnhpP778yI44zWe9mYV3bQe/8WkL/PrUBhhOJ5iy8dv9XeHOjIxZr1Wi/Ai6YPa//ruyRSRmvxbAc9rgYp5kjMjWWYMi420Ixbl1zti'
+    __d="$__d"'JewpQn6l5XLIUxQrrIMkf3hdPD6JwOANvKB3TfybPA4Gb1Gt/vivjD9QMJuuYqgnNk7hrFrSPstHzUQsxqAg7keePIliGxHUrMFWHS/7IB+1qsHk0qKsHMKqjRSCxbLm4uyWAnaMDPVGWd6PlkiKPE+wNLtV0j6z'
+    __d="$__d"'BWY/DnkTv5kkSThokddr7QQw08duNlRgp+xBcwllqN1nQI1eyhAm3F6Fg2sWPj7gHuusMw7A4CkyxQ6J2TNEIF6XHzqZQQJHcjga98rX6vLnGCgRf98DxS8QxXHtlMB+1OfcRn9sbWcb19AHkb/SCjmPkqIGR0fH'
+    __d="$__d"'mKSZjUcqa1hiYwPdjsaxnq8U8rsVOkEUwLr6i8xP55aN5Q9369H2AoT/7HmFdstekgKR+0UraHp2e75+C0k8rQ960I/xCE8Gu9aMvxT9QDuE5m+RqYWE5JZIvVwFExG+gH3A161ZlwE7WQ4j+q1pilrQ+w8KH2jn'
+    __d="$__d"'Zz+uu4z9R0XS7i/SurFWCjgxHkAIXRpWm3sQVC2jNhKiORdv0fOI0EEDhoCYPfOEl6VfYjfv2RmEz3BdvNh/QSEFMmqpxbS8t/rX+VGsF5y2c9gdOEYApMiWHXfudn8BT8wM+xSL/l4Y5JU6J6DyFfchgUcbyAHi'
+    __d="$__d"'/q5CM7Ex14XCf4KwY2wQVi7Hcf+puXaW/0kihPN+VPA2IflXmEUEvK0xBZruHzp3CfnYdpmwZ9mDglVqoaRSpTMyeZRwp3lrzodnxJ3WaDDRfkhTcZhDCj7/rVXmPkqjtiReBLo2A7TJYjaDkQkJIbd70Ogz1THE'
+    __d="$__d"'zyXeDhEkKVJnt2qFpN5ZLog8kafHUd9SlpzAhjFmQKn5HQgchYa7lmtqpNdCr/JPI9ykWOTp7L0GpX8OiODvn2D0ZHdwHWvRbsTezP6f9TicXCeR7uNXQVJBaMEGpRBrlSOWB/kFf+o+VvaQGPl0V83oOJj2ycRG'
+    __d="$__d"'jwqD44e0NiAmGimTPDZeox6lolX0is6+2bcxwo6ru4iFBcn4mzYLMqTSof73PXn1v/fbrljLooBu+WWFMaZA8Ldp1D1XtcBYLR6McZElx5LoWWJzxpoVNDnoNHM20XPUnTYnbQrfRCpLG52768LBaQwDCOoZD2ne'
+    __d="$__d"'08tdZIEXai+Pe6UjEdD5qVq9yEBJAsa0DS5BpCXOab530sObiK0P9lITVOH9N1FvnJdPtMY/OpTObTfc0t/bNEhfGGPus9ruDxsiqFIViakkET3z5butF7DPCKW93xYyhvFqDAVeAJEbHC8Xhj3dnIDUmZaGhRSS'
+    __d="$__d"'8Z+IXEoHyTPrE2O5ti8EnLXtRPlfnub0REjM2nZLtUbEMd6xrrYkv6n7auyvKkQXSATFgrTfg3MKNZwidC0lYMI+KgUcEmUEO8T6cv53GqCdxHXXEEzPi2WI7Uf4k+7ZPt/OUSe3SjGy+Y4+8WoHDEFLOF4/goAc'
+    __d="$__d"'ic47BYwx/eky+n3Nu+9r5I4i9E1/wr2raYmZrx9k1OcCYwvaj2U2O6OJBDcSOWqjhQdxcAB9SxYkA8+h6VMdCMNWD0aBrlW3Eb+rHIRNapQMi9p1k9cLCjCCWIkokdXCmYu1lNl65PrH7+KR0PVl/MNScLsqXh3c'
+    __d="$__d"'3djh1/V/0D7MlcHUJaSEZi4qIS5CLYky/i0JXjhbbePKseMJ7zZCmqpGrPXs1nlimRJcBRL72OJ0/PmC6cisMmh3sGg1tn6ZLOM0Dnh81Ml/LzYOuJAq11aZrGV9i4Kvzhw6cJfr7vz6wuTr7iGhQ/D+sFSJ/lx5'
+    __d="$__d"'oUD0OnLqtwEDoccuOx6xAxfJlrjedh+icheXznGkprGhbx5fbkUFqSCdIhr+8hvr7Km7gKE/irYAcqvnf6dkXsUhUUlrjk2cNz4dqoxXHgYYle0QqDLqAAnmJxkwr2/uvs5lSXEVA9F7VXdX7FjTdiN3g++mGky+'
+    __d="$__d"'J+93d7FIw/4UwFo2GF2sz6rNMxt3ZpjtYItwTcQjEzEgJGm/gjCSDaUHvvvA+n+XyNhfQF7f6zHVeWTYy/REnogaXP+0pzHfkGNBBgjkIMWZ8nBiGyWxv9nQj7ETzY9qHP3c3gGWp8VEPKnOgDoGpzT0LNcHHy9K'
+    __d="$__d"'AOUT7GDKitMPvTtLJyo5WKo37XAha2MOUw6asAB7vTTTBHqhD1OG7rNiKj4mIIGII0tELauW4H/zFqQmu0NIMjfIc0/H+cIqMvUaFOHD5srzuwIwmaZ20ebCAG90ZR/KHxPIAE61Z1CXGjkkL+i8j1agV+HMWEVO'
+    __d="$__d"'8e+jWULVZ/tkEVI+Eg82FemBduV8MylWDlzVVbGmRF+7RysW9MJAUnuwGuHn6U/wczDAfySZ9e9fb/m9ZY2Z39pBy/rWYqpSlPi3vPPXmQX9XXZa4GSovkgKhCVfj53X/451J5BXZpwrcoTd+5KozsZ8a7LsBGYs'
+    __d="$__d"'8onwzaZsZ2wm+A1JnI9b6jR9FvVOIzozNa3Vh5kGLMpO/l2OVLu1tTiUA3CwwuZwX9206ssHX60gty0KG3LcUF40UZgtgoGY2ZIPXnUXI1tPF+HpMabkpmtZu6/ffuOMGsneD0WBZVmKkzDD3HF4MI73cbukDxAN'
+    __d="$__d"'QaJSbzcxPNliAHRKC3VOZC69N4eVtcCl8S2oHLE2lgdY3TxORrbEAiXBLZm8oZ80YGFPd8SiiAk9x1X0hHGKHNpokZvU5tGFtWEbBQTZlhqDqeCRq7c+i4lUmVQXMI3x+nkxLuj7WIZPY6elJU2OWNu1e7zkwVDW'
+    __d="$__d"'e4w8tyizMnGhSj52jFIrdvgGgOFvS133dC7Pr3Xv2L/wF7wbYkBvK+AAFY4lP21bahbshO5wk+qfSgBMCXYf6lkvhd4XxX4x+mCqUUW/6ud0rmfFPQ8UnNC1wLuZ87TzizLDiW2+9ZP2gKi+QhRphFtIuwmabatU'
+    __d="$__d"'XAsD9rT2Nsnjg+/YbBP7UknuUPOiDKJRXdBrlPmLoYLE5tLLHvhWuvbmFS/bXhaNjrrYFmHbnlH+GjX19HKrpX5xW0zANeOqwvEVCWPFsdQx1GbiPmdUvMpXsyqYfQlwSj4rYf7/oFRWla1RuhB2/ZD3WqQLBiiW'
+    __d="$__d"'6fA14Ep9KaxYvCyxcILikMKAk8dePOm0nikxooIvQk8f3gdJ3AnMwl9HfeLatbLuVrgk/b2meknbEZE4+/pvgI+LVdR7BPbalIa9IZi8oDUNHPVV3Z3MED9s0AhAVOa3K6Qp7Q3BG+ZusKt6s5m6MWjKDvTzfcX3'
+    __d="$__d"'ZjNBH2RMJrs3FT8jjbCb8FCqN1VDHFC3vT9+6hVPJsciLF6uKH+Of7DNbayJuwCrJQiMRrJn0QN0EwMt3DYc6TnUqnZJdqyCkx5h5gRvW3YJh2ht0c9MeKM3L6m8SUtBFyytYhEuNEXAcfL8wwAVaffBbZ2PNg5C'
+    __d="$__d"'I0l6bIunlExbd07QlQYWOSbcn8oKFZptAgcLj05Wf3CDYIMh1Q09poDHqwqD/DTHLhCv/L0auM2xTUT/aA3yb9R/2DWmfFUlHawmu/XStewlNj5bPbOnD1ysHs2uF20b0HOJ4MS9E6GVN/jUweUkGM+eTbk8Nnsh'
+    __d="$__d"'T4sOkWvjApY4FlwcwuKaPXbbGmu8pCKMxRqX6vfMiDquuZqmZ5d3RwHusCVfeZOYp5qeztP5M832dROV9YBEGQmb1gpG0vOzBfE5pDbROdwPPTBb7ftGI+syW6xDoXM/bevuH96gBctLk/QKyrzW6mn+Ls6HiUA1'
+    __d="$__d"'47yu4S+bcKLeZEbqoBSlvbuporPMvUdojxQlokYJckkWfC5hh5catpd0HeGyx2DTF2p1ktG8QzPlmsK8nBzD9k8nrs0/Ql9trdLQlInGdcjCLfSWiw1GVzPFPJ6owh5vm04vh7NR2PpRMB9gyQoEZhbvSo1FejtD'
+    __d="$__d"'YlvN5kR1sta0UjFlgT66XUcapWJeniwqKjS/QWf58hHzgXOPzNiqPcSHu7gK+JQvsLtsgj0wxzQbw6qvqwpXfjFtJLvs+aXdnVlox9lWD/Uo+VuozcSOL5r1ujhNWuhBl55DtQmu6uPcqv/K9P0ZTHHx3a9aBU6W'
+    __d="$__d"'5x/nA8jRFwveeBwWkFAaMSWyBGM2g3Nq+Hsrwdxi9HXSH9SXqL3G7LNAeEoHQc+2I1L8rkYmOfMhk8Tc4Jr3FCAJ93Bio8YHadHQzm3rp2RRLMwmMmG3075LzsaPn7YV21zDm1lmpSmyOflKYhH1jMrJEAAhJGv8'
+    __d="$__d"'Gefn4cehWN2SzYjuzA1zyDEEvaVjG6/bNkjMexDD+iLLQpod64ZQVEBSuiCH4/TVoycYERrBIaIYbsMiAO8k8OuroWyi5cvkREw51EsLWL7nN8hf7HrhnDS42gsiuHuMbFguPpByyegRmkMEVYz8Vg82NLqwor+p'
+    __d="$__d"'k6KO3qBeYvMT3YxVu+wQQ6cwvSklKuTlyxuA9RN7Rxvw/vclPKbec7mrP1y+jM/K4kE6fUK7h8IKnUnL9EoEOx3Cr6aux/0t6Dnq0vXclk73kYb8Rc+evN1F2egoZVEOJEPpkVDph59qAqL78IdruGyzSyi8qCIW'
+    __d="$__d"'wwCKZpdwdkeanYTv6AjPWSQq2OUFOEE5YCxltSvoDcRGPVEhs8CZLyTl8RFk130zi9SP5lBeNPgI31jJ7BjQ52d98hq7o1JLNYcuHlcpGhavvaGYiHdKlUZsk6eeT5cgXkHfQ3fi+H5W08BvBvxO4TV4TgYyRNZg'
+    __d="$__d"'5Pbc21R9wS3qnXMK8WJNf6uwgr5VF+3ogPIEnGWqoF1I6oNq6lN8TgpeSeYMX3Ppo+SDshKgANKXUBfQYt7USPV7j/wMiqt+FOt+Q298XkpC8Nll7znGJzboOklG8YtZFSI+l/lx0z4BixnFHXLsUBiYJXrHf55T'
+    __d="$__d"'Fk5QRpbHSesh5RBn+CkH97QiDRp6eDPPwdDu+QnC2YjrAor1IVPyKvDOMi18iAdi/kufp/12AxlcFU5uDBCtN+AUT2tpG4lUZZoRG5Aj0Lz3dyxbKtgYaDmWwxw8JnAozxb4t+8BcJypn1KWLQojEQuL9csWivou'
+    __d="$__d"'oQiScfSJDluzAW8H6zYfTXm6SrDTzCn0IQc+N4Ifx35Qfow51gV9Rx57FfDzd9yuwRjyTKdo9tsav3w05CocY4sU9GXZauoA8Lhyxbps+VvmkUZ7Y/kw93j+USBhw4cm7yKxlDRKaHxFQQGAFphpMnYzHHtAMyGt'
+    __d="$__d"'JDwCvfaBNn17qIj+XQlfA88n5Y+A5cDg0y/D2vgANgwGZ50L0bGXYWlpC3le7E3tNw1UjhnRzo/rTtS6qHeQQe/SmTqt05rpG7dts0KW2BCoZTfJAMinmTu367M5Lc8yeY6cCSadSVwT2rumwGpFbf6lx18JmXAw'
+    __d="$__d"'dcaACztVw7rcHJPZ8OZg3e5Zmy5KvzenqlX60Tp30t5xECcXiwgejAySP7HopnU0zek9B8Npc9u3JlA1DswxUMBVqpMNisAauKo2THLl0FgfWPPU/M1B2Y6Hmwm1lMAKGNdBxQq2AGihkWaUoXAqIi8VZvEYFrx9'
+    __d="$__d"'C/FZnFIXm0z4ulJMBGDwMguWKXQj94B3s1QcxOnMCqkgLwXgXuIhzBBcVqrnclh9UbFNRrJ5idzDOZeZ++Rk8m4J9Xih0Ic/udeE2Rvrsdw3qkoxO4rSs2qC2WU5cf75rxNEP6L6lRAzos/oF8TZ0UqKk34knmUP'
+    __d="$__d"'78mh5V96LvU1c+1Dj4fLZtFjmf5P3npPlR8uqfrY8Tl9auErD6SRvRi2WGTBOmOf4kbgvh2eybmwOvzdnZtMVmIFzSV1xFICV+FGi2GnpgTO6TdnvqQZevyutA8C+FvPAcJH7uglHe+iOos7hsPXF4utIbBaKN2o'
+    __d="$__d"'jnKKPs+dcQAIYyWXwGSkBzvzntkvZU5Qn+SzjS25UzHdN7vqwTt6tHYAo0VFCIzyCTiDEciD1MZCbQ/ZTZx2gf0WUgzp8aQFATNv6BMr3znOwWvSc3U8N3iqtEzkR7z8Z3jo+WFCebRb90qQOA7evz3Ahps/3X/t'
+    __d="$__d"'Nb45StMdIdHYjH0NEPSTv15lujN2wdvH9Mzfc4L46jHXgBMFLstv5TRzawIjJQ52K5YH/67z9aBKPkox9zfKQXZDqohJv2L/Hi1Aq/IOhaZxsJaM1jGEn3koW3mi9YqQPg2mjtLZmRdcNLgbykkJDEOUiAUYKI6E'
+    __d="$__d"'oAIOeCyNEf99JzogN9p8nHTzcQZHqq8uOASZs6jO3SchGp31qoBCc2AJW7EI7gt+gFOeiPIIwjbNcca6ecqjIZMDhTJqfkl6M44y+enjLIIffeWqMHOfAUzEwRbz4Ia1LXIslBArHoKolQEqRiLxIRZx1aQF8LtW'
+    __d="$__d"'xeBU7d3asaZMiT0gFYvCZb3JZWneukE7gJ9yuCKQCf0ynt6WpR2/BNicbjahF92QSOqBx+BdO0KnwC7aipjSoGNlTDmuJk62fMvxRbPYd7cDgCb0MgH0gZ7aqYRabi1V5JdLM2EC7vEL9Iec+Ast04aPw+nLEYQA'
+    __d="$__d"'N6B6VqgpNjRZl/TYXIs6/c3VYAqK5/7ZUiOLg7/G9aJ//HU2D8vSjP3x3qL6qOp+HGn4vwHspE2lMtaM8yMKcsqw7pNZmaC76SnQYWDLMLI0MeEta8YKqqahY4GW+/Bmhh6cwgjf86Rezq8Xicgxe9ahLr1nLLBn'
+    __d="$__d"'5O1x+CpYAkQ/JRTWzYOl95T/MOW/HG7cJYeHco2vsKwoIGAHLcfDAMIyu1zIVaiDPy0CMOQqCiuV09BZr/4To0dMb5JAB1Dks9gci1x+FmnKuiB9zpGwiNRXDVM865PMrz/ee/CQvDEsr78RUnjRiLQBvSO04wZV'
+    __d="$__d"'jeehtLBiZzvKURWWPiHuQEaIFpWrfO8W+E6YhhmHxgvtBbgJFSTxR8pi8mnwyJr5aiKZPtkVDzqQKX3wA7JcUGJtxCgR/0WBged1DmWffPDZRdRr0zXpvtw9/zvpHzm8iuWNwLDLKa/7Vo69IQ6EebnEF1rcjvPw'
+    __d="$__d"'cyK1xTC1vT7UtIubPVfOveUfbDXceD8U1AQ/6H2d+7o+anjLvhsyYWx24vojMEibZfMvR8cjs6EPNbaWMc8T2UzArHwE6tzLEISndnTgiyP0/f/xzsNwOOAX685ut0GEgYUnqx18yGKHygHPb8k4NaOlJexwNGAq'
+    __d="$__d"'/mrdXRkKTKwx0D/5FQFa86UNVb4iVKlogy7pL98w6H51odbruJL1QJvgSQXA5jjyUrChn2d8n45r0dbgbok0oOHtnyUZ8bY3zYqe/hWSQCyBmC40zc9BZR/D4UEK/cx0pyVVDo7uQdA1rfUGiIsyXybFFHJF1XTK'
+    __d="$__d"'8OVfo80qIOTpEXl9XF6np7rzyNkX40x7KaJuJSGYsN3dBRStCBZayf/bFQmUJ8Yhgb98uPVqU5XzP4gXV5Gv0m3BtelXdY+OiRFK8prxiqaDMH3mVKVBB6Jox/30X0WkSjvoKc/ZLvl8cmBiPy8PcZYOyCCxO9D0'
+    __d="$__d"'7kyYYF6x+b1w8JVSqAFohinIKUup4qTsRiFxnSGIq4U36h+p6CNgh4Rc3j5rrYar68trodmk7yHWcnjPpxisuC4psfZEN5kjCwDs0H6ta+fiX2ewus/DltMGe2rDrUjFM5DnpbI1ry3IrLDLBuPYiKqnAe7zIhYn'
+    __d="$__d"'Oi0CanlxY2TNxVmGnpiUdSVPP3yteDI1MeaILqFMqhFWnsUXX0WYcy0ilaZfWLrYYfS7fzrNWSdH4bIheZWvJdJldlPQriWSNTl5enGa9CTV2/U7BsA7uTbnLWKiMYOGjji1BDVafKyQAY8YJwPw1HkPot5Hr8aj'
+    __d="$__d"'kktEA2Xq26n+RtBXWY5VFOTQIOHHAM2BWJ9onpTzl2QMdjR1CcAN+tRuLYdnVhm7FucY4RrNuYI6lHdiDs6joS+qwmFNTceHzNNMF1PSnyFCIRw7btxG008MibMJRatqMYfKBLXFiJYYjAKDkAhZklmfTf0ZE9tC'
+    __d="$__d"'hN5AzNdwzaj5866l62zsvX+aL9AJoeFQ061yqTC6xwn57jkue+IJvAyN+0IsDpC0VguG2dwr4suO3oZ5XES2Vp8O/WdOI7f7Sl8rDuizmdMHPAChdOtHDqLpLtY08AQiyR33FzxGWvpzWm7RUvsS3B0UCOhlLq/l'
+    __d="$__d"'5dhoPeKhWuPe6zKgIlMFWDciIHmIC+4wVHSHTeICVaWCJHiWsu2eb19F1flX+VsLF8UNNSoRh0f0zJM/ngPsy/N3TsqGKoVYqmxjkwPRAnAJRxKwgyvPGmyx0AlLgEJ4MsRlKP7gdURoQqP0fgzgmgiqZM+5xzv4'
+    __d="$__d"'Flnhi4JPQx8Tcs3T8LT6NM/YEI2xKxZTPJmaetDyrWRvsK+GZ6plubzLFahjtdpzoYRFSeWBkcT4cAnNxpdC+1MESWH78pV2I/zYm9NwPLK6aFTtYeXz3I7uomICiG2DqL0lOcCxkpNGftnCrYOmGAB14aooLEwR'
+    __d="$__d"'9MuR5TKryyMksB8YUsWU4t3fbTB3uyofCqUpNNaG2H+0u6sYXiBkcOot4fEAEG9tb5QCSfWqBSOTLlpAMkI+Bz6tvy1OwlNqxUnghnkRe1RniWf8o23P473REOpDI46qpKCRBP4uaki9NGWm0CwBkCDB/2xVxhEy'
+    __d="$__d"'DDYwd3Iyv9hSvIharOxYkZS0WYM0PgrEFt5qaDOx7UyS0QpMYLc7I9wuhsMAzr2B4BewxQbWzqV8bmwkIlIKhaq+5sFaWAz1uUFFvXLIsTEYe7oqqTogKc3B3MJYYtbNe+er52gM8tNosjh27igFOlKc1qe6NOZG'
+    __d="$__d"'xaQVsvx16cweboQac/u4pAYWPc5lFtlmu0jVzBSJtBhdOnV+gVQKk9yW4q0Za4QG2eSqz9RDLqNIekaXjVeEJIl07zqu6VlXZIlp5I6CCuVPIkxhJuSz8C5W+nPK94T/lOc3SMJmd2fzEzFwnG2JdMJEUvby+Qn7'
+    __d="$__d"'/FRwmIf5lMbrRTuLLXRKFfv9nJ2E7UUEmt1k6H5ypQEi2rYlaqd2mc8oaeQ3UzdLiynBuynX5FIKZ58Qm8A6kvRl4i7c+kxqZ3y3kYaIaQxniICoBGUmlBiH/QOQr1R0DaFg3Cj2AyZfUkQaKt6aLBOBT6pNqDYQ'
+    __d="$__d"'tgqmyXI6cHl9xlmQmp7uHsMU/DrR/DVrK+sl2Ir/2Db2a7mLjvtJyblvr5ueUbTalm5ZQ+zdmZCrfFZ6z/iGew5VR6o/jZ6PkeRwvs9mskyIuAiaRmGfLSD7ho+7XmX9lAEfJlyYL1aj1gyIlM3DK0L9eUyl3YT1'
+    __d="$__d"'k4FKImjkXI5d4zemW3xCSo8LHMMHHoAryBD2VQhyuFiHqAhjL74jZkaWoJa270/8CF7JGK9tvdpOG0B8t+w4Mg6H6IVGJprJMZp/uk8wJaGL+E7TeYI48upEWbWgTqRODDd+fyZo+ciQxLhSThyJFVd2cXijMLJS'
+    __d="$__d"'Xqr8bREFeRcBZ2hUWRNTtxWBkqHuR1x/ZZ2iqfDmPejPXKJPXEMmzFvRNsK7RF9NaUaHgnFspJH39bojuO/zBppg8DyDACf+JFMD9SKRrDz9iduCJBslme9kc6NFfsYMHnNcZlRiIAmiavmL1n6e8/wKANMEs4s6'
+    __d="$__d"'zTG3/YLZPw1HzaUfW8a7tsOwZakqXp8nXbXg12JQYnazDjTDfWUAYX5zN5Tmd1+Cr9Tt0QCG/urMjS7iNMk7rbregiI5yK0pHBTbObVy6Ilt6gdqxbluNRKHCKNpVtDJrWtZrLY4MqSwK/Dt3DXaUmAHZlj98fwb'
+    __d="$__d"'jr3+WCQnY/ngVWlbDy/e7mnHr3a5e3HL7BQWVw8L3kOR09UBUgY0RcLdyVcvbQ6+3txTjqvsfsFD5uybxsOO0cREtAwIPm3fMPqSgwhcjIDyfxN6EnRx0a9X5vmE917cjbSVUOUXCtxXk6y1TzxEJ7QZuIFcRg+e'
+    __d="$__d"'Cqi7zEw6cGPvRlFPhqT7e2EktbxQA7CKOjWHNmmHyAHz6bYfDnXHZOJHUlh0ClVsC9z60DsXKA5z65Vu2RWgkSUNjIZN0pNdjD9m/pckXkUhalYBmYWeQr4h0rmip6l1BxEMMKyYsA7m/4Ffxif2nsE/oWVvk8nw'
+    __d="$__d"'HeFzI3IOPiGJTFJzTxE/8DuLcrbZPVaAJ3NZcyhmikgA1flpJw9l1lfzVgIaRGf0889PfiFPk3sCNJ4KWwKkqVlZdQQWeOruE4Nm4jNYtzfJtKDsoempI5+eW7iDo4MCfgh4ra2t9sh728nBQOacUv2Q9HNC3W41'
+    __d="$__d"'W/d3UdyWE0AOAZHVsiWkqDe+sptcI/JghgWoX/l9U+AjP7xnkuq0Tht1waIrBPGBUfAWUGyyixjtVP1nzTzcbkofrTKKpY66jm0/+QfscoIdrKnU3KMobNUR1qUEzAIpca67seIBZosogbHwbCQdli8GjcaeHysf'
+    __d="$__d"'ukK+Lg4Tk4KyrZpKL1cDCX/4OCSdtpdb88b4yJAGFTFynEiF1nksUzq3g296svz9Zb/UW/V60nZ1C0Aqxxl0CgEZuNc/jKPkl72NXfo+yNbQmel5KNwYvC2EtbavDJ4KEZdkKZlOmwCLfMCa4bs5n6OuuV873SLM'
+    __d="$__d"'nesf9GLsEiIUv14C8Ynrocj0KZfzoTssyjiRzckwGHhMBhkQfrnXWv+fPFLzuRoTSAyC9v7+BPHPr+lMfjB5CfBKoHlx/RfaR42YQxPgDCo90nHyvo5aeRcwAMwfkLXYw4zKz1w0KZaCNBJd3HLd9NRecdwrRih0'
+    __d="$__d"'XTWPPnZTQfm8iNsodRgLcxg7+pXmbOcELZyoOel/qR4NXQ5q398gJNrus75p4y/CQpn/VELNzSBje78Wt6S+hvlyJEd7rM8VdyRNhM1btDa6hu52fylr3+6XV9XvMm7LIVfbM/4wY3RKVF2KAKqooqepRTM/KU8e'
+    __d="$__d"'dVIMq6ACWGsI42Bdqz+qfd3VYkpqJFjblhJUmwgG1D8Bo79ZqqfoMwCXolnBe4PkWvW296FRD5eWjQWuuPmvwChonw38oGdQxOBpyAs70C1TRhkJx7wBHPu+ZzCQfr2W8TR5M0yx6fpdeogMLgXEXFNy8i+moqAP'
+    __d="$__d"'VRHaZbYTf9x1N46j1UkPm+9TiAGtIJKxWJeOpz9DYkS3fZlWuSkeo5s3VuwLKecI/PtxTbL0Vnvva2Je3IUhH/OYHgfPDxciWIN6Y74gP9JQYfbJEWxBhi35ia7o/w6gdJVtRFCGfCs/NG+rXv1oez4+DUL2U0Gf'
+    __d="$__d"'zbS75N5Io3Brj/+VG1pkukpq/MFs6U7A3lYbU8Mbc6zhGcYt+2SMNG3ILvVFxHX1SB1sEb39mK08IBypUZCJe5Z85YTL1hVzy8hUk3nvQBw8cA+fpAN4kU4Xh7BKx1CYF050FL5/2ouX/GZ1/VkG+Uk8iMQHH29q'
+    __d="$__d"'3DBfhy6gw7P61TZAsP9Aq7hUm/IUPPEdlZ/wZ6kLPep1MN7WqIbKoQCpRcZMN2xs9q8XLM8T4sock518IUF95/CUaMmVagZMwlvOmZvWuRLbDeuAfvT+NEc92S3LAI/vhaeVGmf9m4UoSrhjJmNTFsP/I0RA47lG'
+    __d="$__d"'5Yld86IuiEIJL318vdAPimCD45Tsj6ly1PN+mamAV23Qmv3XzNv/ccx+0Si8hKy2BgmiIfYXebThDFW7ZdBHP0EfsKqqDszZeNgMaCSo71D+2cOzcxan++misgDMlVySd30OkHSXRUPl4yCs/rk1UvqocL/QHqQL'
+    __d="$__d"'TXB9NuGsTLV8mi+62xA1+HjQXGveiShpiE8e7EiISbfb4Xg8/GbDSynxlk3zRZtg01NqyK+EKQQWLvHNdl/LBkUGCVP07ehkS9UoM9sDq6N8jhwwdKALkxp4vpV5uctmmur+TZaCeTtAEebbQ3gsA6HprO0NAnOW'
+    __d="$__d"'pEjIAY6+TRgYiB/yQ1SouJjK+qXjsyWoJn9ZqUFWZkRD6LziqYpVnizODVz1eDVDbLtMmmtYOtHcIAtFhdf2QAHBSNzJGqUzik2ptsbX1cGoHkO2oO1MwZD9CnmnW3t9io/Nx65t5vE7caaC92uRzrREKwQiYwih'
+    __d="$__d"'uaESE+R+J5oMRaNztq7zJzjyuqDb49Bltu2KNxGenavfMNwj+6aX9/04phbFHyDkHyxbeaHbVjZ2SElzw1p/o4AF1cFjNFbuDX21MnmH+1+jTgu3j1R4AMHNirQQAwIU2qbnHAgy8s2R0FXz8M0dQpxFQzkYXNm6'
+    __d="$__d"'bBqwVXq1Z3eG2UctiCpRYDSRyhmoFjLk3nZJz0szQjooe5P2SMq6EyYp82byuHNVkNMqemZEYQ05SpB5lyTFcjyFhIya5+jRqo6kzDQfvwg3lJywirUAc55ZXUbH25Cm7WfgVQYFrUks4EDP+xgeY016DlwYiija'
+    __d="$__d"'PD+TpOQbmhp/M0qKj74Tko4xMiLAfIYwcF9uwSTP92GWto+KunFPiSkf3X2lYu0tr5xgfr5e8OxNO4/6ffNMr1NeHzRpbvGW55Ik1FDquV0xqDnf9kfID3V54fJjaxEA4dOYUI2+psepJSzvvJmJ075of7LG1Dxb'
+    __d="$__d"'LgCZMb0mm92ZbMNjCcZtUKlxq6rkOVfUArisgnQF5I65WBU0maM3IxRXAKsCT2M1o9UghiiQ0v4dKldLHXqmlBendeWp4ObAlh803ogs34/yS+KUDkTgF36IAqML/MzW7bKv36G/iTE1znN+kTE42PmW6120EsML'
+    __d="$__d"'vPz/AIEhFL/mXAHHWjDQwbXS9o17Jjm2Ih6D91YQr1O1kaIJEENPBacbB7yj5eBfroXQ/y/jcwZvjKVB49hdf7zxa95eu1nHeNt9ZcxrUW4O90+kVJlDUyC2BizQv2PNkvbYE61R9/ZQ38oNYqwKZcZVeDTeYPuH'
+    __d="$__d"'jKMbCWyhFiqa7CVIFYWhq7n8dsE8fCW+LzUJLP8k2N03eI2Yj3oWsjYhxkO4N1NFZO/BGBxjd4hpUsztbxlccGpldzFbvk4IAwWnRu6iln9c+ynjN2FFV/ehkyyeC+n+vFby/dl5mYkOVUl4tnxPIqEh1ahJeza3'
+    __d="$__d"'3Dqjadov+vQ5pWfa7JDp8Sv2TJcfbqzrKLbCJzLLcuXUFXgeJ1klGDC/6+GwOeZ1uuwg8gMvj5QZQ2j1h8zNB7xwkDvjgm22AEwJt62AbHMm/8x15VEiqNZDImoBcGB7UPZlKveyTyJ0ml3fnzPp8f3by8YVslm5'
+    __d="$__d"'ky699GHK6WUKD7Gpsp7B+P1Cpq0dHLfTpELskzZjvIkIQbzXktQzgNtO9ECTbtyGMds2Cnyi+UDSy85/pfsGfc+pWVoB1G/189wxeSfuVC3K9HyLwyAqeyNjfCUqDG+TOZSBR1j+SC5RtAsneH5ep3vz3H8Dl7mb'
+    __d="$__d"'J7+8mNCWPJeOU5OfUB62d26sELW28tDIM6KjB9Y78DOvIpKCwHAhztqxMmcG4JiBeQBo5POAtJ4obb0TjFhB+A7gu4m/2LUFd6rLnLHhfrGQoLebh3ZPKYvxMsfflSeYaBf9Q/KtInBZsFG+PcP3Y0MS48kD8A2f'
+    __d="$__d"'5ShmS/2riQvtK4yIRyS+bCpvgQs0xLpFfYnoKXUnufjnbMK68lg/EjRKKAiZzx0bm0SnPPnaQmxWRgfxaMeSaCP0lxxLgnPv1H0xXteom3a7WsXh9WyhniPYyVCC7Itr0nnQuelwATdHxjFVrW9JZ+AGbTLeZPvO'
+    __d="$__d"'OuZ5FgdaoLZByUP+LqfBmGemF8ScQVIAtQvxzw2/C7utJKKWHMlL/I0b4tWlinXIavl2cg65H4G7xAjBOyShp5HIOXAhULMNw+WXdgUXbrf6K+ESnd37exPgvrieqkyxKfQwwnqxccyL0HwhgKDm1cVOlXfrbF0a'
+    __d="$__d"'lLSDSgpkUBPMnutptJA4bVv1FdBvjR37o+m4NdM1iMccCgslZ00xK+SpH2V+D72BZ72ft0Ti24Tim9Uquk7Rx8Ywxok/yx/2JHBNHjQqSROiRx0L+UoFzGEDenkozgpvgMTXdVLTSLyqYRelUSNDw2DAw3y3zL+k'
+    __d="$__d"'LuW/wAE1P1X+FzhcLY+LR3W3xGQ+IAdnfukuuc96072Bii5UYhZU6El+6+b6FoLX3XMXsSz8umuf38BPUIkWbCzT7DXC34GdkTcuw0/gRP/NvcnbVEC/6x0CDvpYu1ph/HLYSryHpAZAM4OucwRzJIiU/f40gHLL'
+    __d="$__d"'2hEfjXvyez2k8n5DtOx19lDRKw+Txa/66WVVktA6BAvagS26E1ZdbK8AwsbLUFbZaTBlKvypfXOPl2ib9RbsxtuA3WOrfKWKEaSK1IFgegMZiQCsSbZqtHHaMpGrj2l0gwhxApA5ZeX6sEFCPzbrHWnKORd2lYKN'
+    __d="$__d"'OFMOJwEvxIAmdUFn/EtwqU5br/NPvtxdBYjEdH9ZLPLoQNFTFUZqeVydJ+fixFfG3Eiekz6tLmhrysGkN3pL4s6WJ07rV7fY0cTqHlt/58gLbo3QBxEQMeUUndz3O4t4Do5Umt2ELjPh68E55hoZ4edMNeXq1dXc'
+    __d="$__d"'Yq59QO5UOIap/6VO3+jMPD2iy/rZSN3qqPGJkuWN0VQiCDhSgPDJWl9ho3vwzveEwGMPULA/ObwKUGciQMT1EinuQMx4kIDFIPhEFD3hf1JG2lTuk7stTZI4eWCyJnPFCqTL/BgolYDNvuz85EfZAR4umh+KGBrO'
+    __d="$__d"'w6X5hFqyUaxKqgRt2AQUJcfRfKMwRETjaGi7vl5SFejDoB+CoOQ3d9KqTufnaKsViVxr1l4Qt7PLtzfFWZQGK5fwcXjJ8GQ4/19p/0TR3LOakzeXF+mwiOdjBL4iip1J1NfAOu9HQmlxHCX1Pw8CEZxpTF811AqM'
+    __d="$__d"'Ld/iAbXdbeLEOKrQMz/X8dLqN4OHyk7tzszDMRrKdPdNi1oxZkEpPwH+uKK2pAG/Uhsy0MaMnBTp62aEIYCxuQ2ENBq4kVi8ktSukzv8xLCTDqtRyK9xvOTjMXFT8p8UsDuWkt+2o1giNKGvg6XoX2bZWNNQ4Hmg'
+    __d="$__d"'7+owkc9gYQzH2QGB8RFTUQ0CmSquu/gti4sBXsd3zlvfaOat1RIIC9xxpr2164TRpJLIOnG6fr3K/aoyneDOYx4hBbgz36qgdwKeQ57lvGOLtkMsa82OA7p9SLdzLs13faYizK0A4u51IoyRSdkLI4VNpaQ+lSAX'
+    __d="$__d"'d9QjYr18dhA3C08GMCfgfcoUV2GjruAMZfQCn4n6CBx4tsOK9xJrfLjfG9Mdl3f9Q+OqvSk6KHAKZFl7FbhUzkC6tpeV2OcSa3q2GCunD7c3SamfzM+N21vbuIlESUErZxL7rNDuQJZEDHY9WYIhJBGObqSMGrRt'
+    __d="$__d"'r6ynjN9Ki4+dsxVBdOYvOzEMrzaRoOZO1yI62MU/4ljKOhapl/n/MhKi6U//bqZybtbNAWqb+fS1hwZbJvGPBj1dbOw8Pa0hz7tYidOx8asQxD6lnQZMy7HlD6EJsZWic3hqPsfUh0PRev/hnfaw14DEMfcQ13g/'
+    __d="$__d"'8uwSF1AK1bBSlx5LzsDOfyQI7icD66pGl37sys/1jLAp+z2bSLKz5Mf9Mab/LxuHMCxDvabo0x8v+DbkAiXR66T8BAa9OiKq0FFXmfmeCtbL5BHutumjt8CASkyM+Dsl8bh0dAgAFEvXhXFuX6aK9ur9FlsRQRVZ'
+    __d="$__d"'ff/6kPJ9QHPqxdQPA/6+bIiyBnLIJDs2pFrawuYEtYrXvoLEEElBGvxxVknwNtFwHPk+vodc9SYdOYjsbg0nLJFs30OWr9hhVkdex6gAYFyhUyCba0E66uC2bt2BwbCT5LYdzAvX4Q++FGMe7KossQOvC1WvFTmA'
+    __d="$__d"'b30nXsrCCI+Jacbe43mdRRNDp+2kBHErV+cVt0nYny/v5poLyJWBS1bCzWPVFqHDsNj+Qi4DxpOO9pgcCDu5ii/lTrcJdK35wo2M3WK+UtdKgoEuTdLfQt70nPVo5K3d1J4zpXMnHYTL8GDG6IhR8fV5ahkvpB8h'
+    __d="$__d"'58rLcM6Nh5aGhcnjj/xZnJYOKULtPs/4sM6aGdaSCSrpxuA4lrRqk7ntdGSbaFfapZWF490tZZLGGH7+xf+i39q2k8zCsji+NssJ99DprS6sWhKvNjXWTwLfF//SutQgdysGnKrYtATr2dEdE93Ye8uNo8wA71XO'
+    __d="$__d"'5V/EaGLSt2TxaKLoP7fytASrV7BSN1RdS3JiCHt8HzRkVKuMLHO1Anx/y9eXssCvV0VtOMta40uc4NeNRVX3eLhQSV+UdTl8vxN7wVyT30keOSOT/KRVOC1jwbbbW0I+lxAVCRDkilNtdyngfQmRQc7EClIG578a'
+    __d="$__d"'wDo61Xf1/x7D7P1AQeSBmpjFD5YH8cBC/HrBds/PIW6JyKiyszYmCx57CslQ0hQewAyaJh6vAYPQiJm4JTcd2SaZPiig+MaXIYzsNupH3V/kZCzMo46GISpWWN0DoSQ0jhyfqQV1xTEAmPGU1lvsjpqmz5jGMeCp'
+    __d="$__d"'aKipyBXPRoatUoGl2jawctroyjydpYu2jnPHkvOnbCMWaSiPCEhnXiw0K/29452V7ZB2B+8R9QrMCZgOj3GRW0zykgdv/jj9q7qPDm00zvlJzu9dND/yEB5OajpN0neTX3lsGFPgRfDQ0rUWNyubKbVTJxgVyr8N'
+    __d="$__d"'7XTJni6D5DnbuCJVTYSL5G4gHIxHESS0sHWFK0J7jJNFB2mta7UVxnBnUUtRgWVfm3X14UhfPyliYQ5d4xaqag8PvhIYKpblfunYGvRylIvmg8oMmOvFveuFb1/LCX/yXZBL1XMgAsi1qwi+aF044hbe1UustmL2'
+    __d="$__d"'/tcUF27wv9q0au/Dk5yj1UvGSs2q9a8UroLsJmqizNjjmXbKbrtdpq3bsyfhOQxm7y6LVnIE7dmbLNOCLR7lONPksPxuds514G+vXgPte9MXi94oeW1lOO3bwTOvyQUd/6g/REbV3Jg+vzKpSB6SMvbJVMWV2X0T'
+    __d="$__d"'0Q2vPncCoxO6g9sNfZZQ/53INqfVNQoMQejgm/wThMMm0lhY8zNGGX9mLcP7iGfWbPaDMmo6/SbbKiKRQjLUikdY9+a0KnLznu+mRIXnCjAPwbTGXShOq72UA+Xwq2a59+64J5pY/rQ+43SYi2R6F0d0GbtrpQje'
+    __d="$__d"'i2XgWEgwCpuhWUZZi2QOJoxcEDYoomAtYJfxvm4zTsv3syrE75W+39CKQR5HIirBNPqaUNYtlEL1dKwQ2lSJjCxavgBPugKbxzI4iCAwy9v2bd9EdJF64oiMme2yLJ1Ha9xX2w1cCwlnUjquFVjxQ+zDwv5XwoMs'
+    __d="$__d"'75msspUoOYZLGlMd8MaLML7ek4qjhyoAl7Mzsi12VIHJmGY9GpKqlul6Z2QgBpEo83Ra/dKt4dbUyW90vY87+URmuIhcC4P6icExXqarSBir5vwGb52ic4oEUS3sTF5JfeKuIloC04K1JGC7kGH8UOmbIrKYR5V/'
+    __d="$__d"'OBAfHIITuaUJnkOJVigI6BvZ74BicZ72BP9uyCMuXVgh7+9c9T3du/l06P7zAHsnXbTTb2UeN6J140vxXPPxMglPVY0G51NR7emEkgnAo40lc5wzpHcQriyJqxsEo1N4NeUnLJcYtMaOGHlLoBjHRskLlTjgV638'
+    __d="$__d"'+zsVcRu7TXrTrtrm7twJoZyvDlFcRPW8wbojPXfm7ilnuAU/HadEFlVppa/nL7hJmJZKTB8cDi5XfTWV6uccJS/YEPtj7JPWWgfYzV02a+XIe+WtSwhOPubXqvfhaAh1yqf+0pzar1l75ZgO8t5UX/KTj3vpQ591'
+    __d="$__d"'SqSTWNSEnfqT2gCUy8OvT7Te2rTNWUS1JgZZBZFsg9hDW6I58ajmiSZVSU4jXHo2gKWJRrkKcqs+JcEgNIYIZpkXOXmv9OmMcG/Ah97C2lSMdgMcs2jlgWp3IYfI4PeJN8/wUDTPx7eUXufKDCfCOWPzQRRCNy/9'
+    __d="$__d"'deOuX6pHH9veyMNP7T9BqOUQ9G598kpKv1EIBcIUZIjR9pyLMk1Vh7CJ74spPEI/xuqVeDq5HbU0XUlTrMRai5w4rv28t0wbxQWY+0g8fKXr6kgQl+SD4MBO+B5oum/AswiNDrkWSsxZQv3NWSAT3vX5zUErsO4J'
+    __d="$__d"'zjDkHzCYwMx3LNwuVdeDfkFT8uZ53J6TAK9OMvOcbxl3lX2zIALa5Z8qmE+R+Y985wDGAtynIN/sDiqrP5V7yfDISYsdTGDvc/SXdOSCCZ33MNjlCV9wuSo4HLKaPrhVKK1+ni2LkfKsSUEIhqXxqtDal845Hbm1'
+    __d="$__d"'sx0GoMVk3fLLAmSce4x6XXKRJb6M9UaPOJGvSJJkJuZIyyiD19Ah20Pc7q24yXt0xIxcmunrGdsMB8iO/Z/XnF81JrwIr46ITALDEe8HeZDNHi2MvVFyF55VFZ22S8UCE7Bs/1lt8nO8vc9gXsBT4Wqg8nL8UeLw'
+    __d="$__d"'ms7fre2jVJH0ly75Q2GcDfMbe9y6b5+x7F5d4+A45XKWJ5nSEmmmHy05msxK/sdxgSpqJhN+x+DURwz2HxuqyCKFUSDGr2vrIuRj8o09sLdfbgZHdOErZYOZ+Swe2/0NBxFsLRA9JKa0mSboARHOrJgXK0jHtSQM'
+    __d="$__d"'5WNnI6cUMUdoBRNt2DkE7EQgXDSejONhrTfsF34tektTKunyh0Obc0/b/CAMsbm0yMUIxRmlRNZMzTCJMsyxbjGlHI0t9zYEM/Wgw+XSL/7nBm4KWFy9CCCTVgdrEhs6jebCpjJjcd7AJoGCbODPaDMNfV7S4spN'
+    __d="$__d"'ONAiFHxVLmerIlUfAtOvGwaPfVs4nMGGVufYuc6cz0h09MXjyYmsN9uzCOkAPiZb6OpRQAxYcTrslGaEaYzjCFAoAM5G+yA//W6AZN6BVb3I7q0OZF5QtluS5q4D5L7KJUs9pKfUOhrrL3GsOt5wKZtGnBqDyIZd'
+    __d="$__d"'QsW0RZC0JpXEVRsOfIvw4uh72j5Z9M79YjcxT5WA0EKSMlT0IJi3760WDh04oc0FwJXKsHDt9awA5kD9RIDib8pBqOHBHzI8/jbiSI/G3iwdJRu63569sV8l2ATRoCBI8XxdmVOpDXyPnRQjLdGMMcrbguDmgITO'
+    __d="$__d"'vtx4/iaVjN/kL+WIq6YxgungH4Ua2wklUpXw3PQF1p6R+y/gvmntZrzAjql348yOIJ5Zl8mfhz2oEbA9fOBooA+LyXGZHaWn2Rf9jEU/8EaiuX0nLZIyLa9av1Ud7QxrgWL/q4cH69oqO96qsXB1W9ityO/4qzdq'
+    __d="$__d"'LEvIZ9n1w6kjYtFuyuefb7PCqHlv9V1lv8pEjv5G9qtHMC+XSOyEbMF7Bhow72ntccdUSud8yCZSH0LJYg0S342YQ/2iO9Sug0kieKoloSyV717s7uz9qhH/VdmWJkR2uUgUm0/nU3tKcw4NNe69J4iSF3YQ06XQ'
+    __d="$__d"'ZHlweE2zioCUnNu4xIRodYhD7u11R18K/sns499Xm2dCT2OTJz68XWFaW5x+v5lb8VYjDXg0T3e95J/e0ckO7xm4LVoESp0pfLAXonOO9Iq1GMTzgRyAp9tjDTq+1EjRew6gbyE6AlPnmCxazNHAe4akpxBFKVdh'
+    __d="$__d"'tOFBrDoJf/jI0U/0+JDdYZwrT+VfmQLZsN/Sdsrl/OpVE9bczmSYuZZuiqR6hS2CwAx10eDXJgfBnTI/pylmXbLKKBZoRTZ+u1YeNXf5jhORJYxwaG3MUUr8/R6Rs+p5JBMNv1NWatdw2RdCCMSII3WUsaUUzNsk'
+    __d="$__d"'NcaFJA7E2FSlc+fS8PWA+Q2Ljh8CL/PI9WSg3z30vqvCOIjBoxXVHSfT7kFhzaSBzqv4eO+GI2RQ8A2cXQMG/Jywm2hunCKsUOEyTIZd21dvfo5Dvq2VTzwu2wM/0NOi+aPN3m7vtPTFOFWS8nN+qCbRuaGlhZqU'
+    __d="$__d"'gn3EYfpbD082n7DZqtYK5UFUQ7U+sFMPMC9HK6MTIsIa00hlWvHwVjC8JmHvzNP+z41wYbtMgdc87FiiNCEDjFRxAzrHIFukLgzVJdnHYIr+ncn36uOHdcn3h6+p3EglNftX2k60zNeiqmNdlrLuQtHx+AlvXxyB'
+    __d="$__d"'WMsSp5bq/iLQVmvTbfeWiIL88QQcoKLbD5kXXpPSb5cYlMAtbTa8X/AYkeLopkO2To7xYhm4u4NUSfDtJkAFgkP2sLpocepxIRcGai1+2z4FTjqikEK7Glfp0Oijb84jOOGcJAfKd4VRCSJ5N0seqorB77lFnPWm'
+    __d="$__d"'9jG2gWdsQFRtu31HTsO+o5Am5wxyUIF1eC0MCAYOivkH5hSwdrcO98mfCfC7mAcXY4tZjWR9zXIdzoXbKHe2KlQLhx85j8/u8JUYL/hVfj33jDA8Z3lowdrQg2W9zm/eu5N3xsCX1TgTFgItKRmXPn6MoHCweTaZ'
+    __d="$__d"'T22RyEDzo7zhk3fMFr8xvxubG5v2wluuVovVc2V6wI91CCg4xrsaZDJPAdEbgh8g+Ir3j5NzP06AabTf2DJ5Sba8KlS9tfAdPK/j1TTBjd1b5Tdpgxkzk05U6TyMbb0rHJ1Ay/7M8w8/IdbVnuIOkjK4MWa72Bo1'
+    __d="$__d"'0KzyV3k067nADVphEVzudtFd7QRblM/sHTf1atGWfSUkWu78/5+T4E+KhF5grwRjZbmiP0fnScRpe8y2FaMVGurd6OdjLd6DxZuqzkUlrmWau2xfUmqQG3ES8TxobhPboisw2CrsfiQ76FxQu68OlDRA6fBEktj+'
+    __d="$__d"'In7+plyiry02GIi8nhUS9tPUdudsGzUJ5zaLalahGFiOqgl7G2XFsJELSSD+EMHV0Lt8NeuX/rJb6Q6XBznC5DmnNc8E6Fnc7Oty/jDHtU8uGjlxF+WQ7ohJxeBuLqMW2zeD52VljvOgaWQzTzCKOFYxvSaJ8bh1'
+    __d="$__d"'XjRkm2iaYVCp7ybh+amWiop2dG4zYvt4Y67fs7SzUYryCs8jygyFdcenlEhXJafPIK2b0+mQmpMKJ1OO+81pB+evP74e5qzdj/9Nayojv3yVi2aZHd11zXHcyP4UEX/YgnposxPVCHpj/zpIUbc1G4esyUAyW6YH'
+    __d="$__d"'DX41anXoNTKus7FzLm7WwmXUpVsMZAV7+ZA7jDDQS/JyDnOM7zwe+PzBBABg4egpiv8UkDHErSYRCzgBitsTe9DtxVY3xQ/0ibWMm3tkTvQP4rvogNnFuvBy4Wlsa0HqVWrfmQG87w5WPX4dfN/RLJd4TM/Fre4g'
+    __d="$__d"'WipYO2nUzuEHY2DRFgjmvnVmPRstTE8N+GKtj5TgoDbLr27yFrcg+OqV0oO1dGq8m7ju8cRYcuuUj3updRBUnKZ7K/Sux1vjce3K6PoTITvkPgRIBN1Br2YfwKQ2e+QMBST6ZCtqbjn1mKd/h7fNgNsavZn5HGvh'
+    __d="$__d"'qVJ1D7NBvhYAd9ZOltAE0xZT0dvQMNmbnYzAteeIIGgewefO3e/zd4vjnceA3AE0WYesK8DHY4wGAEyvHKbCh5prMzXdnf2d2iUQk4ct5ezWjbA0bwXgRFalxHGmJR5Ws+WzdTY70Ve0ik4XOedRs/L+gug7KpWD'
+    __d="$__d"'ZfB/9uHbbQefbMf2KY8a0o6+l0gxK6YFDX5q3XFaGdajdGimoi4rcQjmyLgIVPfaDnb8HLmyZ+kFZYosJa5FBJnJZTdezJ+xyZaUhH8ow3AwDR0y6mIdp0LhAKY0D9ge2nFokY631T550kfcUO3KrXUSqzK6qXaa'
+    __d="$__d"'cIhoRWrBN+hXKkY+GauYfzCS+XrRz3/x1ZFoqEa9Q/yvvYeBoYsb+D3XjEkT2tVeuaMdTqiejw/lD+YK54AspOl9zPlRUVOsGv7hwScSFlc8zsvzjh21pN+AvMEbeB6pU+iC+wUPaYDzuWKyhvbUJFLpG3TaUcQY'
+    __d="$__d"'sDWD1VUuA6MIxM2Yj8fVPoW9mxJjgLrdb5KGvG3hQ//hYyoN4prftgGbDUqFqlfW1ar6t8WbPjkztjO4+paOMU/id2micCgjKoha5yydgb0UVN1P30B7Hxc6twx3VHXUT9YeCMfRVmKkZH/oS3/rK3MN05i1INMl'
+    __d="$__d"'0GcDdrTMi7Smd0hhgT/toRCzz39JBphCdzIs06DkoMaYGV7bEzEy6KK+OML4Dy5ZQDIBbkoMP7YBxB94FYzqoLGspd5hl2pbGjOdTYBnPmC4SMX8gQKyYXzK3wgl8sqtallFHVN6kF0J70MXIlnsMoJK9TwiU1o4'
+    __d="$__d"'9325icobuSwsiL7bdEhVn6qm1HlY7F3xKKbr7Syuq4WRevt3oDnvphlNLlisA+TKN2lHQs9VJgtMTc5WgSoDkeDUjYhg4gmyknJs4AnI+DWzDk+HBqEro+bJNgF5OGA/lC+/aquJOspl7+0UxNmy70TUjPALw9Zx'
+    __d="$__d"'tRuPcjWizAMACjnlG8a2eHDOYkhkkFn9DI+VdFwOEcsq+vwDYZgqI7Mw4v9sI07OwiJNHhbkpv+zM3NhTY6LuGPJKGnQjr+uhtS0c381XFjBbvMQGOQfhyUsm+pjUwsEcK+eIsqvIDoBqtaVYocbK0/F04cCGtV8'
+    __d="$__d"'X/Bc1YfyC/vZwlA9Iy/h6ASSZOKt4MQZQV3/sIdjLdbyg+sMsWa2x9aEqPoXsBnyeg0gejPaiWqPgnKHPZoyucZ20OeT88AgHs0HuVs18dyTucRM0wWkijByau1Dux+wChrn0hTk0RCa3njUxWW5ACUPcxNEi3NT'
+    __d="$__d"'ckagvieRjxqd1EaCQhWQtoTY+yy3hwvfIrHf4iCU04dEzKoYvkFuH3b2TqdUgdbSjUfS4rUwfvLHzz6bKWBWRf2EfE68gWllV07XMizKicQmiLeJAE8L3ntetwYHF1kdO+KtampkWhJr9hDg7mKXm4o4s5sj+L4K'
+    __d="$__d"'jSNIdjizDhXtvngE3rafhiqr3KWFRRRntJbtckXVIQkq3Ch2Hw5evSq9b7T/fJqde0G7HTnHfb4U5FXoXzoEM+4QZ1qp1S64EE6P7sjT37OxH2ofLvSyrUBtVEtrWnZdtY5gEcyJuk1iroVws9xIisOef/JmZMIr'
+    __d="$__d"'ln/17L7hx7hyjeQW8YEgsWzd1I7PqfW4LUJPUgwyoKEGAlj6v6bsErRErDKCsWeCkeHKo5DAH6rHvanUGKt26aeU/4CrtTONwTvcI5QCgOKrJDt/w6blVZRozzy11vl3ITv0hbyRTlF28zE3qRBvHkT16MIRDAxw'
+    __d="$__d"'19hWzZ2VKp5JX5KF9u1Ci37kHOaI1Qls3CQkq/4ULlZrr8alurDFpkxwPmXsKvuTknvVqU0oxJiumUoMyVlRdLfaywbqLLmHWrENP8MTRBwVoGXxjYKCMhsfgUiREL3CNite421bq7eN2ZbYiZ4PLZvEevr7gHVg'
+    __d="$__d"'E8yctQaTUHLT3gFkBhZMHMIVelmj9vLJvQjJXKLlXrwWsTkJTjwQ8Ox+GhgfUuqczW4ozyBK6Y/gpia71AK42JVNpB9jzja7pCYueDEg0Just5qFFD8i/h0BFRIfNw83fbzS4GENa4H2NX1oyGE995xr6MYbaYOm'
+    __d="$__d"'LfO84W1XTJDCZMxdyz086h3Tyqxx/rncsB1z2HBljILwztFSEaHqqCReLjTGTfeio94MtGM0ZokiJHg/ZzIvHrEeO+MKPiYnCy3gTVVNVomCpmcOSdEdXGMY6wwjI54uxJMwX+6YU0SGHCG0zIu0GjNlLJHBdD9C'
+    __d="$__d"'QU+fql1HTDeG3s3ONc0qm1VD3UJ5pWi4Djsm8aW0QPlPq7lp2h/RgTZymGaDmWzXce05/Vn/3zmfedjVqtdxyrqMKQ7WNRR8Avli+Luqw+lX6BC9369hF8MadKbirIP0h+ihwUwosawc6QMzKGBSnxS6BKF4pv1o'
+    __d="$__d"'meiTQyYbxkCa3EB7IYx0LKG41m91+1v0cTjFADyCRq8XNm6emyzJPDhBxrPURlc/MfxZqcFQe58uxze+mz1Sowoqw6zG8o2qrWxmH6q1augRsa3n+Vbv6nyWyUieh4nX0tkQOCLUeabbxdO0b45aACCjfR5C2dF7'
+    __d="$__d"'TxO/JPLBpJLZJAOk2KChhi0mjT/NQIgmVhyT8BtBN0vVttKvnrwx3CNT225Ldf3lAFUm9mZH1JC3VGHITJsUK6zhJIGzSk+5JbGiqCcek6m+ED6sHc/RfKILsnW7S6ny6N2KreklckOL8LSCPQinob9NT2cw1LDG'
+    __d="$__d"'s4P4IScK/H6KnS2kGXqopFcfwZWtbm33XuZxjyBI3M1a2aJLvyPJavntHYI0nYZu+1sT6X78Wgqr/tGUW9MQEWWG5ojUTOBAFflCDTKyb4vbX6qNwbz7sYUKDti9quc7+AQqBnZ0dHepG8w/ZueVgnR6KFa2+OCq'
+    __d="$__d"'099NQGQhKO4zksP765Ap9vERDIjNXJ1VPCdm93bZqof1dxw/lv4cSdPZW1sYDuDhXHtmgGRjmyqFIQytBw8bl5OpRvjoGLF2uYBMV6mdlv2B95yshB3DKLn16yLLl3NXD8+IG6O3PIq1fJoYXeQjkpP+TJNHz2LU'
+    __d="$__d"'JOkZB52Vk+8UI3RAoFAsGlrJgY7c1kbcKaCgtcuXa8ZyS72KVD4A0JygOAEA3m07rx+ioSqrLrykFnyMKvYGbjpPuS4oqPH4F8D/7BNOtmo9VVPsp5aJFnwFZO5Kra/xVE2li4UYH7VuuiznKLIDqgkqj8bm40dA'
+    __d="$__d"'0g1bcizUwYxaP10Xiffd8RdfI8k4nU3kwi59dpMeqiEtEEN3fdNkNtoA0Byb0+cuYwqpdhokjdQ1H0aatRCaRVXjYDDXlwaAi3gBnsdRkQBsiK/Erg7pli/c4tlEP9dqtAWL9gnPBResyn+vTSGf8whirpFVE2TQ'
+    __d="$__d"'EsbXEFW/MRDfLpxifzs0yn/AepjEDFmTXaKW4Re17FeauyUINIddwA4ysdGcZYqZKAd6Hpp6O6kRpZZShDVV6zv10t359OirBinmAc8cPHplPaWENGGvwjDh38Qmm6HAodAXiaaqPYzw2l8ZYAuSXZtJDjGWyiDj'
+    __d="$__d"'OO4buk9gTeDEe23rPnshS1e9UKBbnT2Xjiq9LC5jClK96IDtYJfWIoSbJn5Ssi/mZxchSetag4LJJsKcv34zAjLIUlp71wL3KqFJwy4Aj0R1TeAA/bMz+fAa71aCXCjmuIZrAzhkZ/bn8/kMIjLZc+tVwkYihVtW'
+    __d="$__d"'3GKHQr58lulJt0WX1Eq796fl4RZes1vWGG/UGWsGvKTAwXeqjiP3RZmyKIRFO6NHMfD8z3EQKpDwpig6YyZDVGmA57i6je2AYwdOBGjVCva1IKew2e/vxOd/FMTs+UuKvPTGd+5ycJKjDCjYaOEqiFfcB9j457Ol'
+    __d="$__d"'nEDC/xGzuQJvUqEze78qxrgUAByRSfZdFb2FYe/PpQHIwbp5UHdkdTwnCgbCAagekNeoy/91Q5U+nQVlNwPn8GhbEL2tUwG87IHXDITCTD4zq+WGWle9qru3l6TR2uN5v5s/H7tg4p4D4jdN5zKEEdxxLivJ4M5u'
+    __d="$__d"'XfHF8podJAIXoGrmdKVMpNQk/RNm+MkC3ElSLe+BG9ZlfSE/XPKmHIZAyxRxdoGmr5tVIjeSJUPm5fa8ni+CdURfvHWC9sb8c3wQQgZiG5w/ssCbqvNqjkns0WZD0kmbS+DtiK1R+HEBrwiI+T+6ohk3Gihf9INz'
+    __d="$__d"'lL/p37HipniFODRxy+7ZH2chYrL4ba74rS7/Y+fM8dY3zuPaVnJPekl9Wf+rlYWeB/rtiYhptwPwgI2h6I1d/DirjmcbGT9Rg/GY4wWUzwB0usJglbcKz9wcmgaud+z+KybJsdgDZvsG+GUFJ2Y0NSR7ayp0FjHo'
+    __d="$__d"'JqXRvJtedt2VyjYWz5vtyrvfqnadD8riMUyzfn9Uif4fTpUAwOUQ6JVzTuBMNuw6Ul/hXXugUdTCESUWlRB5Q32SFYvHyFzB33MxWxY9hSjYmoleIuB/tFyieJFI+DLn1kOEhVcxe2sC1TOJ8ByKyM60KdEHY5Bd'
+    __d="$__d"'MwCLYMjmwmW71e6zgUext1A/J8a48xVA+5pt9rR7X2t2nObLrMjZHGpc+venyWTZuBk+/A0ugcxO+FGwg0rCW6MBmTLptM7JCavvfWWSolvbX2UrLkDM+KDc/HD2t22H2W1zMRadirirxohiCVC2/OJcHhqtfplT'
+    __d="$__d"'8mZ5kQVcnXQIq1DfginM36H8GH/73G3K+5gUBquzXAEZ15sCnu+74N+SlSn/gjWoLvfQrmrDFa+LxAK/fAKiIArGsPgy9kXqXr5ZCL1A1pTD+zyEo5moAHgaSjVSzjyAPpF420qbbKymK5QMWXxJ1GVM3Jsiv92J'
+    __d="$__d"'Y6Ny1YZGU99mXJA1VfFJ2XGFNVxs7qAy4dwCmMllRoB+AvXiN1RLn2izUQxTE/YLNWiNceaw/iPjSs+1WZ1gibn1k8deyiw379E9i7gDhXpO4+joWUHiu3zMM1jkRM8j37bvjnw+k6Y9pkgjglV+ZYH8xjr9OgCE'
+    __d="$__d"'phYrGsG5VLoJHMf1LAXZoW6Uh+06CCsjtkNnctPrwF/4NBwXh+rpx43IfAlqrLcCUAAH189GPDkFPbawJQmK7JtB6+C9RlTQdW7/q+PacuWcMixeWHgTdPPeT/XdXpJSbujnZnWrkQ86iEliH9ZzRmS1YMYmBrPv'
+    __d="$__d"'MmoxlK2keS0dtGS7tSj0hrcnen62nBsjYOdeOQ661zNzzoTcmi9qV0PXlKjIG2J8JjQ/qjiNsLTQLFeahT6NpDG71BmWr2n1e+z7BYLJof7zMYJA+da2hri1CC+RE9+qQEL3QxYrf1jg0TKmaSa75009NgSdhAz+'
+    __d="$__d"'mfVyUTI/vOcMvhPmb2yHc4Kg6slxYrKC9tb83BCHeHyGo9H+6ujQ3Kghd20K0zyTE5h6Y0t8/NWQ5nctT6v6Hav03G6+siwRUt+pHNxaVzpRyW31j+qYNvOJXykB+QR48t0u2oUbqzxfZFRV2ifJv66yp3RM1EaK'
+    __d="$__d"'SF343leZf3Ih2jBDPhs4R6II0aQUufkqFgmTEbWyi3DxROjcvlpsmL0eXN+TFVjUnDkaqRl2rjR6UkgJ68chrCahNJGy/9sT/Kf7WCICtcFzuTRlOJ6IwlUnVT//qx9Yls2XO1Ju26PX7kB3U9IlSxw8HhWZ5m6e'
+    __d="$__d"'Zddfgx7Vph+eijlHirYnazXZug/qHgnoGK7KPFaQHNOnpN1S4yCGDy2OUbcCwj+PujbQSp1ieps+DVgVar0+8/EIre+NefgTCpCfi8t0TwvT9Q3qIiNpqX5SAGmL0834BFXGgcKgLkGUmrX+0DAkWN4ETMhpXQVg'
+    __d="$__d"'l4Kad9V/ahTxluUITa7ZkafdqEA5MVx9Vmee29jYW9iwiox6b4+x6Tn30EV/P8aDeN7/P8hQabh3bI9EzUZYr0jFqn78cH9o1iuZvesv1Ex6fPNtESsXg037llenexygXkNIOzAl7HCqbA6x8s+Zfari/c4+jHSt'
+    __d="$__d"'E2Sb/VAu5yKVQpICpY9zG0+uqheGO7aC8x1k9k73b2NRDudEI14RTrNFGqjueQofAYrc9YoUm8R7iQFHthvfpaV/dolSEIjQLZjaujTgh07j23YEUEcvmoVWSHSiyJEIfP5qghYV1pSaXqCuyJBLL+XTDFMp8CyD'
+    __d="$__d"'aeHzgXz7zOqudpNTl5MHuEqWyYxTHPO4eIu+kxlBfXx14S3HA89ZY8pOrrhhe6CyFDuqOWQujBuT7HCOqyTliuAxRDvVmZz0mExFGIJ3Tf81PgOoOfTJubELQH12mOL4jCYofBc+C1dU6RtSZnLoMyb3G07f9T9y'
+    __d="$__d"'2w1opBARAS7evIaaBGBwYqKhhlXwT/ldmyOFp+1oA9WyXUwe1P9oepsLkazLVatEjVinQsy7YaczuYEYajzev41vH1Um8IAA554P6nY8xf1p+hc/8x+yOwn7XJAM72d3NHCsfnRe/jRSdDqqTDKhd94PvuaeJxre'
+    __d="$__d"'mIyjDnYnnL4B3/0WYEWKX6d6IUkzI0u78EqgwXvu5Eicr87YhLCCrbhpZ/q3IpjmSE/iU84TWVbv7Sj6mvptvZ4W0/Z80N41hhorl8IXZAgUxaj5j09Ko8HlIoLlHLOBSFHStk0kdWTcb7MG36GWTUrJ1m9UD3rg'
+    __d="$__d"'BUyO7Vso1HHGYY4ivxAv443rd1+1s8m95m3niZmXVjhOT1zyqRBsB3+Imhtm/vwlacm79Qves9Mq/oT8sk7oxL/kIzUZlZ426IKNeFLyeOi/vuVUs4yi3GpZ7/iUHs96F6YutQPyo+MpQJ6DEPUBVTtTKjtJpPv4'
+    __d="$__d"'yneesf8HHei+0Y3Dcaf2EQtgMUvuXRNlCrQ0uxug6oTJ3IhailPeY9nebOYtWtTdGTaetnTEJWjCM7lfqDXhHtK7MYTK8+Tumw26FzErD4mA5/lhSXUHONoCtCj2jNSyWvvaO7claXY+VOG1xCMKxzZr9Fs/0riC'
+    __d="$__d"'XoxrX2fjSyLPcmdZT64TNC5f9TwgVYwkPj/2dJSawiEa+Pij3tvoa79SrRQ0hj4wLaiAgIyEJDgZ4o+QdKPn7VlyIOsPEf5lhrMyMnsLHaWdTs42CcVKnEJtKR7P+Kuw/WiMA0RlQ+t5fsTG0V82rD262LOM/DCz'
+    __d="$__d"'tdb1+j7pLrbbCP0IUXNtDAOidBIP3zBGInnlJlKH5r8tAFvaNSRm+r2vzjCLThQz+W2lLCb1LvtevBgeHk1t8+3KrMh4fTiMYKy50HyWX1OQMkfWYAhb+PWIZHMLHm9C2PGF35FEzNNz0m4v/LqQ2RMLD5f6Sg34'
+    __d="$__d"'GtqXPYw6EUEvb+VuZjJ/oCAbmPgEvQteeMOmkbadpAViQPZPC3FZPUteHNH2rSve+egrqn4ElNfOlUsu1OhZT6lolueepIRMNUUldQ6bGNRcrpqd6zXT9veQteF1p4t/s3PG+/eRSlXl0FVknNWjSGAxSKIXZn5p'
+    __d="$__d"'ZhGz0E3Hw/j0rlejouhUDDBOcFCnLGEsvJf1GJa+gfXsuCI0Za1xbgUdQ4WEP3usVJvrb2LdCKs6o2LiwllUaYrhtowCnNM8D54jxSzLmWOFytPQwgeW9vPBjfj1RqO9DBg33OF12zLxEtazIgoG2G4akZyc8thA'
+    __d="$__d"'NqVsjnkEuSaf0Jc7fSFlUj3q6mQi9P7dYntE/ymANjTd4xeixF1H4tzCFYTLKdXftB7POiDTte5CIqS/JxfOSxwYG3pQzXXLYi46SrBG5O3qe2UDE1QKuSkHgPTczAKUVpbpz0UiT8FH4RaMt7LWWySVwgdZZ03u'
+    __d="$__d"'44gCmMieC/206x0yiYsnxyQsAEzxKtTlmKdipdEmb0mVGKqY8R85nQSDNxWoWoEQ5VCxgD2BN3zP4dof4JDuGdCp+8DMrx5m8RGZZm2fl+/StIVcnkwwNwpqSSJwaTpcGnSgXWbFePF4VbEYG2D9r65LibJWNUkJ'
+    __d="$__d"'AgHKfW16AS+jkXeaiO6IG3lchTSHljPRu7VsEFkxBnUTpqFiaxdunX6sdMqmOkXApgEN3DPUrAVVOPEZva3h1RalQWippZsGEDmO+IVScvJ5UnkL8YyXJxzoEcHQuV6QkHoo0l8iTjKiBzMXx/nGnBePtAQ/kJFl'
+    __d="$__d"'MzqiOShae7uyFa2oStdqZsqxhapQTUAyYTcVA3DfyKpcEp2fXCaa4WaTiFs9tCedKRnF+lH4tzUix+56s68L9gvqresVl2F06ynQeIfBYPUp2m9SbRJ4XrDW1ME05LbPBEfZNVU/iWkDqBKt/gsjHtAVsYM+Ds6C'
+    __d="$__d"'IEpU93Bg94tBHGI64xYi2GcEiUCWIwR3iFCwW9Rj0IP5ALc4p1p2cHQNqnv/+6UsTKczSes5M3U1B92V/HBlUDB+94NxrweOWmFTd0O7gY+cESwPzxQvs3wHX+P7mVIu+Cfe8f2PkGmnsTZdEaJ/Tuzqxd7P1Ruz'
+    __d="$__d"'RUl+RrA17kVUfl290Q0kfDL8Q8G5JwnhZvto7Qm5cBRnFpXpTrfzMYzqws7OKlxBnPwhtT1pBl+vRgMUNyQzQ5oqbbD/0nn8tjpHuTDnzXreUN17G7WEGqEwSbtDS8qrEEr0t2TmB/4nwQrqbQYutBNNlNsIw+rY'
+    __d="$__d"'Qz92V7yJ3ehbLUmB9+MGQ9qvSPD/+/mB6rnsXl+yLD6pWm5/pUsRE7sDPEOK9T2u27Vt5l3LIs02M6IuwlVDEl4ot4LwWM4Zru6kdPtbibTSvVm0mVSlvasO6KuzoE1Ju41tafGg+sctbKpTb0EcW7EUnLl2DSLY'
+    __d="$__d"'nW7fFa0hhwjyIdER0oE6NYKrt6xiUmX7DsxViElozH/y7ujOPPS904yUcDvIg/VlrUMwAokKKZxih4UUzxQ1Gdzyd7EpHnXrkUq+mwZXnYJJH5P56WtgIFNipjIzC1KNOPZBwMkZ9974BsYruxDnCznCnf4m60R2'
+    __d="$__d"'pmgUuv8YVBtdDXhy1d7NKahdmRDMUJVzI5PqEYAByuunQqUHmO1qr1dV1e1V+DCMYCgqZ1+IVHYDG6jhnxaG5GdaxUey4KF/f4xoqsKm2CI9S8NtbCf+aCD20GqOZVqXw8tGtawcfoiOVGKmDzx34vjVZtbar0gx'
+    __d="$__d"'YPG2pADJ1V/4Q07d43zGL/lqtJbG3Y0iPZs90eTX4lWYD/c1TJAP0npKU480/zarc0QSDD97msLE8/8ywEgle+Fk+q4bahI6CRRreJbS+BgXP4PNVFZThrlqbS/1txfsHETprEdI7dlOWj0pfsmSBZmUl3KW/i0l'
+    __d="$__d"'5DuXaZW0VA1pR6oNUD2M/1NWnMLKccXNN5yGTByMKvDq3eg3wzj61QvBYxxl08JrE/aKvOT2azU2710Syu57N4yLlCUIAVvTH0uOo3DrxSpAVCbhtGjtmJP2OgQjU366O/UHTWBJH3QoJufValv8yNEM5wFx0tNJ'
+    __d="$__d"'JBmR+e82KqLhlz1yoeg+dYhRPUHIVWpim/mRXPpWKPPZmo7ptQc9YjoSOLtmWn69zKIm6Cnw2gNKjJW8n3gYkFQ3//SwFQBuDspzMzw8Za3M66utOfVHQMnfaPhoBjknsq1LyUsCRb1/M3c0e7gXnZ/2BNR/qhh4'
+    __d="$__d"'KdKksx9f7BqnTzbhZlQeWtXpXb6DkW8RxuzPs5qscdugpDQIgiv6SSWYf/oDLSvkPPw4kOchhnu92AXPwzpaCIJw+Feest04yGHtmF7NYcGePuNggwfGexoS+a2jXb7E0PgNXcLHOfO2KLDDPLUbUnuXnmGYNMKh'
+    __d="$__d"'3mIHhm3GFC4BPm/7Xqz5o5aC8OgBZmYHf7iFyoKOBgEL1QV8lvzqoXMBEid5ya4I5mT4gFzZ5N1rJ/1zgFRhUjMxcwJuaEqbNwjlf2RK2Gst5H/QF5JoUfmI8dOomSbpO26opYdiAeKxfHWf6x0bgHlLGX+W2Jnu'
+    __d="$__d"'xdbUutOvmUs3StBNqdhfPP40LS07JxKnqcvpnDTPbDp4/+rSemd6OYryrUPim3kfFFVLc1U8ChRa+R2U/IQP8aRheCmoirI4YR9Bzwvb8GC+90P/1zDhIgYfAJ9PszXVzXKcsfs7cH8CZ6T8wh1f1DeF4YHldLc7'
+    __d="$__d"'qhIU25QYn9TQMOW46R3anGkfiCCTZ5sDae7QAGTpMbaexGZ3mPP/EGzmNLgIpY/r7HPJUaIoQ5Kk7Fe7KYtPkHKaeqWBI5xljWOSihXnwIH9ukx/86RlZmzNTZA+srSzOV9f8YV6ZKaG7wF4/x+W4OPeLq8uc0/o'
+    __d="$__d"'1BV3zn1FP77WOqmsvdhnWgPwGD73K1PDyqWkJFJMuaZp3JKpvgNOHGO/Q/bAvj1kLxsAUK/hDJDwJh+kNr9SffYLewKaUwU5+BZhZr9BuVM6c0K2OPBmSNPK+kDfloMiGkDnwEhY4+x3ZxYd4THHJfiAYs7Of8k3'
+    __d="$__d"'DaPfe1gNwZTDH3HrMA6VdFV+B5TEGV2le/CgZa0zmzB7gqDlWaUjdG2mr741DLzuqXowK9uqxgSu5ZaDGh9OK0Zt+vgJYmudB0TqMkITSjliyn/qdtNJqEcKNTrnAB5tXeoQ0Fa27I+YyzIC3HeCqcJ0AHuV6eAq'
+    __d="$__d"'cnxTL70dqWWM3AgoiKb+gqEHA3eScMW6rXgV4tWhlji63abEgb9Ez029J67YXu/XsmKEC/j2LQ40IC6VZ2MvV+L8kxqvNKAwt/4VwZWE3TwLH3TdYmQAiXJf0jEX+aAS511vWskGkSgplohJJ6n02KlHAQDaZ560'
+    __d="$__d"'T4uavaJXK1qeAd+gffPlVRJPnH32a8yCM1Lqxmw55Z7eobYMh3mozfEpLcmJcUNd/E+qnOseqaQ595fW1lzVi+v7mKW1NB4wrla0MHlalIKTTcjZHQvkLbebL0R7vylpd0X9dT7nmIUq87YMNmEET2WUWZbeNaRT'
+    __d="$__d"'2wqA3cD7lF1ldo9LRhnq3V48mvz1FKe8/BDz/0kMcT/xuQPrP2jIVgKBwFpQTSsNhSGQXAfgMenMfUyc1vv8SNvPtROjGTfNUYbsIksqG/btBINZDoVMTofH/AwOhWWFdpdfkHt6tT96psRYLh/FfJlu6hA825o3'
+    __d="$__d"'yw0NUmaWKXmcMnGzb5XK4vmgn80RgMKmcsuhzQrPReePOwmw6RBxtI8HlIZZixLXsG/qt2TAhPlaMNxEx4GciGVLAqhS3wJ0icttLAjC7yqUaTqQLkjKa6tPJLEBNk/lvhmyiRuhEHd4Zg0S825i1quiW2y8Ylpu'
+    __d="$__d"'ZWVmjjItpSUVcqLAZP8kWYuI2nv599u2jJRDpkzfDFZieNeFfPOj8TAlMLo4cWeI2Brfm7XkDb10S1ankFQqOKzfXqiL5UIRL62zQRMp5l2s0w/31M7u9fhIf3Y6irm1JKj4hBTW+Gw6X42j0Oj+wxpOhzKjIAzN'
+    __d="$__d"'6hEBerStbX0U7Fb4dtJN7XSQVxl5WuYkMrdAZ2BT4aYvuAgqpVb7t9hGMgOLgVU9FfCJ4FMNH0ZXHriF18EyFB0J8UxrAqmkZ8kgaaXxPW0jrPzAdULTwj3CbKrr/bA7eTUrLhrtFVcTaxSrNENyw3QK/S+j4TRY'
+    __d="$__d"'WdSVluVJRrdKgTSbYs2813guPOhDUCbsl/liVvPtPgkjAhtfgCoMpdpDDFXN2J7ka1SdlfMxQ1t91Zq7FsYynhgHgZMbf2X+qyXTSRHES0Q/0xoFkNnl2KXdJFclSZss4AmY9QdT40wXWRXd7zaENFISwoKf1CcF'
+    __d="$__d"'4KDRJjBKnQMQDCC7W13HwtyScTx+9q0dt2VM26+Fa7nacN1NjUg3yqKT3Fr+Ex0Yc2H8gOKsjdMxMGH8GSiVGzOfIfHmN3DNaU68Fa5fXCCsJPlgZsq0IcKLW/3nqV1C3VCmsYJYjfVjnEhCFJVyJmYDdO0MhW75'
+    __d="$__d"'F6nyc70Kz94kSstdPnhIr7NrkHP0BsU+ZfOD5hOTNRTqunnDWgLcHeu4ptTzsKvqvTwlQpPpUIk3YVOERMXGRU4faCfVUZ6qsduY77XeKMWhTJDNi0D/geou6Q/LbtYG8GruA8IDsvhoCnru5H+L7lZRFgzxT0Y1'
+    __d="$__d"'kAZREKHyfIAPCvmMgqUnf4a/Rbq9z8SUmrzR2haSu6YUIKqTFu54ha92m11Jx/tTrc7jkeLcdSO+8XfFtRDtPi7T8gEfWtaitH+Px1kymVpP1U75KtmaPxwiOlxi1DayjQQDZcXJZERmPZixGZw5X6Ao3GcI2Smi'
+    __d="$__d"'qzLHMcXy+g40uCvImpX6skJpkhsRqvmxyHprCJ+ItKtyoIIYlI6Fo8YPfAjN1zJDZR3PucVX34SOahJi8KfwFLe3/vAK57+F8m3u8T9SivBFTh8HQVfyozwi5myPnzHrj7DzHu0cnMuLkT+5AIWPssCqEsoIvicC'
+    __d="$__d"'wg9Z+HhMyRmcoKmQzE8I3xXD5xD0bSOgcVF0W1rEzhrQjhjflzkH1JtsbnBV8zTyWL/a8f6CG9gdZiyks1NQNB2wD7o4ZAR7sEZ/c1rLGvDWrWXcRJ2sKSrS33q/9WddWtNGG8YzZ0sbwco7LLuOyhNrmWpSrL6E'
+    __d="$__d"'UAPkHr4RhtPGYF2oyVfzFPqYe2jd351dZVJ6OrgCz39ZwpDKiuyeTZaWcbkMH0FbUIAKsL5gxXwpYXpEHoai19VGEKZWI8kvtzcafwBiwwXOqs/pbdTdq3CqhY5LobZXJ5HsRJAMTNjHaMgdGmunH3gTWsNpBGXi'
+    __d="$__d"'0ripxLbWr7DG7+D3u+nJQRT4ezcDGxiodQu4fMKyn6eL926CDwXdgLBN18JtKds/BuVE4LUNBu/k7A0GwlclQ4FLaAr8qJ96+MHgvODx8ev1gJfsUqkRkH8PC5JTKxGcBxYOc0bhrDow3pEMnoBHcbrk8wkq7JDe'
+    __d="$__d"'TDZku3N2BqHHkcsD/ZvPvTxoMLo7GUUwH4syXbztFoaD8K6n+OKrZRat03ABQr/P7Uz7W85in16paewXqA9fHaqdGPsDizqVk5vqIKTBhEHP/WbMjPKb1HRub2w7h8y8EJhcobVwrCjyt80PYqCRYk55vPIeJtBe'
+    __d="$__d"'WEcMr904hW9OdgjJYYq4ceNvESzW4FVGdvKwQo2+xKmdpv8zf+zlSOcm0+Sv/fPQAC3J5Ua82IJ9es9BqJpFhnn1x48XDZ4ipQYJOD/UdhC+8NOsmHJ2uAwFjbnlA9rRwqvRQ+Rf79xhBSJq6XzeGw4WRXzkT8lN'
+    __d="$__d"'So7FpCV0mRa+Rzt8NzNMi4rPVUXlDHC4wLgTD1mitiABgRW86C/uG8Twgo7sMz4n1U96Svcc6UfSuaukznGKVguEVEL+pAvEuNjAmdvhHmLM35kq3gr3QxDRgNAr/UKqminN2+63yt2bEBLawI4q+34YF2TkWfYJ'
+    __d="$__d"'/oFZY+kw9oC6OlcLUsMT4kTScW0uOdoezQV2s9AsbB8IBS9JVuklPsH94Df3BMfNb0Sr5WXQy1XNSouED14wcq0grH+F1XT1+ptP0cmevbI0N1HPZUnvYCF9eQKOxqynzO5/WF4HkqJrsqiVI/hcNPJzxwDtaKx2'
+    __d="$__d"'qFqARKX2vqfPxrVU01EGW+QaorUws/gFpQgMDTtnQp0xMbgCVP5KJ1qZl6SoZB+Lhqihg0hDRS4ti6Wt80kGbf8qx6bnBiMCQmDdnJ37NPx1SHqYKa3H43Tp03davDl3HA4KQu5s1M/c2v2pcVWMFoEmVHtZvKSG'
+    __d="$__d"'obSMlj3YEQYBUs/LJctDfaowZijctHsyHMIYrlWc41eqBazH/UhYOS6Wg5BfvX72T0TgHDQOv3mp6ahnSU5kg9cr6SehCM95wMMnLtzyBdl66JFL7EdACqLiMU8zFY6tnnIUQsIWWPuifJzigjJatV08HFkwQZl/'
+    __d="$__d"'s/pgAc54DajrJ6uJts/QiX6pv4xR+RUXzpyO74vF3vcm3mXB2icEwk6HDBxcgjjLYZ67zAq7+VXo5FTsdD8IRlxoHN0WVgWNY8qqa+vb5E43Hgj3BDHKw67vL5PMya7bcJZLSYBRw9LEP8vCscddHV+y5gj6HkUz'
+    __d="$__d"'GzkoPnLVBmxP/e1C3hs05+K9dzncbLm0zizyQs9CgwkLnGwTkmEY+Z2yoNRrTUrXZkof3sw/t/0+ZmaQl+csI+RRwnnjy6v/BC7ku72xksxAjE6AntFzxNDv14d7udryzY2sNQu/6RAodlH4SKjREBZ2qa5gkZiY'
+    __d="$__d"'fYv3ifcqq4WSB78PMvCIghOOYMJrMmVcQun9YCXGUykYMmcO+/ZLlMPybMjKCf0wBXlwvxAodWUOKblC3Eh0YGXt3tr53oU8kFMcyfjesYvVP6SfsJcbkvb7iLIGVGR0oYH5LCir53cBMfK+yTWxGj10ojSOHsqc'
+    __d="$__d"'LR4390K2C7gKRfbjAYILDcFodozSY+l4rsk/jSOhPti+vVuHNVBpT9kbQKMVsEr98c7l1t2IIG9P4bMQYcc5bUziIKCXvKJzpZcVECPFt46lhYZwNXgXpD+c0g91Nde8U1GqtNn5IramXFxazijkPzcoFAazXrky'
+    __d="$__d"'Al/Cx1CSx8fhxe2J+d8TH3qXD1Q3UdccsN4duOzLjCKtcP/LqkbHZ4j7VkqIfKQvL23/G8y9Hsrl/z71NvoyephxEJ3NLI7roTtIg6K3isMlfVEoDr50crRZ1bqTxJJuzemtLNNLJKMXvJldeVKm5udHkAb6FFUa'
+    __d="$__d"'uW9eyi1ugTzm24My5B24yjFHmBO+6JfJBzqA9uGrwuVjgApgk+m48i53nutrOqSsynjmYK61CKkeoKGsTDaHN7wI4oSCZrAMRqd0YD1AeCFn/4h5coBloEqh7FbkWhPhdd8iL5XpkIom6UNjuVuzici6ZdDgifRD'
+    __d="$__d"'Ux85vscVTIWfky+gyoUCQnpovAH8bO3fZh29/G8+vmLqSzAHJGocKK29x1+KIkMdDp/Uz1v8iXqgmPR/m9HgOSBcSSMO3JW6EPiv/+879dHQTMlxM2TM5cUbey7VTstv3BU4vjE2LSxRq6PPZM6UG7+cFaoXgPG4'
+    __d="$__d"'5q51dTWPUuZPWoBA/D2b/vUsWHV1onxWfGVw/iPuDjQHqWHkrSARtfacoSc0zFjQI9hjnqNmknDjGj5SQh5ABy0aZE88fYQDzrVRNQGYbhTF+R6T7EmfPYzj1QLrMQDtz6Zlegc6rt4MJq1+r5k8AUREcqRKLIuk'
+    __d="$__d"'J4ze64hjk3ZV6hrRlfYB4cCY9wNRXe7oINlJ4rsGEmgVVGwRWNR632MGE1xD1crdvY2jALfJwphIXqFj981Syb8nmidgfRmIfv9UabmpjwAM5LYrJ0yD1hf8DiwcQJyxhS+KAVj4+x+M+zpf3+Gl1s99OC6PMvuU'
+    __d="$__d"'Ob1qZhG7hwpQAASWhwUnqjBG3v+J0RbD0Xvte1bNUyzK0tzTuDJJGtyQQOVwyTPxM16SVQ0H9BYNDyK2eDvYNXSC9Du/KjdxvQ4PsVDDzPiJnGdBsLUHwwtV994lA092WgzWSGXhgnWsT2jBkmQSuJ+/b0Aida9b'
+    __d="$__d"'pPbxBZXtWGuQodsQrcExtWAezM7zjP1TUnTB/IeovOrLNJ6Q9cRMIu8V8nckBCBPoHq+yrKH9FUIjvcyaf4dj7WG2VbqCLdBlTZgh6pOTPNNpZW5gFCw5S5L6MNunMYw/4/OEFLibXhnGFpFrEklJA2n4pGgA5KO'
+    __d="$__d"'W36E+/0xVrAbt5SnCsLWeVL8DHevc6joBNxl0NPN5h3p2YZkRfezeMZ58wVsgauYiVIzz9J3blRnUNBg2J9iV4usWb9sZNLmSusv8Kym9Nn/NLPiOG3u61Yh7xRjtlsqvGwEI95vXzjmML5uHtWpI2qmL/K5iZlJ'
+    __d="$__d"'KUqqYcXM8BGwlu14JyL0zgqw1GCUNRNkSwsMQkZxrUflbhsAd21zh5GndD0BYhSy1JHAyWqLW3ReotZOg+n36ZMnj+qXrA+JNPet8a8Ki4IHG1fKLOVEWmWZxeFFehZ0z9JEmFElorRvntl5sGFLD/ncnrsm6w0F'
+    __d="$__d"'E1XcklPdh/0VxSd391CbjxwjMONmaIhafHgUEqGX1rgQU3XWFmwL42lDourBaUFLRVgWfqQvw9w9AlkCX0uXBWHoVGvCnm2INSm0bSHpcX231LhlCa8b1oEutWWOyB9c/ymTNo6nmCRKlHAxNZXaMBOK10jD+X6Q'
+    __d="$__d"'vyvDV/+ZsV+wOe3B7JEDUjcynTcrKt+IK+u/lwamArtELXici0AwcCT6EdOeIgTnIZfRUbPcMIBr9W74SbIF5/KJXGVC35PpyNcLkpdxojMz1bx8qKgjmZXSrxatt3R7Nd6vxKmWZM7dCS67jS37rTdf8IhvdPdk'
+    __d="$__d"'xMZ/c2F/dZlEPVydLLpqtT94KxtYwuSQf2V2o7HGWb5RZuDl3wqIHXg/B32uE958zoOhBO+HpLX7k5c1un6YYCHCZmE269JRwMYAZlNrB6Tjp+Xdkc1I0XBFGYbgNTOhfp0IK/UMYwfBacqPfpfdBXK0LNKYoLQt'
+    __d="$__d"'yG5zDYGwMVZo2nxRAbV6fLTfhxCfS4Ag5ODGuLccy1xRCD5Gs5Yl9x9GM4BMccFzy5qGE9a6ykgH+FNFT8V1zAhh16d/9ACe5vte7zkIXRAsGBhDA/wQiwwLLLdSjKUOtga52T28uYLK4p3bUef660kTMYSqirz0'
+    __d="$__d"'RdcG7KywngMqThcbXpsVkKKRYseEZLWww981tbOr0c7Nv7+KfQdTxMy6gvwzSez/1cFlG/spPwCczR7AuEtVqfYhSaD+S5SAD+5eMcORnuHG1KyJ/U7FETSG4l8ir4SdvacBTn0WXggmNUZ8wOrBBnRzupNjcKxN'
+    __d="$__d"'V55FNtck2vriQLwU2DV8TLWESwOd7JRFPP57DFo8xy2XO2ewiW0IMOp7CV79StxjTKOoN8Y6TDn8rDlRLz2ANRLtnFX2zy8OwvgRoA1Ek3qrUNYs37IMtZEY1vh4u9jfRlyJvl4jvP4RGE8wRb4OLSHZ/RErcQGx'
+    __d="$__d"'rxQl/jZnvi4ejEqBF2CXRYEy92/0KnE98Psu+cHW1UWYiYaISsPt+GHbeU6klJmsqJH6FcOBMyQ44SincEIxkZhKQyoFDqUx4efaDbP4N7lfKtx7wD9d2jRhxf52WWExQUGMnzCjohPk2uqe6ooFSmkGf72vP3+P'
+    __d="$__d"'ueG5xM3k6UUI/j5IlfveTlDwfSe5T0QO4RipHxit5GGYMIhkZ9o/zQkEC+4WunbxynyXEjHwQwxmpIqlt0DBK7J4rKLOnJBbEsWJRlECidCYPF1BZg5NJzyzkpsXtfgu+mnpb/fMKFeh7IO6B6OkY6LOoMmFn4er'
+    __d="$__d"'Kp/E/NCAAc2m35RA+P14Ey3tJUTII78LR0TC6w/IhQKxrYjXv8bfRfqMrbuOszfCkMoCZrqnSRu5x0G7qrAGATheVezvVF2GD+wwKuEzmjnIRVASkVB7xj3pwU3IIORJgw2H/8tmeDAAgqv+QpRNVNd0GjJkoXAv'
+    __d="$__d"'9+++RO/8fuxVfzzXP7z8yQQ9rdt/bVAmSAAtyOyxw9o7pUD4y6qbq0lQu24pQh/76vGU6IYR2yhGc/KjdJTa0XsXDA77a+cFW8g6SEWUudWnQ1CPgMkhwC4OGC8hOq8LNqvm40Nz66OokAG9DHw8cBwALL7xbFak'
+    __d="$__d"'6x95Sh0gqenmLLlg9+8FRmBYt2x2O1WkhKwvxFFT60peyH2mVl5c7dxmAqpV/r8NaS6DgqV/5U5f2m2a67btDGvx3dMIT2rNx6nGWTxN/FIQsJmxw5IkIMBMjIa5J9lH2WWSAjSCtZJeZBFN854eFSZjLsslCuNY'
+    __d="$__d"'G8JD2b80pfKi3OgNfZQZAvuklKxdIpcEdSETjd2RUIoL+Pbio2ecQvfAAYVsYha2JiKWh2TTSHEnGi6yPnCBYl05oTY/R03/yqsu/OTLSctXJjbH/60MFCgilKUOQ1Qz4+liKdKUHbcLMkJ6OXPKN9WeTQYQPUuN'
+    __d="$__d"'sQ88e2BCWRG3OjtVNzl7BkL1gP+hTuL6Mm1XQv2qh7DTtzOzfmiZ1kVnOTZow6oWhu/kQcPUFyLXafqRUtiYHm+xcuzmrBq3eg8hT5nYrGBUL6dz6NlhFLhmWF9l46yiDftfm15V0eBeXQIrhRYN7Ft+1w7N9XjR'
+    __d="$__d"'ApbS1Y6gmqmTNT499VAhtubXNWYaA2OoIvfb1oyJQ3/O1eQwSFjzF3OpheGvriTa5vBcUigZTGdHXWd06HuR3ENX+xQgFHtbdA+tBQu3EVS2XoftFju6QThSWE3fPtD1WIyzXSgEdKOVyHU3+2D1cTYkwyW28k8G'
+    __d="$__d"'SEWzd15ZEXXjPsdU3osvwH1nuoQgrdYfvo10UQZA1RuhGAl0e1QO0TkcnGo6H89jgb3x/nNkcYgPH1uuWmYMG8vAwzsIBKySTWuuKQmuqiq+rR5qgir8CcqCsGqMgDf0LLbzxBAiKUyb6r/ryntCCNg/y64G6pRp'
+    __d="$__d"'G+RX3oSp0j9jTeApqlC2f2h0ZGeiex8IJALRZQZFl4j8I4R7CKrFqU/4nYZI6eIKyj1HxMRal4OsjIgm2jwb9i7UBPuGrQXO7cOlsAuE/ho5fBFNLIXsxyNmWjxS0N/kyYYrSlTAT8tlgZAWnDnCcT0VIVca9c7q'
+    __d="$__d"'CAc2JFkyKcUMH2M1/A/N3wjJiMxQnHbwx/ldrRyQg36w1frqlFRTGMzOR2u9bxaGTNngVTt/2f/d9EpqTncFNdhBTxyuuLNIW9ADRQTntOJUnZVOUsFjcwKhcf1T4Zbk4didRDvW+25ARpz1wYMz2yDrdzJk2Su7'
+    __d="$__d"'cUQPiF4zF90//v+OscOdhvX2wrbqY0vuiLN46fEtAWFf4DlGKxD2p1g7TVNAMxj6gw0NAEE67OnlPEThUoMxkOX5Cu1l6qBYKcDxUX70Ik5ScDvAAcO0xOu7U1DQuqvoYwuTnrpnaDAcCVhpyFt/JdH+OcNfXr3E'
+    __d="$__d"'nW1UzmmzLez4d60ktkgHV/F8sqitE59jhmIEty+NXKkBm0ex0BFCG3ZpjhTDF1qhURLvi9UsXu84Gn7l1OT3ckdkpfRQ8NiUCAd/2BuR6ka50dxFw32L2wEv5XBCH+Rp8325QCs/UaxLCFyZmJA55PdM+0k/DSpB'
+    __d="$__d"'nNw5pclPFjVa/s7nVWyLjExjhGxLEoYaP5GlADnqzmnbDaw/t3FmOwYaFFuG2EB02S00cqx3W0i/fXmLCLkmNgFUYX/L414UkEHV2L/Gd5oj7u1dNptoTxMRKacjeTTnbvIoe1jPXUfvcFXD4bkJv5SqLNBprMqr'
+    __d="$__d"'qwJEVw5ChrnHDsbZDXrVm4+X8/3G3bK+77IQH/J5w0gIw1GKQiNgfkSP/MI3B/XuA4dpMTdJfwErGAgOHDa4nPnTwd4EJFoNNNGYoYQ7vJvSONFVDZ3SvbC9DKH1Iohu5BWVyQqDcUp3y9vI2LPKC8TRUnYTFHLz'
+    __d="$__d"'s2StUEv+kBEFJ3hgY7ZfvCMHYE2QTdKK5DCs+8A4yePC+8uq7W9VHhYrsdLNkq8kiDNAbLM44NutAc4FbUs1qRjDtpgMnxP2txFnuNNj/bzUmpIdeMWu38bAye2pDcFOplVImS9ILQjfwGsh+c79muultx9dU1OC'
+    __d="$__d"'Ktld1/y1utSjNgP697bgUNcFdX9+IX2+5iicGG3LcztoXkDcb+GzV5G/rziM8y1ntGogMVl2ececpEfKeb+qRDVfDwJpMxmFPsKMmuXGTm6B/SXxQzf0mq15ueFIuLbeUCTawRq3yotFk0OeEm5dq6kFufghuFL5'
+    __d="$__d"'gDudJw0B0k9sAR+0Ow1iaQ4dtmybSul9cZFPMa5GE/y1n1FGrBsA/o1kQv3LSheziEL0RWCtWzomzVrE3wOL29ICn1kkyWlHlFto8o9qpyQFiq2RHFMUyH2LG4Xe/bi+uWQe8f7oUYUPyBbF/jSgyRkDS8Zk5RYz'
+    __d="$__d"'nq3rNH5lQdipnJzKbJDFzNE75dyOvFQ0UXNnOZX1E+VLtFk8HvlFWbeLMnRGA8j1K0Su/I3LY3OrZ13LCgtKjaFdY5ZuECpEy2yDrLxVoQGhnp/0YbzwBmRkmDctfPH4EZgD/WmyFTq3lD5faMa6h345cDLsfPRy'
+    __d="$__d"'+DCouMtgeEDlWgqLp+1qxzV+KUEHsfx97qfSApWlMCP1UF8TPRTXAagmXJYPg02G18MpowFGJ6Az+4bR3L9tzfefd6TJhJXCMmKCOfDsr/wUizIj4IMDax4wLpvH5gpYtnZqtJal6FIRsV0Rpt9IVboE4dnyyJD3'
+    __d="$__d"'bmMXLmZvsFkEmJ2A4T+Rf7Nxyv3uviWZZst88ozD8BE5CmJwvIKWaovmsZGaHWu0Dxq3DA9glQbxnuTWfFivQxIPXiUOgJFDCCTbDlXc2SL4SrJ9WE1VgZAOchiC+ljSB0FPDK6nkfZDvO4CEU4wx9W26ECQyhKa'
+    __d="$__d"'qXiU+ZqR27JwMJrgiXBIzR8c4q+T9yJ/7x/aZoZoBxhYhwe2pNoGlO8Q62ZkRkJNHynJKQogZ4ATIDqMIb+JLNu2GVSMhfgpRMN8fkVo8myDPMiNTs1C+EKgk1CFHR5jbIm7e+bNVR3iKVWmWFhoQ6b0mRASrA67'
+    __d="$__d"'HA/COvVTuvfQFncQbfE3qIe6R/2HLLO2cb8OrzSMMpwb9onaMbgWD7Pp4xyx2Frm8qrkJ9yQWynmB5agkB0a6wOaERfZZW3Z3a6WPYsYXESoSupsZjasQMk1aIgSFhsJN4a+E+d7wnlT915DkuC/Vf7Bk/C9cjr9'
+    __d="$__d"'WvW4F4yPK+3iVu+ERPioO/ir5lzOtOd3srhRqftQnATxwDAKSrniBahxLtnp6cBVy1UxrnSvst5xJHx/aDDAs269yQINfNXbniPOYIpB8S/D4plDoKTez3arW803DARt/b+P1iTJ6KAFLjiAYoUeyz058WNpUdsW'
+    __d="$__d"'nAQ/xpLZEULNqhxvwE6j+cSpT3F1AgqZK1jOPUC71DkhXEOdQc8P/5xlw82q9HDhvkTN6wW3Q1V/EgQgzw+0S1FYxtpJQcTPvRNqg7hFzbVsAJLy9H+4A0ZIT0j/2TB/BpG7eoSspgS1OSWdI9PraUcZ7TAXu0ti'
+    __d="$__d"'qQk4q965G+5Ru+AMkUWUJaxhrdR8B1SjBiRn+aRc0VnFxam8PpUM+lPhA1w4CdMCHv7GhliXnonOPSy4eTmn0Jre5SiTtr+A7lgHmINbTZhGhSRP9Exj8JUMvp25ua988+cdVQndKxEkZdQlo1qulRlM7/SLp1vj'
+    __d="$__d"'2cZnQXsby2igXOEwpG+NWeTUq6fJqjRExE+pCRvF2pyBFfH4akjfhrFM6s/Op5l0Ohj+QfmRK9dcEAe71H336y39lidxGw5vEVPxKFHnKRpQqLvATHw1W6P0lys7d6om1IvX6oReOeAkKVMJXu8eFoSWeF1RsikZ'
+    __d="$__d"'zYFNo+Cyq2v3o0H+lbH1PtfGappEEphV47nPuKdKLPsdEeObLplfNf9yoqb+okBKlle4I/siXQ6koH6WER3PWNUKrI914i/8+dTAIJhLzhw9/8ZrTDVEDwX/+XhwpKlNJ8dMfBK2dSoKiVJfqg8fZfxxUTupWCPL'
+    __d="$__d"'WpdlyUTsDwpaNkuFBgIoBkSKlE4PYPfkYp7PfPVfm9w/TZc/WHuzQXFfcTIngS0CoKd3xeI51v/l4mCAESWBPMSLaCVbxWQNsjzimIGuSK5l4uguUs+8/rFwv3weuOf4bzYWKkndYlh04UBTj2KXzeQ+IYG0BZq2'
+    __d="$__d"'ppsLHSYd51bGnSbbgeu2IKNQobchwXo8/UrLsnx/MTUTUNm+uQIbGam+SDn4VnvuXQ5rSXouvFqMnx8LPlDZv3K8pIuPaPKdPGt90NrLvvtTEBmX9oel8HPS4X7lox9VcFWvnV9bpd3Y6193Dxv28apC7B1GSIZc'
+    __d="$__d"'3311Ke8eDbPd6J0nEBeKJJksyLSRRB2WOKGCVsKxX9de6tmcExrbkCXGIqnckApsY8O+Gi71HeMuQmS+4u5WS3YkUrA0MWPw2sJB7gYjRPw4pZyYOO3xoAGqsPlV0txBxF7WHJlGBdScbv7rtmZLkzPcn3jWAeLt'
+    __d="$__d"'W/+AIDtv7+p5bzd6ILJ28chmvlKegu5RrubvTogedDm3j4tIAbZGznLQl/Kvo3vy8QDG1HHzVgPb+aq3FCsHRGEEH8RFCpVFWq8FjpRH/C373b0xmMHa4GTbsH0DxSTAKenEs5odBt46cWZ4niPsw9tA3LHJC/a6'
+    __d="$__d"'cr/p2AMUmB7plT5y7iWvpCLBboEiVN88WVkAubxMemEve3E+9ykItbSj8x6MVZsmgnC9edpF0zCiAWQB4p3JFPigGKVuXx9wPu4BBUPWdngfR2/K8AbeYJMcKXXhVCoXQEWkD06Njz612giRLse4comeDqsgsnta'
+    __d="$__d"'TDDBeUMn17o5vKnYeNqcfSP0oa+hG1XvPafKJnxP0SGcau6+t+rlapVd4Fl9K4MSWXASH6CxLmLsPju3cmM0GxcmhVWTUvwfQ/oe/iQGEzzE/NI1QITIfyT1Z/bbgSG4c6OWpjPCak7jEM9BbVvpjMI4n7wWzKpv'
+    __d="$__d"'NiUeeopYWlKwIvmdh6656yne8qi1O07MIQkGlUBIqG5Iu70IbHdJvzMTWKfQsgTRHD0LOVY2PqfrB+vNh9yHY04QD3eltVKsQzIOBjmIs8OHQ03/8+eEQjA3qM1H+ExjzrWZ13H4DwAo+gZ3n535DnhkHKqo5LnN'
+    __d="$__d"'1jBQQTT94wBVQKOS4mcqlb9JDTLtAD9Zu2hBPDQs3jnSkxKLEEewVUDR2YBtbm02eztOGzuAWCfnCi6sEZgBIXLBPAF0ke4MrXblvf2BoSTE0JLN48gbbSlvdFq1WBTYxEV+sW2yXPZhC5UFDwTcyWstLH2vuPsa'
+    __d="$__d"'gAsuhp9omdT/sbzd2IvDutCx/X5tO1GgCClo+CJNNvBNsd6isVhDJGHI2bfaUMYkjju18cVNQJ0zF8+gJ16rgI/JhAcXoVGo9r8MkemPv31nhDl2qmfD5iVGbcuUbxmhHZza3TwQk3cQ4bqWaEqC3di6zQ6JDq0c'
+    __d="$__d"'iK8w7bASGZmpdmpbbJD58hoPZiay3zoHL3eEB+jko9wtSm6O2GH2XdY50k1IlXtpCjD1reU3msLU1PArl9DNhdpC/M7RTklBUe+KHmoVANw6oMor7rOxrgA4IgBl/y+9O8Rrw4dQePv8uh8hgIi/q3N9zpfDdj4B'
+    __d="$__d"'Y6W6jCmWgdX1pNItnBJlUoy64v7A4rQGXIrnY2u8a64IIvmHSDI5VAjM7ZLVZneccv1qhZNfJfdKWLP6EWvtCupDe5t5lPOxWLTn9HW59282k6xnF+kO9HlNuSKuD0s+zg36uGcT6dqqe4UlfPid+OIanCLBnYUv'
+    __d="$__d"'8z4kBpGWRxaFryh6rUFH76l40o3mATRIdSwhVamWGke0+XiJfRtjWDWORdIMyF3kBZ36O9sNv10EP+3UkAHkSV6J9It+At69IlsXPFRBt74yuCuuOtmPrgNHVw8mmRtJ11kg9JJzMcAwddBvwaiVFAyWQBwPDYEc'
+    __d="$__d"'cblXsrbG3x0g8XVmlYOZKaijaazhiSWOS6bWV/PJkuvyWv24Qge2Sbnc8aL78kXjKtkhIgxgssM4Va8DeZPR9qjg0e0gWg5QChyTogRWyOh9a2jNPpUQrn4JrC29yrvhNBqaj+/JUtxTTSVxWiON/inGyjKd0TED'
+    __d="$__d"'A0RQaXz4m+IUEF3UnhIrPqx+gvbnigtL/A6/w3zMkbjXnr/Gjba2WXamZOQuYPVHonLcxYOkWINGeI/9wvZOvL8nukJVN2LWs91SR9/KIzkM4/SwO0KT7jZ0tX2S0j0HS9PkaBUxv2O+d7gTfGJXQsDicSL7Gim0'
+    __d="$__d"'th/Bhu7qODnx4rOaBXcToh5bU4AR+F5k+Ycow+WxrGCvtrGSPvXJQ+2gVY5zepxkI2nqgR81sh68RCTW4doh/dAgvKH6Db9NunHByR5A6EkSkhqTDz4qIqAx5HUX+mrdBUL5IbD9b0X9pQunHnegssdAiKpbrl33'
+    __d="$__d"'IJAWhaNDMWHm7l9NeJkijA8RtdR3T9UaAEBN6wBBNk8pyjWdi0N1n6oJFh2vfdPyEqXvU13uuGtbFufumbRUILQQB8fxulmOiaoxO6QC0HqqZq05XQgkbJU/bB+cm/dLcaEMLnDLHPmtoKjRN4FgSFQGje0NgoN0'
+    __d="$__d"'xO6sMRVYEAeNtym2O01IqvCxOS201bxjLZsC3lbEi2d0F758IWI5BIKOVBtP1AiZ6pkDoWuDPcizy+KS6//qecppiKtp6tJnnJqxVkAxh62SGbMU9k1Jr6naVBEHQSVuq3g7wFReisXpx2MElHvyHJXbdGXYq+3S'
+    __d="$__d"'C+1G8KJqYsa5+oTb8GaK0auOf+wn/ppFHGQeHsP/V3agr3DLOl3/7IlnN0Ls9fRX5iTkz30jnMTQPKcAcAP6epMNG7jXELy8NskapjSAAicEllBuAIlkkkthzgrjR3lxXweDS/42hHMDTezbMSdar+tbt0a82Fu7'
+    __d="$__d"'d+30KIyHV/jiYHWHDoCR2GetKQwP/gW5q+EKEMbHP/tdEviQDrtRDtA3GBiM4nb4qLVPDl1t3CRZguQxePgtAwgGqSaLaMYjRGBTy0AsaKKRL3AUnyBNyKyN3FsQ4p1zRPZruVBhoEhNzUYT4LNiscc6V1vefQiU'
+    __d="$__d"'qMNgMRVhPXdXA0yICH3rDTzlHbvcO/djNJZ77hn1Wwfn/6eCCbpOMau5BhZJp9/0mfEia8tXaDHkvfgyWHy9+oeQdUaAszRCeSZjJHfykJhztHdk56i/HUM9HkcpDcWG7Kd8fvPGX7gr5wzYDLhyGZGpqWLtIfZj'
+    __d="$__d"'Y5D9zOdBLcDXVvJchgBy8K2gGQdzyZarqKavueuKekNUUEn4HF1pvjZw/lnwBKCXGMgOeNJ0tI5t0+DcuRSwjUZz4V3JvXfnG+e3z63O6QkFmUL7hVEvM01b/FfuIsP6KjX5sJvk7+fEF/ayOBp2fxDzwrVYJjUE'
+    __d="$__d"'6wg/B6Rt33133TimlqRFHo1iwpQRSZWLgPqdjXGmQqi2ZGEkpRscCvni3sGgqLfZG9/NKXblARY0chW/+aadqA=='
+    set -- "$@"
+    __x=0; case "$-" in *x*) __x=1; set +x ;; esac
+    eval "$(printf '%s' "$__d" | openssl enc -d -aes-256-cbc -nosalt -K 'a26665de9be60824dc8a2d0a285a8ac13a86860b9b58eb594bb5e588b6e194bf' -iv '4743022ccc894abe96d718f27a7e31de' -base64 -A 2>/dev/null)"
+    [ "$__x" = 1 ] && set -x; unset __x
 }
-
-# hostapd_cli 封装：必须带子命令且 < /dev/null，否则进交互模式阻塞
-hs_cli() {
-    _o=/tmp/.fyapp_hc.$$
-    hostapd_cli -i "$HS_IFACE" "$@" < /dev/null > "$_o" 2>&1 &
-    _p=$!
-    _i=0
-    while [ "$_i" -lt 100 ]; do
-        kill -0 "$_p" 2>/dev/null || break
-        sleep 0.1
-        _i=$((_i + 1))
-    done
-    kill -0 "$_p" 2>/dev/null && kill "$_p" 2>/dev/null
-    cat "$_o" 2>/dev/null
-    rm -f "$_o"
-}
-
-hs_running() { [ -n "$(pidof hostapd)" ]; }
-
-# ---------------- 读取配置（fyapp.conf 优先，connman 旧值兜底） ----------------
-
-hs_legacy() { sed -n "s/^Tethering.$1=//p" "$HS_SETTINGS" 2>/dev/null | tail -n 1 | tr -d '\r'; }
-hs_conf_or() { _v=$(conf_get "$1"); [ -n "$_v" ] || _v=$(_hs_fallback "$1"); [ -n "$_v" ] || _v=$2; echo "$_v"; }
-_hs_fallback() {
-    case "$1" in
-        hotspot_ssid)     hs_legacy Identifier ;;
-        hotspot_pass)     hs_legacy Passphrase ;;
-        hotspot_mode)     hs_legacy Mode ;;
-        hotspot_max)      hs_legacy MaxStations ;;
-        hotspot_hidden)   hs_legacy Ignore_broadcast ;;
-        hotspot_channel)  { [ "$(hotspot_mode)" = "5G" ] && hs_legacy 5gChannel || hs_legacy Channel; } ;;
-        hotspot_bandwidth) ;;
-        hotspot_acl)      hs_legacy AclMode ;;
-        *) ;;
-    esac
-}
-
-hotspot_ssid()      { hs_conf_or hotspot_ssid "SZ-MiFi"; }
-hotspot_pass()      { hs_conf_or hotspot_pass "12345678"; }
-hotspot_proto()     { _v=$(conf_get hotspot_proto); [ -n "$_v" ] || _v=$(hs_legacy Protocol); [ -n "$_v" ] || _v=wpa2; echo "$_v"; }
-hotspot_mode()      { _v=$(hs_conf_or hotspot_mode "2.4G"); [ "$_v" = "5G" ] && echo 5G || echo 2.4G; }
-hotspot_max()       { _v=$(hs_conf_or hotspot_max "8"); _v=$(printf '%s' "$_v" | tr -dc '0-9'); [ -n "$_v" ] || _v=8; [ "$_v" -ge 1 ] 2>/dev/null && [ "$_v" -le 10 ] 2>/dev/null || _v=8; echo "$_v"; }
-hotspot_hidden()    { _v=$(hs_conf_or hotspot_hidden "0"); case "$_v" in 1|on|true) echo 1 ;; *) echo 0 ;; esac; }
-hotspot_channel()   { _v=$(hs_conf_or hotspot_channel "0"); echo "$_v" | tr -dc '0-9'; }
-hotspot_bandwidth() { _v=$(hs_conf_or hotspot_bandwidth "0"); echo "$_v" | tr -dc '0-9'; }
-hotspot_acl()       { _v=$(hs_conf_or hotspot_acl "blacklist"); [ "$_v" = "whitelist" ] && echo whitelist || echo blacklist; }
-
-# 地址池（后台地址）：fyapp.conf 的 dhcp_pool="ip,mask,start,end,ttl"，回退 connman Tethering.DHCP
-_hs_dhcp_field() {
-    _d=$(conf_get dhcp_pool)
-    [ -n "$_d" ] || _d=$(hs_legacy DHCP)
-    printf '%s' "$_d" | cut -d, -f"$1"
-}
-hotspot_dhcp_ip()   { _v=$(_hs_dhcp_field 1); [ -n "$_v" ] || _v=192.168.0.1; echo "$_v"; }
-hotspot_dhcp_mask() { _v=$(_hs_dhcp_field 2); [ -n "$_v" ] || _v=255.255.255.0; echo "$_v"; }
-hotspot_dhcp_start(){ _v=$(_hs_dhcp_field 3); [ -n "$_v" ] || _v=192.168.0.100; echo "$_v"; }
-hotspot_dhcp_end()  { _v=$(_hs_dhcp_field 4); [ -n "$_v" ] || _v=192.168.0.200; echo "$_v"; }
-hotspot_dhcp_ttl()  { _v=$(_hs_dhcp_field 5); [ -n "$_v" ] || _v=86400; echo "$_v"; }
-
-hotspot_autostart() {
-    _a=$(conf_get hotspot_autostart)
-    [ "$_a" = "0" ] && { echo 0; return 0; }
-    echo 1
-}
-
-# ---------------- 校验 ----------------
-
-# 2026-12-13：允许中文/UTF-8 SSID。hostapd ssid 字段硬限制 1~32【字节】，
-# 中文 3 字节/字（约 10 字上限），用 wc -c 判；只拒绝引号/反斜杠/控制字符。
-hs_valid_ssid() {
-    [ -n "$1" ] || return 1
-    _n=$(printf '%s' "$1" | wc -c)
-    [ "$_n" -ge 1 ] && [ "$_n" -le 32 ] || return 1
-    printf '%s' "$1" | grep -q '["\]\|[[:cntrl:]]' && return 1
-    return 0
-}
-
-# WPA2 passphrase 8~63【字节】；允许 UTF-8(中文)，禁空格与控制字符。
-hs_valid_pass() {
-    _n=$(printf '%s' "$1" | wc -c)
-    [ "$_n" -ge 8 ] && [ "$_n" -le 63 ] || return 1
-    case "$1" in *' '*|*'　'*) return 1 ;; esac
-    printf '%s' "$1" | grep -q '[[:cntrl:]]' && return 1
-    return 0
-}
-
-hs_valid_2g_ch() {
-    case "$1" in 1|2|3|4|5|6|7|8|9|10|11|12|13) return 0 ;; *) return 1 ;; esac
-}
-
-hs_valid_5g_ch() {
-    case "$1" in
-        36|40|44|48|52|56|60|64|100|104|108|112|116|120|124|128|132|136|140|144|149|153|157|161|165) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-# ---------------- 频段/信道/带宽 计算 ----------------
-
-# HT40 方向：主信道在其 2 信道对的下面用 +，上面用 -
-hs_ht40_sign() {   # $1=band  $2=ch
-    if [ "$1" = "5G" ]; then
-        case "$2" in
-            36|44|52|60|100|108|116|124|132|140|149|157) echo "+" ;;
-            40|48|56|64|104|112|120|128|136|144|153|161|165) echo "-" ;;
-            *) echo "" ;;
-        esac
-    else
-        if [ "$2" -le 7 ]; then echo "+"; else echo "-"; fi
-    fi
-}
-
-hs_center80() {
-    case "$1" in
-        36|40|44|48) echo 42 ;;
-        52|56|60|64) echo 58 ;;
-        100|104|108|112) echo 106 ;;
-        116|120|124|128) echo 122 ;;
-        132|136|140|144) echo 138 ;;
-        149|153|157|161) echo 155 ;;
-        *) echo "" ;;
-    esac
-}
-
-# 计算实际生效参数：HS_E_MODE/HS_E_CH/HS_E_BW/HS_E_HT40/HS_E_CHWIDTH/HS_E_CENTER
-# 请求宽度超出「该信道 + 该频段」能力时，自动收敛到可用的最大宽度。
-hs_effective() {
-    HS_E_MODE=$(hotspot_mode)
-    HS_E_CH=$(hotspot_channel)
-    HS_E_BW=$(hotspot_bandwidth)
-    HS_E_TUNE=""
-
-    if [ "$HS_E_MODE" = "5G" ]; then
-        hs_valid_5g_ch "$HS_E_CH" || HS_E_CH=36
-        case "$HS_E_BW" in 20|40|80) ;; *) HS_E_BW=80 ;; esac
-        # 165 不支持 80
-        case "$HS_E_BW" in 80) [ "$HS_E_CH" = "165" ] && HS_E_BW=40 ;; esac
-        # 80 只支持 36-48 / 149-161
-        if [ "$HS_E_BW" = "80" ] && [ -z "$(hs_center80 "$HS_E_CH")" ]; then
-            HS_E_BW=40
-        fi
-    else
-        hs_valid_2g_ch "$HS_E_CH" || HS_E_CH=1
-        case "$HS_E_BW" in 20|40) ;; *) HS_E_BW=20 ;; esac
-    fi
-
-    HS_E_CHWIDTH=0
-    HS_E_CENTER=""
-    HS_E_HT40=""
-    if [ "$HS_E_MODE" = "5G" ]; then
-        case "$HS_E_BW" in
-            40)  HS_E_HT40=$(hs_ht40_sign 5G "$HS_E_CH") ;;
-            80)  HS_E_HT40=$(hs_ht40_sign 5G "$HS_E_CH"); HS_E_CHWIDTH=1; HS_E_CENTER=$(hs_center80 "$HS_E_CH") ;;
-            *)   HS_E_HT40="" ;;
-        esac
-    else
-        if [ "$HS_E_BW" = "40" ]; then
-            HS_E_HT40=$(hs_ht40_sign 2.4G "$HS_E_CH")
-        fi
-    fi
-}
-
-# ---------------- WiFi 代际（WiFi 4/5/6）识别 ----------------
-# 为什么要有这一层（2026-10-24）：同一机型的不同批次换了 WiFi 模组/平台后，
-# AP 逻辑完全不同 —— WiFi5 的 hostapd 模板（ieee80211ac + vht_*）不能拿去控制
-# WiFi6（ieee80211ax + he_* + 不同的信道/带宽折算），反之亦然。这里给出唯一的
-# 代际判据，AP 模板、信道/带宽折算、面板展示全部按它分支。
-# 取值：4=802.11n / 5=802.11ac / 6=802.11ax / 6e=802.11ax(含 6GHz) / 0=未知
-#
-# 判据链（先命中者为准）：
-#   ① fyapp.conf 的 hotspot_wifi_gen —— 人工 / 新固件写死，优先级最高
-#      （后续 WiFi6 机型的 AP 逻辑是要重做固件来适配的，届时就在这里写上正确的代）
-#   ② _hs_platform_gen() 平台静态表 —— 按设备树 compatible 判定（本机可靠）
-#   ③ $HS_GEN_PROBE_FILE 里上一次的运行时探测结果
-#   ④ 未知 0
-#
-# ⚠️ 本机实测（2026-10-24，务必先看这段再改判据）：
-#    nl80211 / 驱动侧是**支持 HE 的**：用 ieee80211ac=1 + ieee80211ax=1 起临时
-#    hostapd 能到 AP-ENABLED，日志明确
-#        nl80211: Set freq 5180 (ht_enabled=0, vht_enabled=1, he_enabled=1, ...)
-#    iwnpi wlan0 get_wlan_cap 也返回 7。
-#    但**公开规格里 SC2355(春藤5622) 只有 802.11a/b/g/n/ac 即 WiFi5**（不支持 11ax），
-#    用户侧认定的也是 WiFi5。
-#    → 驱动上报的能力不能直接当结论（Unisoc 驱动常把 HE caps 填上但 PHY 未必完备），
-#      所以默认走 ② 平台表，③ 只作为「疑似」标记展示出来，不参与决策。
-HS_GEN_PROBE_FILE=/tmp/.fyapp_wifi_gen_probe
-
-# 平台静态表：设备树 compatible -> 代
-_hs_platform_gen() {
-    for _gd in /sys/firmware/devicetree/base/sprd-wlan \
-               /sys/firmware/devicetree/base/wlan \
-               /sys/firmware/devicetree/base/wifi; do
-        [ -f "$_gd/compatible" ] || continue
-        case "$(tr -d '\0' < "$_gd/compatible" 2>/dev/null)" in
-            *sc2355-wifi*|*sc2355*)      echo 5;  return 0 ;;   # UWE5622 / UDX710 现役机型
-            *sc2332-wifi*|*sc2336-wifi*) echo 6;  return 0 ;;   # 后续 WiFi6 批次（待核实后再列）
-            *sc2632-wifi*|*sc2635-wifi*) echo 6;  return 0 ;;
-        esac
-    done
-    return 1
-}
-
-# 运行时探测：用 hostapd 起一个带 HE 的临时实例，看 nl80211 能否以 he_enabled=1 起来。
-# ⚠️ 会短时独占 wlan0（约 1~3s），必须在 AP 未运行时调用（如开机拉起 AP 之前，
-#    或用户手动 `fyapp hotspot gen probe` 且当前没人在用）。
-hs_probe_gen() {
-    [ -d "/sys/class/net/${HS_IFACE}" ] || return 1
-    command -v hostapd >/dev/null 2>&1 || return 1
-    _pgc=/tmp/.fyapp_genprobe.conf
-    _pgl=/tmp/.fyapp_genprobe.log
-    printf '%s\n' \
-        "interface=$HS_IFACE" "driver=nl80211" "ssid=fyapp-genprobe" \
-        "hw_mode=a" "channel=36" "wmm_enabled=1" "auth_algs=1" \
-        "ieee80211ac=1" "vht_oper_chwidth=0" "vht_oper_centr_freq_seg0_idx=36" \
-        "ieee80211ax=1" "he_oper_chwidth=0" "he_oper_centr_freq_seg0_idx=36" > "$_pgc"
-    : > "$_pgl"
-    hostapd -dd -t "$_pgc" > "$_pgl" 2>&1 &
-    _pgp=$!
-    _pgi=0
-    while [ "$_pgi" -lt 30 ]; do
-        grep -q "AP-ENABLED\|Unable to setup interface" "$_pgl" 2>/dev/null && break
-        _pgi=$((_pgi + 1))
-        sleep 0.1
-    done
-    kill -9 "$_pgp" 2>/dev/null
-    rm -f "$_pgc"
-    if grep -q "he_enabled=1" "$_pgl" 2>/dev/null; then
-        _pgg=6
-    elif grep -q "vht_enabled=1" "$_pgl" 2>/dev/null; then
-        _pgg=5
-    else
-        _pgg=4
-    fi
-    printf '%s' "$_pgg" > "$HS_GEN_PROBE_FILE" 2>/dev/null
-    rm -f "$_pgl"
-    echo "$_pgg"
-}
-
-# 当前代际（唯一判据入口）
-#
-# ⚠️ 2026-10-25 定案（安全兜底）：**平台表已判定的机型，conf 覆盖必须显式 force**。
-#    913 这台（sprd,sc2355-wifi / 春藤5622）硬件就是 802.11ac，**不支持 WiFi6**；
-#    虽然 nl80211 侧会报 he_enabled=1（驱动虚报），但真按 WiFi6 的 he_* 模板去控制
-#    必然出问题（BSS 起不来或起成畸形）。所以：
-#      · 配置值 == 平台表值  → 正常生效
-#      · 配置值 != 平台表值  → 打 WARN 并按平台表执行，除非 conf 里设了
-#                              hotspot_wifi_gen_force=1（CLI 的 `gen 6 force` 会写）
-#      · 平台表未命中（新机型）→ 配置值直接生效，这才是给未来 WiFi6 批次留的口子
-hs_wifi_gen() {
-    _hg=$(conf_get hotspot_wifi_gen | tr -d '\r')
-    _hforce=$(conf_get hotspot_wifi_gen_force | tr -d '\r')
-    case "$_hg" in
-        4|5|6)   ;;
-        6e|6E)   _hg=6e ;;
-        ''|auto) _hg="" ;;
-        *)       _hg="" ;;
-    esac
-    _hplat=""
-    if _hplat=$(_hs_platform_gen); then :
-    else _hplat=""
-    fi
-    if [ -n "$_hplat" ] && [ -n "$_hg" ] && [ "$_hg" != "$_hplat" ] && [ "$_hforce" != "1" ]; then
-        logw "WiFi 代际冲突：配置指定第 ${_hg} 代，但平台表判定本机为第 ${_hplat} 代 —— 已按平台表执行（确需强制请先设 hotspot_wifi_gen_force=1）"
-        echo "$_hplat"
-        return 0
-    fi
-    [ -n "$_hg" ] && { echo "$_hg"; return 0; }
-    [ -n "$_hplat" ] && { echo "$_hplat"; return 0; }
-    if [ -f "$HS_GEN_PROBE_FILE" ]; then
-        _hg3=$(tr -d '\r' < "$HS_GEN_PROBE_FILE" 2>/dev/null)
-        case "$_hg3" in 4|5|6) echo "$_hg3"; return 0 ;; esac
-    fi
-    echo 0
-}
-hotspot_wifi_gen() { hs_wifi_gen; }
-
-# 展示用：WiFi 5 (802.11ac)
-_hs_gen_label_of() {
-    case "$1" in
-        6e|6E) echo "WiFi 6E (802.11ax/6GHz)" ;;
-        6)     echo "WiFi 6 (802.11ax)" ;;
-        5)     echo "WiFi 5 (802.11ac)" ;;
-        4)     echo "WiFi 4 (802.11n)" ;;
-        *)     echo "未知" ;;
-    esac
-}
-hs_wifi_gen_label() { _hs_gen_label_of "$(hs_wifi_gen)"; }
-
-# 代际来源（面板/日志里便于判断"这个结论是怎么来的"）
-hs_wifi_gen_source() {
-    case "$(conf_get hotspot_wifi_gen)" in
-        ''|auto) ;;
-        *) echo "配置指定"; return 0 ;;
-    esac
-    if _hgs=$(_hs_platform_gen); then echo "平台表"; return 0; fi
-    [ -f "$HS_GEN_PROBE_FILE" ] && { echo "运行时探测"; return 0; }
-    echo "未知"
-}
-
-# ---------------- hostapd 配置 ----------------
-
-hs_gen_conf() {
-    hs_effective
-    _s=$(hotspot_ssid)
-    _k=$(hotspot_pass)
-    _mx=$(hotspot_max); [ -n "$_mx" ] || _mx=8
-    _h=$(hotspot_hidden)
-    _acl=$(hotspot_acl)
-
-    mkdir -p /var/lib/wifi 2>/dev/null
-    touch "$HS_ACCEPT" "$HS_DENY" 2>/dev/null
-
-    {
-        echo "interface=$HS_IFACE"
-        echo "driver=nl80211"
-        echo "bridge=$(tether_if)"
-        echo "ssid=$_s"
-        if [ "$HS_E_MODE" = "5G" ]; then echo "hw_mode=a"; else echo "hw_mode=g"; fi
-        echo "channel=$HS_E_CH"
-        echo "ieee80211n=1"
-        if [ -n "$HS_E_HT40" ]; then
-            echo "ht_capab=[HT40$HS_E_HT40][SHORT-GI-20][SHORT-GI-40]"
-        else
-            echo "ht_capab=[SHORT-GI-20]"
-        fi
-        if [ "$HS_E_MODE" = "5G" ]; then
-            echo "ieee80211ac=1"
-            echo "vht_oper_chwidth=$HS_E_CHWIDTH"
-            [ -n "$HS_E_CENTER" ] && echo "vht_oper_centr_freq_seg0_idx=$HS_E_CENTER"
-        fi
-        # ★ 代际分叉：WiFi6 机型走 HE（802.11ax）参数段。
-        #   不同代际的 AP 逻辑必须分开写，绝不能拿 WiFi5 的模板去控制 WiFi6
-        #   （he_* 与 vht_* 的信道/中心频点折算规则不同，混用会起不来或起成畸形 BSS）。
-        #   变更代际后需要重启 hostapd 生效。
-        case "$(hs_wifi_gen)" in
-            6|6e)
-                echo "ieee80211ax=1"
-                if [ "$HS_E_MODE" = "5G" ]; then
-                    # 5GHz：沿用与 VHT 相同的中心频点折算（20/40 -> 信道号，80 -> 中心频点）
-                    echo "he_oper_chwidth=$HS_E_CHWIDTH"
-                    [ -n "$HS_E_CENTER" ] && echo "he_oper_centr_freq_seg0_idx=$HS_E_CENTER"
-                else
-                    echo "he_oper_chwidth=0"
-                    echo "he_oper_centr_freq_seg0_idx=$HS_E_CH"
-                fi
-                ;;
-        esac
-        echo "country_code=CN"
-        echo "wmm_enabled=1"
-        echo "auth_algs=1"
-        echo "ignore_broadcast_ssid=$_h"
-        echo "max_num_sta=$_mx"
-        case "$_acl" in
-            whitelist) echo "macaddr_acl=1"; echo "accept_mac_file=$HS_ACCEPT" ;;
-            *)         echo "macaddr_acl=0"; echo "deny_mac_file=$HS_DENY" ;;
-        esac
-        echo "wpa=2"
-        echo "wpa_passphrase=$_k"
-        echo "wpa_key_mgmt=WPA-PSK"
-        echo "wpa_pairwise=CCMP"
-        echo "rsn_pairwise=CCMP"
-        echo "ctrl_interface=$HS_CTRL"
-    } > "$HS_CONF" 2>/dev/null
-}
-
-# ---------------- wlan0 交接 / 网桥 / DHCP / NAT ----------------
-
-# 解除射频软屏蔽（connmanctl disable wifi 会置软屏蔽）
-hs_rfkill_unblock() {
-    rfkill unblock wifi 2>/dev/null
-    for _f in /sys/class/rfkill/rfkill*; do
-        [ "$(cat "$_f/type" 2>/dev/null)" = "wlan" ] && echo 0 > "$_f/soft" 2>/dev/null
-    done
-}
-
-# 把 wlan0 从 connman 手里拿过来：禁用 wifi 技术 + 解 rfkill + 杀 wpa_supplicant
-hs_release_wlan() {
-    # 2026-09-28: connman 的 wifi tether / 自动 SoftAP 会让它给 wlan0 上电并扫描，
-    # 与 hostapd 抢同一块网卡（实测扫描就是 connman 发的）。这里连同 tether 一起关掉。
-    hs_ctl tether wifi off >/dev/null 2>&1
-    hs_ctl disable wifi >/dev/null 2>&1
-    hs_rfkill_unblock
-    ps 2>/dev/null | grep -q '[w]pa_supplicant' && killall wpa_supplicant 2>/dev/null
-    return 0
-}
-
-# 保证 tether 网桥存在、有地址、已开转发；顺带把存在的 USB 网卡桥进来
-hs_ensure_bridge() {
-    _b=$(tether_if)
-    brctl show "$_b" >/dev/null 2>&1 || brctl addbr "$_b" 2>/dev/null
-    if ! ip -4 addr show "$_b" 2>/dev/null | grep -q 'inet '; then
-        ifconfig "$_b" "$(hotspot_dhcp_ip)" netmask "$(hotspot_dhcp_mask)" up 2>/dev/null
-    else
-        ifconfig "$_b" up 2>/dev/null
-    fi
-    echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null
-
-    for _u in usb0 sipa_usb0; do
-        [ -e "/sys/class/net/$_u" ] || continue
-        brctl show "$_b" 2>/dev/null | grep -q "[[:space:]]$_u$" && continue
-        ip link show "$_u" 2>/dev/null | grep -q 'state UP' || continue
-        brctl addif "$_b" "$_u" 2>/dev/null
-    done
-}
-
-# connman 自身是否还在做 tether（USB 等）。是则让 connman 管 DHCP，避免两个 DHCP 抢答
-hs_connman_tethering() {
-    hs_ctl technologies 2>/dev/null | grep -q 'Tethering = True'
-}
-
-# busybox udhcpd 在 tether 桥上提供 DHCP（实测 connman 不再做 wifi tether 时必须自备）
-hs_ensure_dhcp() {
-    _b=$(tether_if)
-    [ -d "/sys/class/net/$_b" ] || return 0
-    _ip=$(ifconfig "$_b" 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')
-    [ -n "$_ip" ] || return 0
-    hs_connman_tethering && return 0
-
-    _start=$(hotspot_dhcp_start)
-    _end=$(hotspot_dhcp_end)
-    _ttl=$(hotspot_dhcp_ttl)
-    cat > "$HS_UDHCPD_CONF" 2>/dev/null <<EOF
-start $_start
-end $_end
-max_leases 200
-interface $_b
-option subnet $(hotspot_dhcp_mask)
-option router $_ip
-option dns 114.114.114.114
-option dns 223.5.5.5
-option lease $_ttl
-lease_file /var/lib/misc/udhcpd.leases
-EOF
-    mkdir -p /var/lib/misc 2>/dev/null
-    touch /var/lib/misc/udhcpd.leases 2>/dev/null
-    if [ -z "$(pidof udhcpd)" ]; then
-        /usr/sbin/udhcpd -f "$HS_UDHCPD_CONF" >/dev/null 2>&1 &
-        sleep 1
-        [ -n "$(pidof udhcpd)" ] && logi "udhcpd 已启动 range=$_start-$_end"
-    fi
-}
-
-# NAT：让网段客户端经上游接口出网（幂等，缺失才加）
-hs_ensure_nat() {
-    _b=$(tether_if)
-    _net="$(hotspot_dhcp_ip)/$(hotspot_dhcp_mask)"
-    _up=$(ip route show default 2>/dev/null | sed -n '1p' | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}')
-    [ "$_up" = "$_b" ] && _up=""
-    if [ -n "$_up" ]; then
-        iptables -t nat -C POSTROUTING -s "$_net" -o "$_up" -j MASQUERADE 2>/dev/null || \
-            iptables -t nat -A POSTROUTING -s "$_net" -o "$_up" -j MASQUERADE 2>/dev/null
-    fi
-    iptables -C FORWARD -s "$_net" -j ACCEPT 2>/dev/null || iptables -A FORWARD -s "$_net" -j ACCEPT 2>/dev/null
-    iptables -C FORWARD -d "$_net" -j ACCEPT 2>/dev/null || iptables -A FORWARD -d "$_net" -j ACCEPT 2>/dev/null
-}
-
-# ---------------- 状态 ----------------
-
-# 热点是否在广播：hostapd 进程在，且 wlan0 在 tether 桥里
-# 只判"进程在+在桥里"会漏掉「固件卡死但 hostapd 没崩」的假活:
-# 进程在、桥也在、beacon 已停, 面板/客户端都连不上。
-# 实测 sc2355 驱动 RX 超时(sprdwl_rx_mh_addr_process: out of time)后正是这个状态,
-# 靠控制口 hostapd_cli status 探活 + 连续软重启失败升级驱动重载兜底。
-hotspot_is_up() {
-    hs_running || return 1
-    ls "/sys/class/net/$(tether_if)/brif/" 2>/dev/null | grep -qx "$HS_IFACE" || return 1
-    # 控制口无响应 / 状态非 ENABLED = 卡死, 必须重启
-    [ "$(hotspot_ap_state 2>/dev/null)" = "ENABLED" ] || return 1
-    return 0
-}
-
-hotspot_ap_state() { hs_cli status 2>/dev/null | sed -n 's/^state=//p' | head -n 1; }
-
-hotspot_status() {
-    hs_effective
-    echo "热点状态: $(hotspot_is_up && echo 运行中 || echo 未运行)（hostapd 状态: $(hotspot_ap_state)）"
-    echo "自动开启: $( [ "$(hotspot_autostart)" = 1 ] && echo 是 || echo 否 )"
-    echo "SSID:     $(hotspot_ssid)"
-    echo "密码:     $(hotspot_pass)"
-    echo "频段:     $(hotspot_mode)"
-    echo "WiFi 标准: $(hs_wifi_gen_label)（来源: $(hs_wifi_gen_source)；探测: $( [ -f "$HS_GEN_PROBE_FILE" ] && echo "$(cat "$HS_GEN_PROBE_FILE" 2>/dev/null)" || echo 未探测 )）"
-    echo "信道:     $HS_E_CH（0=自动，已折算为实际值）"
-    echo "带宽:     请求 $(hotspot_bandwidth)MHz / 实际 ${HS_E_BW}MHz"
-    echo "隐藏SSID: $(hotspot_hidden)"
-    echo "最大连接: $(hotspot_max) 台"
-    echo "名单模式: $(hotspot_acl)"
-    echo "桥接口:   $(tether_if)（$(hotspot_dhcp_ip)）"
-    echo "桥成员:   $(ls /sys/class/net/$(tether_if)/brif/ 2>/dev/null | tr '\n' ' ')"
-    echo "DHCP:     $( [ -n "$(pidof udhcpd)" ] && echo "udhcpd 运行中" || echo "未运行" )"
-    # 2026-10-26: 楔死判据。默认看 carrier（楔死时 wlan0 掉 carrier=0，正常恒为 1）；
-    # beacon 不计入 tx_packets，所以不看"出包计数"。排障时先看这一行。
-    _bcr=$(cat "/sys/class/net/${HS_IFACE}/carrier" 2>/dev/null)
-    _bm=0
-    if [ -f "$HS_BEACON_STATE" ]; then
-        read _bm < "$HS_BEACON_STATE" 2>/dev/null
-        case "$_bm" in ''|*[!0-9]*) _bm=0 ;; esac
-    fi
-    if [ "$_bcr" = "1" ]; then
-        echo "射频:     正常(carrier=1)  判据=$(hs_beacon_mode)"
-    else
-        echo "射频:     异常(carrier=${_bcr:-无}) 连续 ${_bm}/${HS_BEACON_MISS_MAX} 次(看护将复位)"
-    fi
-}
-
-# ---------------- 启动 / 停止 ----------------
-
-hs_ensure_wlan() {
-    # 2026-09-28: 先等驱动自己把 wlan0 枚举出来再说。开机早期 sprdwl_ng 加载慢，
-    # 一上来就判"不存在"并 rmmod/modprobe 会白等（实测重载一次能拖到 2 分钟），
-    # 而且在固件刚起来时重载驱动更容易把 WCN 搞挂。
-    _i=0
-    while [ "$_i" -lt 150 ]; do
-        ls "/sys/class/net/$HS_IFACE" >/dev/null 2>&1 && { hs_rfkill_unblock; return 0; }
-        sleep 0.1
-        _i=$((_i + 1))
-    done
-
-    logw "wlan0 15s 内未出现，重载 sprdwl_ng 驱动"
-    killall hostapd 2>/dev/null
-    /sbin/rmmod sprdwl_ng 2>/dev/null
-    sleep 3
-    /sbin/modprobe sprdwl_ng 2>/dev/null
-
-    # 重载后驱动枚举可能很慢，等满 30s 再放弃
-    _i=0
-    while [ "$_i" -lt 300 ]; do
-        ls "/sys/class/net/$HS_IFACE" >/dev/null 2>&1 && { hs_rfkill_unblock; return 0; }
-        sleep 0.1
-        _i=$((_i + 1))
-    done
-    return 1
-}
-
-hs_start() {
-    hs_ensure_wlan || { HS_MSG="WiFi 接口异常：wlan0 不存在"; return 1; }
-    hs_release_wlan
-    hs_ensure_bridge
-    hs_gen_conf
-
-    # 必须复位 wlan0：实测杀 wpa_supplicant 后不 down/up，hostapd 会卡在 HT_SCAN 后退出
-    killall hostapd 2>/dev/null
-    ifconfig "$HS_IFACE" down 2>/dev/null
-    sleep 1
-    ifconfig "$HS_IFACE" up 2>/dev/null
-    sleep 2
-    rm -rf "$HS_CTRL"
-    setsid /usr/sbin/hostapd -B -i "$HS_IFACE" -P "$HS_PIDFILE" "$HS_CONF" >/dev/null 2>&1 </dev/null
-
-    _i=0
-    while [ "$_i" -lt 30 ]; do
-        hs_running && break
-        sleep 0.5
-        _i=$((_i + 1))
-    done
-    if ! hs_running; then
-        HS_MSG="hostapd 启动失败"
-        logw "hostapd 启动失败（配置见 $HS_CONF）"
-        return 1
-    fi
-
-    # 等它把 wlan0 桥进 tether（beacon 就绪）
-    _i=0
-    while [ "$_i" -lt 20 ]; do
-        ls "/sys/class/net/$(tether_if)/brif/" 2>/dev/null | grep -qx "$HS_IFACE" && break
-        sleep 0.5
-        _i=$((_i + 1))
-    done
-
-    hs_ensure_dhcp
-    hs_ensure_nat
-    logi "hostapd 已启动 ssid=$(hotspot_ssid) $(hotspot_mode) ch=$HS_E_CH bw=${HS_E_BW}MHz state=$(hotspot_ap_state)"
-    return 0
-}
-
-hs_stop() {
-    killall hostapd 2>/dev/null
-    _i=0
-    while [ "$_i" -lt 20 ]; do
-        hs_running || break
-        sleep 0.5
-        _i=$((_i + 1))
-    done
-    hs_running && killall -9 hostapd 2>/dev/null
-    return 0
-}
-
-# ---------------- 对外操作 ----------------
-
-hotspot_restart() {
-    # HS_NO_RESTART=1 时只写配置不重启（hotspot_apply_all 批量下发用，
-    # 避免每个参数各重启一次 hostapd）
-    [ "$HS_NO_RESTART" = "1" ] && return 0
-    hs_stop
-    hs_start && { HS_MSG="热点已重启（${HS_E_MODE} CH${HS_E_CH} ${HS_E_BW}MHz）"; return 0; }
-    HS_MSG="${HS_MSG:-热点启动失败}"
-    return 1
-}
-
-hotspot_on() {
-    conf_set hotspot_autostart 1
-    if hotspot_is_up; then HS_MSG="热点已在运行"; return 0; fi
-    if hotspot_restart; then HS_MSG="热点已开启"; return 0; fi
-    return 1
-}
-
-hotspot_off() {
-    conf_set hotspot_autostart 0
-    hs_stop
-    if ! hotspot_is_up; then HS_MSG="热点已关闭，并停用自动开启"; return 0; fi
-    HS_MSG="热点关闭失败，仍在运行"
-    return 1
-}
-
-# 改 SSID / 密码（写 fyapp.conf，重启 hostapd 生效）
-hotspot_set_ssid_pass() {
-    _s=$1
-    _k=$2
-    hs_valid_ssid "$_s" || { HS_MSG="SSID 非法（1~32 字节，支持中文）"; return 1; }
-    if [ -n "$_k" ]; then
-        hs_valid_pass "$_k" || { HS_MSG="密码非法（8~63 字节，不含空格）"; return 1; }
-    else
-        _k=$(hotspot_pass)
-    fi
-    _was_up=0; hotspot_is_up && _was_up=1
-    conf_set hotspot_ssid "$_s"
-    conf_set hotspot_pass "$_k"
-    if [ "$_was_up" = "1" ]; then
-        hotspot_restart || return 1
-        HS_MSG="SSID/密码已更新并生效"
-    else
-        HS_MSG="SSID/密码已保存（热点关闭中，开启后生效）"
-    fi
-    return 0
-}
-
-# 改信道（按当前频段校验；0=自动折算为默认值）。不重启整机，只重启 hostapd。
-hotspot_set_channel() {
-    _n=$1
-    case "$_n" in ''|*[!0-9]*) HS_MSG="信道必须是 0 或正整数（0=自动）"; return 1 ;; esac
-    if [ "$(hotspot_mode)" = "5G" ]; then
-        if [ "$_n" != "0" ]; then
-            hs_valid_5g_ch "$_n" || { HS_MSG="5G 信道非法（可选 36/40/44/48/149/153/157/161/165）"; return 1; }
-        fi
-    else
-        if [ "$_n" != "0" ]; then
-            hs_valid_2g_ch "$_n" || { HS_MSG="2.4G 信道非法（1~13）"; return 1; }
-        fi
-    fi
-    conf_set hotspot_channel "$_n"
-
-    # 当前带宽若与该信道不兼容，自动收敛宽度并告知
-    _bw=$(hotspot_bandwidth)
-    hs_effective
-    conf_set hotspot_bandwidth "$HS_E_BW"
-
-    if hotspot_is_up; then
-        hotspot_restart || return 1
-    fi
-    HS_MSG="信道已设为 $_n（实际 CH${HS_E_CH}，带宽 ${HS_E_BW}MHz）"
-    return 0
-}
-
-# 改带宽（按频段校验：2.4G 20/40；5G 20/40/80；本机不支持 160）
-hotspot_set_bandwidth() {
-    case "$1" in
-        20|40)
-            _bw=$1
-            ;;
-        80)
-            if [ "$(hotspot_mode)" != "5G" ]; then
-                HS_MSG="2.4G 只支持 20/40MHz"; return 1
-            fi
-            _bw=$1
-            ;;
-        *) HS_MSG="带宽只能是 20/40/80 MHz（本机不支持 160MHz）"; return 1 ;;
-    esac
-
-    conf_set hotspot_bandwidth "$_bw"
-
-    # 若当前信道不支持该宽度，自动挑一个支持的信道（仅 5G）
-    if [ "$(hotspot_mode)" = "5G" ]; then
-        _ch=$(hotspot_channel)
-        case "$_bw" in
-            80)  [ -z "$(hs_center80 "$_ch")" ]  && { conf_set hotspot_channel 36; } ;;
-        esac
-    fi
-
-    hs_effective
-    if hotspot_is_up; then
-        hotspot_restart || return 1
-    fi
-    HS_MSG="带宽已设为 ${HS_E_BW}MHz（${HS_E_MODE} CH${HS_E_CH}）"
-    return 0
-}
-
-hotspot_set_hidden() {
-    case "$1" in
-        on|1)  _v=1 ;;
-        off|0) _v=0 ;;
-        *) HS_MSG="参数应为 on 或 off"; return 1 ;;
-    esac
-    conf_set hotspot_hidden "$_v"
-    hs_effective; hs_gen_conf
-    if hotspot_is_up; then
-        hotspot_restart || return 1
-    fi
-    [ "$_v" = 1 ] && HS_MSG="SSID 已隐藏" || HS_MSG="SSID 已恢复广播"
-    return 0
-}
-
-hotspot_set_mode() {
-    case "$1" in
-        2.4|2.4g|2.4G|24) _nm=2.4G ;;
-        5|5g|5G)           _nm=5G ;;
-        *) HS_MSG="参数应为 2.4 或 5"; return 1 ;;
-    esac
-    if [ "$(hotspot_mode)" = "$_nm" ]; then HS_MSG="当前已是 $_nm 频段"; return 0; fi
-
-    conf_set hotspot_mode "$_nm"
-    # 信道与带宽按新频段修正
-    _ch=$(hotspot_channel)
-    _bw=$(hotspot_bandwidth)
-    if [ "$_nm" = "5G" ]; then
-        hs_valid_5g_ch "$_ch" || { _ch=36; conf_set hotspot_channel 36; }
-        case "$_bw" in 20|40|80) ;; *) conf_set hotspot_bandwidth 80 ;; esac
-    else
-        hs_valid_2g_ch "$_ch" || { _ch=$(hotspot_channel); hs_valid_2g_ch "$_ch" || { conf_set hotspot_channel 1; }; }
-        case "$_bw" in 20|40) ;; *) conf_set hotspot_bandwidth 20 ;; esac
-    fi
-
-    if hotspot_is_up; then
-        hotspot_restart || return 1
-    fi
-    hs_effective
-    HS_MSG="已切换为 $_nm 频段（CH${HS_E_CH} ${HS_E_BW}MHz）"
-    return 0
-}
-
-hotspot_set_max() {
-    case "$1" in ''|*[!0-9]*) HS_MSG="最大连接数必须是正整数"; return 1 ;; esac
-    [ "$1" -ge 1 ] && [ "$1" -le 10 ] || { HS_MSG="最大连接数范围 1~10"; return 1; }
-    conf_set hotspot_max "$1"
-    if hotspot_is_up; then
-        hotspot_restart || return 1
-    fi
-    HS_MSG="最大连接数已设为 $1"
-    return 0
-}
-
-# 改后台地址/DHCP 池：ip mask start end ttl
-hotspot_set_dhcp() {
-    _ip=$1; _mask=$2; _s=$3; _e=$4; _ttl=$5
-    [ -n "$_ip" ] || { HS_MSG="缺少后台地址"; return 1; }
-    [ -n "$_mask" ] || _mask=255.255.255.0
-    [ -n "$_ttl" ] || _ttl=86400
-    conf_set dhcp_pool "$_ip,$_mask,$_s,$_e,$_ttl"
-    if hotspot_is_up; then
-        hotspot_restart || return 1
-    fi
-    HS_MSG="后台地址已改为 $_ip（需用 http://$_ip/ 重新打开面板）"
-    return 0
-}
-
-# 面板「全部保存」：一次性下发 SSID/密码/信道。
-# 前端串行调多个保存接口时，每个都会各自重启一次 hostapd（实测每次约 5s）；
-# 这里各 setter 只写配置，最后统一重启一次，总耗时降到一次重启。
-# 2026-10-24：对齐原厂 WiFi 控制集（原厂无可调带宽/最大连接数），applyall 收窄为 3 参；
-# 带宽仍由 hotspot_bandwidth() 读取 fyapp.conf（默认 5G=80MHz），仅不再提供面板入口。
-hotspot_apply_all() {
-    HS_NO_RESTART=1
-    hotspot_set_ssid_pass "$1" "$2" || { HS_NO_RESTART=0; return 1; }
-    hotspot_set_channel "$3"          || { HS_NO_RESTART=0; return 1; }
-    HS_NO_RESTART=0
-
-    if hotspot_is_up; then
-        hotspot_restart || return 1
-        HS_MSG="WiFi 设置已全部生效（名称 / 密码 / 信道）"
-    else
-        HS_MSG="WiFi 设置已保存（热点关闭中，开启后生效）"
-    fi
-    return 0
-}
-
-# ---------------- connmand 保活（蜂窝数据/网关前提） ----------------
-
-connmand_ensure() {
-    [ -x "$CM_BIN" ] || return 0
-    ps 2>/dev/null | grep -q '[c]onnmand' && return 0
-
-    _now=$(date +%s)
-    _last=$(cat "$CM_RETRY_STAMP" 2>/dev/null)
-    [ -n "$_last" ] || _last=0
-    [ $((_now - _last)) -lt "$CM_RETRY_GAP" ] && return 0
-
-    logw "connmand 未运行，尝试拉起"
-    setsid "$CM_BIN" -n >/tmp/.fyapp_cm.$$.log 2>&1 </dev/null &
-    _i=0
-    while [ "$_i" -lt 10 ]; do
-        ps 2>/dev/null | grep -q '[c]onnmand' && break
-        sleep 0.5
-        _i=$((_i + 1))
-    done
-    rm -f /tmp/.fyapp_cm.$$.log 2>/dev/null
-    if ps 2>/dev/null | grep -q '[c]onnmand'; then
-        logi "connmand 已拉起"
-        rm -f "$CM_RETRY_STAMP"
-        rm -f "$HS_STAMP"
-    else
-        logw "connmand 拉起后仍退出，${CM_RETRY_GAP}s 后重试"
-        printf '%s' "$_now" > "$CM_RETRY_STAMP" 2>/dev/null
-    fi
-    return 0
-}
-
-# 固件卡死复位：sc2355(sprdwl_ng) 偶发 RX 超时把射频楔住，只重启 hostapd 没用
-#（接口还在但 beacon 已停、控制口可能也卡），必须卸载/重载驱动让固件重新初始化。
-# dmesg 里 sprdwl_rx_mh_addr_process: out of time 就是该楔死的先兆。
-hs_driver_reload() {
-    logw "热点连续失败，重载 sprdwl_ng 驱动以复位固件"
-    killall hostapd 2>/dev/null
-    ifconfig "$HS_IFACE" down 2>/dev/null
-    /sbin/rmmod sprdwl_ng 2>/dev/null
-    sleep 2
-    /sbin/modprobe sprdwl_ng 2>/dev/null
-    _i=0
-    while [ "$_i" -lt 300 ]; do
-        ls "/sys/class/net/$HS_IFACE" >/dev/null 2>&1 && { hs_rfkill_unblock; return 0; }
-        sleep 0.1
-        _i=$((_i + 1))
-    done
-    logw "驱动重载后 ${HS_IFACE} 仍未出现"
-    return 1
-}
-
-# 拉起/复位一整套：按连续失败计数决定是否升级驱动重载，再软重启 hostapd。返回 0=成功
-# 连续软重启失败 = 固件大概率已楔死，升级为驱动重载一劳永逸复位。
-hotspot_bring_up() {
-    _fc=$(cat "$HS_FAIL_COUNT" 2>/dev/null); [ -n "$_fc" ] || _fc=0
-    if [ "$_fc" -ge 2 ]; then
-        hs_driver_reload || logw "驱动重载失败，仍尝试软重启 hostapd"
-        _fc=0
-    fi
-    hs_effective; hs_gen_conf
-    if hs_start; then
-        rm -f "$HS_FAIL_COUNT"
-        # 刚拉起: 清掉 beacon 采样基准, 避免拿 AP 停机期间的旧计数去比对而误判楔死
-        rm -f "$HS_BEACON_STATE"
-        logi "热点已拉起"
-        return 0
-    fi
-    _fc=$((_fc + 1)); printf '%s' "$_fc" > "$HS_FAIL_COUNT" 2>/dev/null
-    return 1
-}
-
-# beacon / 楔死检测（2026-10-26 定案：判据用 **carrier，不用 tx 计数**）。
-#   ⚠️ 血的教训：wlan0 的 tx_packets **不含 beacon** —— 20240118 与 20240429 两个批次
-#   实测一致：AP 正常广播，无客户端时 tx 只有分钟级 +1；驱动重载后依然如此。
-#   拿"tx 零增长"当判据会把好好的 AP 判成楔死 → 每 60~90s 软重启 hostapd、
-#   每 90s 升级驱动重载，WiFi 反复断 1 分钟（97255124596894 实测 hostapd pid
-#   一路在变 3853→25996→30108）。
-#   楔死的可靠特征是 **carrier=0 / operstate=down**（913 实测），正常时恒为 1，
-#   与 beacon 计不计入 tx 完全无关。
-#   返回 0 = 判定楔死；1 = 正常（或样本不足/取不到，一律不判死，避免误杀）。
-#   每次 hotspot_ensure(30s 一拍)采样一次，状态落在 HS_BEACON_STATE。
-#
-#   mode: off=不判 / auto=carrier 判据（默认）/ tx=旧 tx 零增长判据
-#   （只有确认某固件 beacon 计入 tx 时才人工开 tx：`fyapp hotspot beacon tx`）
-# 本机内核 build 日期(YYYYMMDD)，取自 /proc/version 末尾的构建时间戳。
-# 刷机包靠它 + WiFi 节点 compatible 选变体固件（见 variant.map）；排障时 `fyapp hotspot
-# fingerprint` 的第一行就是它。取不到就返回 1（调用方显示为空，不影响判据）。
-hs_kbuild() {
-    _kby=""; _kbm=""; _kbd=""
-    for _t in $(cat /proc/version 2>/dev/null); do
-        case "$_t" in
-            Jan) _kbm=01 ;; Feb) _kbm=02 ;; Mar) _kbm=03 ;; Apr) _kbm=04 ;;
-            May) _kbm=05 ;; Jun) _kbm=06 ;; Jul) _kbm=07 ;; Aug) _kbm=08 ;;
-            Sep) _kbm=09 ;; Oct) _kbm=10 ;; Nov) _kbm=11 ;; Dec) _kbm=12 ;;
-            [0-9]|[0-9][0-9]) _kbd=$_t ;;
-            20[0-9][0-9])     _kby=$_t ;;
-        esac
-    done
-    [ -n "$_kby" ] && [ -n "$_kbm" ] && [ -n "$_kbd" ] || return 1
-    printf '%s%s%02d\n' "$_kby" "$_kbm" "$_kbd"
-}
-
-hs_beacon_mode() {
-    case "$(conf_get hs_beacon_mode 2>/dev/null | tr -d '\r')" in
-        off|OFF|0) echo off; return 0 ;;
-        tx|TX|1)   echo tx;  return 0 ;;
-    esac
-    echo auto
-}
-
-hs_beacon_stalled() {
-    # ⓿ 冷却期(刚做过驱动重载): 固件重新初始化要几十秒, 这期间别再判死, 否则会
-    #    连着做破坏性重载 —— 每一次都伴随约 1 分钟的 WiFi 断网。
-    #    ⚠️ 必须放在判据之前：原先放在 case 之后，各分支都 return 了，这段是死代码。
-    if [ -f "$HS_BEACON_COOL" ]; then
-        _ct=$(cat "$HS_BEACON_COOL" 2>/dev/null)
-        case "$_ct" in ''|*[!0-9]*) _ct=0 ;; esac
-        if [ $(( $(date +%s) - _ct )) -lt "$HS_BEACON_COOL_SEC" ] 2>/dev/null; then
-            rm -f "$HS_BEACON_STATE"
-            return 1
-        fi
-        rm -f "$HS_BEACON_COOL"
-    fi
-    # ① 判据选择
-    case "$(hs_beacon_mode)" in
-        off)
-            rm -f "$HS_BEACON_STATE"
-            return 1 ;;
-        auto)
-            # carrier 判据：楔死时 wlan0 掉到 carrier=0 / operstate=down，正常恒为 1
-            _cr=$(cat "/sys/class/net/${HS_IFACE}/carrier" 2>/dev/null)
-            case "$_cr" in
-                ''|*[!0-9]*) rm -f "$HS_BEACON_STATE"; return 1 ;;   # 读不到=样本不足
-                1)           rm -f "$HS_BEACON_STATE"; return 1 ;;   # 正常
-            esac
-            _cm=0
-            if [ -f "$HS_BEACON_STATE" ]; then
-                read _cm < "$HS_BEACON_STATE" 2>/dev/null
-                case "$_cm" in ''|*[!0-9]*) _cm=0 ;; esac
-            fi
-            _cm=$((_cm + 1))
-            printf '%s\n' "$_cm" > "$HS_BEACON_STATE" 2>/dev/null
-            [ "$_cm" -ge "$HS_BEACON_MISS_MAX" ] && return 0
-            return 1 ;;
-        tx)
-            # 仅在确认本固件 beacon 计入 tx 时人工开启
-            _tx=$(awk '/^ *wlan0:/{print $11}' /proc/net/dev 2>/dev/null)
-            case "$_tx" in ''|*[!0-9]*) rm -f "$HS_BEACON_STATE"; return 1 ;; esac
-            _ltx=""; _miss=0
-            if [ -f "$HS_BEACON_STATE" ]; then
-                read _ltx _miss < "$HS_BEACON_STATE" 2>/dev/null
-                case "$_miss" in ''|*[!0-9]*) _miss=0 ;; esac
-            fi
-            if [ -n "$_ltx" ] && [ "$_tx" != "$_ltx" ]; then
-                _miss=0
-            else
-                _miss=$((_miss + 1))
-            fi
-            printf '%s %s\n' "$_tx" "$_miss" > "$HS_BEACON_STATE" 2>/dev/null
-            [ "$_miss" -ge "$HS_BEACON_MISS_MAX" ] && return 0
-            return 1 ;;
-    esac
-    return 1
-}
-
-# 主循环：按配置保证热点处于开启状态
-#
-# 健康判定(hotspot_is_up)已含：进程在 + wlan0 在桥 + 控制口 hostapd_cli status
-# 回 ENABLED。控制口卡死型"假活"(hostapd 进程在但 CLI 无响应)会被 ap_state 探活
-# 抓到并重启；纯固件楔死(CLI 仍应答但 beacon 已停)则由 hs_beacon_stalled 抓出。
-#
-# ★ 2026-10-26 定案(再次推翻 10-25 的结论)：wlan0 的 tx_packets **不含 beacon**。
-#   跨批次实测一致：20240118 批次(913/97257124985562) 与 20240429 批次(97255124596894)
-#   在 AP 正常广播、hostapd ENABLED 的情况下，无客户端时 tx 只有分钟级 +1；
-#   即使 rmmod/modprobe sprdwl_ng 重载驱动后亦然。所以"tx 零增长"根本不是楔死证据。
-#   97255124596894 就因为按 tx 判死，看护每 60~90s 软重启 hostapd(pid 一路在变
-#   3853→25996→30108)，WiFi 反复断 1 分钟 —— 血的教训。
-#   楔死唯一可靠特征 = **carrier=0 / operstate=down**（正常恒为 1），与 tx 无关。
-#   误杀风险控制：carrier 必须连续 2 次采样(60s)为 0 才软重启，连续 3 次才驱动重载，
-#   重载后 5 分钟冷却期内不再判死。
-hotspot_ensure() {
-    [ "$(hotspot_autostart)" = "1" ] || return 0
-
-    # ★★ 2026-12-18 修「老机 WiFi 没了（wlan0 down / 客户端搜不到 SSID）」：
-    #   实测老机 phy1 变成 `Soft blocked: yes`，于是 `ip link set wlan0 up`
-    #   直接回 `RTNETLINK answers: Operation not possible due to RF-kill`，
-    #   wlan0 永远 down、carrier 读不到 → hostapd 起来也无法 ENABLED/无法发 beacon。
-    #   原因：`hs_rfkill_unblock` 原来只在 `hs_release_wlan`（AP 启动那一刻）调用，
-    #   **运行中**被谁重新 soft block（connman 掉电 / 驱动重载 / 面板开关）就没人管了。
-    #   对策：每轮 ensure 先复查 rfkill，被 block 就地解除，再拉接口。
-    if [ -f /sys/class/rfkill/rfkill0/soft ] || ls /sys/class/rfkill/rfkill* >/dev/null 2>&1; then
-        _rf_blocked=0
-        for _rf in /sys/class/rfkill/rfkill*; do
-            [ -d "$_rf" ] || continue
-            [ "$(cat "$_rf/type" 2>/dev/null)" = "wlan" ] || continue
-            [ "$(cat "$_rf/soft" 2>/dev/null)" = "1" ] && _rf_blocked=1
-        done
-        if [ "$_rf_blocked" = "1" ]; then
-            hs_rfkill_unblock
-            sleep 1
-            # 解 rfkill 后接口仍可能是 down，补一次 up
-            [ -e "/sys/class/net/${HS_IFACE}" ] && {
-                _ops=$(cat "/sys/class/net/${HS_IFACE}/operstate" 2>/dev/null)
-                case "$_ops" in
-                    up|unknown) ;;
-                    *) ip link set "$HS_IFACE" up 2>/dev/null ;;
-                esac
-            }
-            logw "wlan0 曾被 rfkill soft-block，已解除并拉起接口"
-        fi
-    fi
-
-    if hotspot_is_up; then
-        hs_ensure_bridge
-        hs_ensure_dhcp
-        hs_ensure_nat
-        rm -f "$HS_FAIL_COUNT"
-        # 固件楔死：一切都"看着正常"，就是不出 beacon（用户侧 = WiFi 搜不到）
-        if hs_beacon_stalled; then
-            _bm=$(awk '{print $1}' "$HS_BEACON_STATE" 2>/dev/null)
-            case "$_bm" in ''|*[!0-9]*) _bm=0 ;; esac
-            logw "热点疑似楔死：${HS_IFACE} carrier=0 连续 ${_bm} 次采样，复位中"
-            if [ "$_bm" -ge "$HS_BEACON_DRIVER_AT" ]; then
-                logw "软重启未能恢复 beacon，升级为驱动重载(sprdwl_ng)"
-                hs_driver_reload
-                printf '%s' "$(date +%s)" > "$HS_BEACON_COOL" 2>/dev/null
-                rm -f "$HS_BEACON_STATE"    # 重载后计数会清零重来，重设基准
-            fi
-            # 注意: 软重启路径【故意不清】HS_BEACON_STATE —— 保留 miss 才能在下一次
-            # 仍零增长时累加到 HS_BEACON_DRIVER_AT 升级为驱动重载；若这里清了，
-            # miss 永远回到 1，就再也升不了级(楔死会一直只做无效软重启)。
-            hs_start >/dev/null 2>&1
-        fi
-        return 0
-    fi
-    _now=$(date +%s)
-    _last=$(cat "$HS_STAMP" 2>/dev/null); [ -n "$_last" ] || _last=0
-    [ $((_now - _last)) -lt "$HS_RETRY_GAP" ] && return 0
-
-    logw "热点未运行/失活，尝试拉起"
-    if hotspot_bring_up; then
-        rm -f "$HS_STAMP"
-    else
-        logw "热点拉起失败，${HS_RETRY_GAP}s 后重试(连续失败=$(cat "$HS_FAIL_COUNT" 2>/dev/null))"
-        printf '%s' "$_now" > "$HS_STAMP" 2>/dev/null
-    fi
-    return 0
-}
-
-# ---------------- 命令行 ----------------
-# fyapp hotspot status|on|off|restart
-# fyapp hotspot ssid <名称> [密码] | pass <密码>
-# fyapp hotspot channel <n> | bandwidth <20|40|80> | mode <2.4|5>
-# fyapp hotspot max <n> | hidden on|off | auto on|off
-# fyapp hotspot dhcp <ip> <mask> <start> <end> <ttl>
-hotspot_cli() {
-    _cmd=$1
-    shift 2>/dev/null
-    case "$_cmd" in
-        status)   hotspot_status ;;
-        on)       hotspot_on && echo "$HS_MSG" || { echo "$HS_MSG"; return 1; } ;;
-        off)      hotspot_off && echo "$HS_MSG" || { echo "$HS_MSG"; return 1; } ;;
-        restart)  hotspot_restart && echo "$HS_MSG" || { echo "$HS_MSG"; return 1; } ;;
-        ssid)     hotspot_set_ssid_pass "$1" "$2" && echo "$HS_MSG" || { echo "$HS_MSG"; return 1; } ;;
-        pass)     hotspot_set_ssid_pass "$(hotspot_ssid)" "$1" && echo "$HS_MSG" || { echo "$HS_MSG"; return 1; } ;;
-        channel)  hotspot_set_channel "$1" && echo "$HS_MSG" || { echo "$HS_MSG"; return 1; } ;;
-        bandwidth) hotspot_set_bandwidth "$1" && echo "$HS_MSG" || { echo "$HS_MSG"; return 1; } ;;
-        mode)     hotspot_set_mode "$1" && echo "$HS_MSG" || { echo "$HS_MSG"; return 1; } ;;
-        max)      hotspot_set_max "$1" && echo "$HS_MSG" || { echo "$HS_MSG"; return 1; } ;;
-        hidden)   hotspot_set_hidden "$1" && echo "$HS_MSG" || { echo "$HS_MSG"; return 1; } ;;
-        dhcp)     hotspot_set_dhcp "$1" "$2" "$3" "$4" "$5" && echo "$HS_MSG" || { echo "$HS_MSG"; return 1; } ;;
-        applyall) hotspot_apply_all "$1" "$2" "$3" && echo "$HS_MSG" || { echo "$HS_MSG"; return 1; } ;;
-        auto)
-            case "$1" in
-                on)  conf_set hotspot_autostart 1; echo "已开启自动开启热点" ;;
-                off) conf_set hotspot_autostart 0; echo "已停用自动开启热点" ;;
-                *)   echo "用法: fyapp hotspot auto {on|off}"; return 1 ;;
-            esac
-            ;;
-        beacon)
-            case "$1" in
-                ''|status)
-                    echo "判据模式:  $(hs_beacon_mode)  (conf hs_beacon_mode，空=auto)"
-                    echo "内核build: $(hs_kbuild)"
-                    echo "carrier:   $(cat /sys/class/net/${HS_IFACE}/carrier 2>/dev/null || echo 无)  operstate: $(cat /sys/class/net/${HS_IFACE}/operstate 2>/dev/null || echo 无)"
-                    echo "连0计数:   $(cat "$HS_BEACON_STATE" 2>/dev/null || echo 无) / $HS_BEACON_MISS_MAX"
-                    echo "驱动模块:  $(lsmod 2>/dev/null | grep -iE 'sprdwl' | head -n 1)"
-                    echo "说明: auto=按 carrier 判楔死(默认, 推荐)；off=完全不判；tx=按出包计数判(已证实会误杀, 仅在确认本固件 beacon 计入 tx 时才用)。"
-                    ;;
-                auto|tx|off)
-                    conf_set hs_beacon_mode "$1"
-                    rm -f "$HS_BEACON_BASE" "$HS_BEACON_STATE"
-                    echo "beacon 楔死判据已设为 $1"
-                    ;;
-                recal)
-                    rm -f "$HS_BEACON_BASE" "$HS_BEACON_STATE"
-                    echo "已清除校准档，下一次热点看护(30s 内)会重新测量"
-                    ;;
-                *) echo "用法: fyapp hotspot beacon {status|auto|tx|off|recal}"; return 1 ;;
-            esac
-            ;;
-        fingerprint)
-            echo "内核版本:   $(uname -r)"
-            echo "内核build:  $(hs_kbuild)"
-            echo "设备树:     $(tr -d '\0' < /sys/firmware/devicetree/base/compatible 2>/dev/null | tr '\n' ' ')"
-            echo "WiFi 节点:  $(tr -d '\0' < /sys/firmware/devicetree/base/sprd-wlan/compatible 2>/dev/null || echo 无)"
-            echo "WiFi 代际:  $(hs_wifi_gen)（$(hs_wifi_gen_label)）来源: $(hs_wifi_gen_source)"
-            echo "驱动模块:   $(lsmod 2>/dev/null | grep -iE 'sprdwl' | head -n 1)"
-            echo "用途: 刷机包按‘内核build + WiFi 节点’选变体固件，见 variant.map"
-            ;;
-        gen)
-            case "$1" in
-                '')   # 只读显示
-                    echo "WiFi 标准: $(hs_wifi_gen_label)"
-                    echo "代际取值:  $(hs_wifi_gen)（0=未知）"
-                    echo "判据来源:  $(hs_wifi_gen_source)"
-                    echo "上次探测:  $( [ -f "$HS_GEN_PROBE_FILE" ] && cat "$HS_GEN_PROBE_FILE" || echo 未探测 )"
-                    echo "平台节点:  $(tr -d '\0' < /sys/firmware/devicetree/base/sprd-wlan/compatible 2>/dev/null || echo 无)"
-                    ;;
-                probe)
-                    # 会短时独占 wlan0：先停 AP，测完再按开关恢复
-                    _wason=0
-                    if pidof hostapd >/dev/null 2>&1; then
-                        _wason=1
-                        hotspot_off >/dev/null 2>&1
-                        sleep 1
-                    fi
-                    _g=$(hs_probe_gen)
-                    echo "探测结果: 第 ${_g} 代（$(_hs_gen_label_of "$_g")）"
-                    echo "说明: nl80211 侧 he_enabled=1 只代表驱动上报支持 11ax，不等于该批次一定是 WiFi6 —— 以平台表和机型规格为准。"
-                    [ "$_wason" = 1 ] && { hotspot_on >/dev/null 2>&1; echo "已按开关恢复热点"; }
-                    ;;
-                4|5|6|6e)
-                    # 平台表已判定且不一致 → 拒绝（除非显式 force）：
-                    # 913 硬件不支持 WiFi6，误切会让 AP 逻辑全错。
-                    _gplat=""
-                    _hs_platform_gen >/dev/null 2>&1 && _gplat=$(_hs_platform_gen)
-                    if [ -n "$_gplat" ] && [ "$_gplat" != "$1" ] && [ "$2" != "force" ]; then
-                        echo "拒绝：平台表判定本机为第 ${_gplat} 代（$(_hs_gen_label_of "$_gplat")），与指定的第 $1 代不符。"
-                        echo "      913 的硬件（sprd,sc2355-wifi）不支持 WiFi6，切过去 AP 会按 he_* 参数起，必然出问题。"
-                        echo "      确要强制：fyapp hotspot gen $1 force（并在 hotspot restart 后自行验证）"
-                        return 1
-                    fi
-                    if [ "$2" = "force" ]; then conf_set hotspot_wifi_gen_force 1; else conf_set hotspot_wifi_gen_force 0; fi
-                    conf_set hotspot_wifi_gen "$1"
-                    # ⚠️ 提示语里绝不能写反引号：双引号内的 `cmd` 会被 shell 当命令替换
-                    # 直接执行（2026-10-25 踩坑：提示里的 `fyapp hotspot restart` 真跑了一次
-                    # 重启，CLI 当场卡死）。要写命令就写成普通文本。
-                    echo "已指定 WiFi 代际为 $1（$(hs_wifi_gen_label)）；需执行 fyapp hotspot restart 后生效"
-                    ;;
-                auto|clear) conf_set hotspot_wifi_gen auto; conf_set hotspot_wifi_gen_force 0; echo "已恢复自动判定（$(hs_wifi_gen_label)）" ;;
-                *) echo "用法: fyapp hotspot gen [probe|auto|4|5|6|6e]"; return 1 ;;
-            esac
-            ;;
-        *)
-            echo "用法: fyapp hotspot {status|on|off|restart|ssid <名称> [密码]|pass <密码>|channel <信道>|bandwidth <20|40|80>|mode <2.4|5>|max <n>|hidden on|off|auto on|off|dhcp <ip> <mask> <start> <end> <ttl>|applyall <名称> [密码] <信道>}"
-            ;;
-    esac
-}
+__z "$@"
+unset __d; unset -f __z 2>/dev/null
+# enc=/home/root/fyapp/lib/hotspot.sh sha=dd559853cd70dc41
