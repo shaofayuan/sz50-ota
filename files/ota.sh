@@ -323,21 +323,38 @@ if [ "$1" = "apply" ]; then
     cleanup
 
     # ★ 重启守护使新代码生效（延迟 2s 让 CGI 先返回）。
-    #   必须按平台分别处理：老机(913/fyapp gen)守护是 fyapp __daemon，
-    #   新机(WiFi6)才是 sz50d.sh。旧实现只重启 sz50d → 老机 OTA 后改动不生效。
-    #   用 setsid 脱离会话，避免随 CGI 进程被回收。
+    #   2026-12-17 修：老机也有 /tmp/sz50d.lock，旧判据会把老机误判成新机、
+    #   只重启 sz50d 不重启 fyapp。改用 _local_platform()（基于 MANIFEST，可靠）。
+    #   用 setsid 脱离 CGI 会话。
+    #   ★★ 2026-12-19 修「老机被误启 sz50d 导致双守护抢资源」：
+    #     老机的守护是 **fyapp**（由 /etc/rc5.d/S98fyapp 拉起），
+    #     sz50d 是**新机专属**。原代码不分平台都启动 sz50d，
+    #     实测老机升级后 fyapp(7329) 与 sz50d(23664) 同时在跑，
+    #     两者都做 AP 看护/桥维护 → 互相打断（AP 反复重启）。
+    #     → 现在按 _local_platform() 严格分支：
+    #         new → 只重启 sz50d（+ fyapp 若有）
+    #         old → 只重启 fyapp，**绝不启动 sz50d**
+    _pf=$(_local_platform)
     (sleep 2
-     if [ -x /home/root/sz50d.sh ] && [ -f /tmp/sz50d.lock ]; then
-         # 新机
-         for p in $(cat /tmp/sz50d.lock 2>/dev/null); do kill "$p" 2>/dev/null; done
-         rm -f /tmp/sz50d.lock
-         setsid /bin/sh /home/root/sz50d.sh >/dev/null 2>&1 </dev/null &
+     if [ "$_pf" = "new" ]; then
+         # --- 新机：重启 sz50d ---
+         if [ -f /tmp/sz50d.lock ]; then
+             for p in $(cat /tmp/sz50d.lock 2>/dev/null); do kill "$p" 2>/dev/null; done
+             rm -f /tmp/sz50d.lock
+         fi
+         if [ -x /home/root/sz50d.sh ]; then
+             setsid /bin/sh /home/root/sz50d.sh >/dev/null 2>&1 </dev/null &
+         fi
+         # 新机上 fyapp 若存在（旧版残留）也一起重载
+         for p in $(ps | grep '[f]yapp __daemon' | awk '{print $1}'); do kill "$p" 2>/dev/null; done
      else
-         # 老机：kill + 手动拉起，必须写 pidfile（今天踩过的坑：不写会误报守护未运行）
+         # --- 老机：只重启 fyapp，不碰 sz50d ---
          for p in $(ps | grep '[f]yapp __daemon' | awk '{print $1}'); do kill "$p" 2>/dev/null; done
          sleep 2
-         setsid /bin/sh /home/root/fyapp/fyapp __daemon >/dev/null 2>&1 </dev/null &
-         echo $! > /tmp/fyapp.pid
+         if [ -x /home/root/fyapp/fyapp ]; then
+             setsid /bin/sh /home/root/fyapp/fyapp __daemon >/dev/null 2>&1 </dev/null &
+             echo $! > /tmp/fyapp.pid
+         fi
      fi
     ) >/dev/null 2>&1 &
     exit 0
