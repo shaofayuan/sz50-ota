@@ -54,6 +54,13 @@ logi "sz50d FULL-TAKEOVER v2 started pid=$$"
 #   否则开机后要等 AP ENABLED 才轮得到主循环里的 ttyd_ensure，实测会晚 35~54s。
 command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
 
+# ★ 2026-12-19 存储优化固化：开机执行一次（幂等）。
+#   原厂 atrouter 在无 PC 连接时每秒刷 4 条 user.err，占全部日志 97%
+#   （新机实测 yocto.log 31802 行里 30964 行是它，1.5 小时写满 4MB×3）。
+#   刷机后 inittab/rc?.d 会回到原厂状态，所以必须由守护重新应用。
+#   详见 lib/storage_fix.sh 顶部注释。
+command -v storage_fix >/dev/null 2>&1 && storage_fix
+
 # 读取当前已注册 PLMN（必须在 auto/LTE 态、切档前抓）
 _get_reg_plmn() {
     _gp_ril=${1:-/ril_0}
