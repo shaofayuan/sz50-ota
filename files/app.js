@@ -797,8 +797,46 @@
     }
 
     /* ==================== 数据加载 ==================== */
+    /* ★★★ 2026-12-19 新增「固有数据 / 实时数据」分层（用户要求）。
+       背景：state 接口里混着两类字段，刷新语义完全不同——
+         · **固有数据**：host / device_id / imei  → 出厂就定死，一辈子不变；
+         · **准固有**：uptime / pid / host       → 只在重启时变，几小时不变一次；
+         · **实时数据**：signal / power / thermal / mem / net / hotspot /
+                        traffic / clients / leds → 秒级在变。
+       原来它们被一起塞进 S.state，每次都整块覆盖、整块重绘，导致：
+         · 固有字段每 1s 跟着重算一遍（白比对）
+         · 重绘时把没变的设备型号/IMEI 也重写 DOM（白重排）
+       现在拆出来：固有字段只在**首次**或**显式强制刷新**时更新，其余时刻复用缓存，
+       实时字段照常按 TTL 轮询。这样既少了无谓重绘，也让「哪些值是真在变」一目了然。 */
+    var S_STATIC = { host: '', device_id: '', imei: '' };
+    var S_STATIC_GOT = 0;          /* 1 = 已取过一次（之后不再跟实时数据刷新） */
+    var STATIC_KEYS = ['host', 'device_id', 'imei'];
 
-    function loadState() { return get('api/get/state').then(function (d) { S.state = d; }); }
+    function loadState(opt) {
+        var forceStatic = opt && opt.forceStatic;
+        return get('api/get/state').then(function (d) {
+            /* 首次或强制刷新时把固有字段摘出来单独存一份 */
+            if (!S_STATIC_GOT || forceStatic) {
+                if (d) {
+                    for (var i = 0; i < STATIC_KEYS.length; i++) {
+                        var k = STATIC_KEYS[i];
+                        if (d[k] !== undefined && d[k] !== null && d[k] !== '') S_STATIC[k] = d[k];
+                    }
+                    S_STATIC_GOT = 1;
+                }
+            }
+            /* 实时字段照常整块替换（S.state 仍是「本拍快照」，
+               需要固有值时用 stateStatic(k) 读，不要直接读 S.state.imei） */
+            S.state = d;
+        });
+    }
+
+    /* 读固有字段：优先用缓存（切页/重绘都不会抖），缓存没有才回退到本拍快照 */
+    function stateStatic(k) {
+        if (S_STATIC[k] !== undefined && S_STATIC[k] !== null && S_STATIC[k] !== '') return S_STATIC[k];
+        return (S.state || {})[k];
+    }
+
     function loadSys() {
         return get('api/get/sys').then(function (d) { S.sys = d; });
     }
@@ -984,6 +1022,8 @@
         stopCellAuto();
         clearAfterTimers();
         dropCache();
+        /* ★ 2026-12-19：手动刷新时连固有数据一起重取（设备可能换了/重刷过） */
+        S_STATIC_GOT = 0;
         PAGE_DIRTY[current] = false;
         PAINTED_REV[current] = DATA_REV;
         $('#view').innerHTML = '<div class="empty loading">正在加载…</div>';
@@ -1156,7 +1196,18 @@
 
     function pageSim() {
         return run(function () {
-            return loadSim().catch(function () {}).then(paintIf('sim', paintSim));
+            /* ★★ 2026-12-19 修「切卡后两张卡数据不及时刷新」的核心缺陷：
+               原来这里**只** loadSim()，不碰 S.state —— 而 SIM 页上显示的
+               信号格 / 注册态 / 制式 / 运营商**都取自 state.signal**（S.sim 里只有
+               卡的固有信息与 Present/Online）。
+               后果：切卡后 S.sim 更新了（卡换了），但 S.state.signal 还是**上一张卡的**
+               信号与注册态 → 面板出现「卡槽2 已激活 但信号还是卡槽1 的」这种错配，
+               用户看到的就是「两张卡数据没及时刷新」。
+               → 现在 sim 与 state **并行拉**，保证卡信息与信号状态同拍对齐。 */
+            return Promise.all([
+                loadSim().catch(function () {}),
+                loadState().catch(function () {})
+            ]).then(paintIf('sim', paintSim));
         });
     }
 
@@ -2719,7 +2770,7 @@
                 body: rows([
                     ['型号', genTag(st.wifi_gen || (st.hotspot && st.hotspot.wifi_gen))],
                     ['设备名称', 'SZ50'],
-                    ['设备标识', esc(sys.DeviceId || st.device_id || '--'), 'mono'],
+                    ['设备标识', esc(sys.DeviceId || stateStatic('device_id') || '--'), 'mono'],
                     ['系统编译', esc(sys.BuildDate || '--')],
                     ['系统版本', esc(sys.EtcVersion || '--'), 'mono'],
                     ['系统构建', esc(sys.OsVersion || '--'), 'mono'],
@@ -2847,9 +2898,13 @@
                yuanyin: mei ci dou HARD_RENDER = true -> patchInto dui #view zhijie innerHTML
                chongjian = zheng ye DOM tuidao zhonghua (baiping shubai haomiao~shumiao,
                shuru/huidong zhuangtai quandiu), zai diejia 6 ge chonghui dian.
-               soft=true (zhi gai shuzhi de caozuo) -> zou zengliang gengxin, bu ying chonghui. */
+               soft=true (zhi gai shuzhi de caozuo) -> zou zengliang gengxin, bu ying chonghui.
+               ★ 2026-12-19：soft 模式下把重绘点从 6 个降到 3 个（0/1.2s/4s）。
+                 原来 6 次 × 每页都会 (5s/8s/12s 也刷) 与调用方自己的后续轮询叠加，
+                 实测切一下开关触发的 GET 可达 10+ 次。soft 操作（WiFi/流量/踢客户端等）
+                 设备端一次就定值，多余的重绘只是白耗。 */
             var hard = !soft;
-            var delays = [0, 1200, 2800, 5000, 8000, 12000];
+            var delays = soft ? [0, 1200, 4000] : [0, 1200, 2800, 5000, 8000, 12000];
             for (var i = 0; i < delays.length; i++) {
                 (function (ms) {
                     AFTER_TIMERS.push(setTimeout(function () {
@@ -2990,18 +3045,52 @@
                 run(function () {
                     return act('api/set/sim/switch', { slot: Number(t.getAttribute('data-slot')) })
                         .then(function (d) {
-                            /* 2026-12-18: qiekai shice 8~30s cai zhen qie guoqu.
-                               soft zengliang + chonghui dian la dao 40s, baozheng zuizhong duiqi. */
+                            /* ★★ 2026-12-19 重构：切卡后**渐进密集轮询**，替代原来固定的
+                               [15s,22s,30s,40s] 四个时间点。
+                               原做法的问题（用户反馈「切卡时两张卡数据不及时刷新」）：
+                                 实测切卡 8~30s 才真正切过去，而 0~15s 这段**完全无反馈**，
+                                 面板停在旧数据，用户以为没反应；而且只在 4 个孤立时刻刷新，
+                                 中间状态变化全被跳过（像是卡二已切好但信号还没起来这类过程态）。
+                               ★ 新做法：先立刻刷一次（让「切换中」立即可见），然后按
+                                 1.5s→2s→3s→4s→6s 渐进拉长（前密后疏），最多 ~45s。
+                                 · 前 12s 每 1.5s 一次 → 切换动作本身立刻有反馈
+                                 · 之后逐步放宽 → 等搜网/注册，不把设备打满
+                                 · 一旦检测到「数据卡已指向目标槽」就提前收敛到 3s 慢速，
+                                   避免空转（自定义条件见下面 _swProbe 注释）
+                               ★ 每轮都 dropCache()：sim/state 都强制重取，
+                                 保证两张卡的 Signal/Reg/ActText 都是新值。 */
                             afterAction(pageSim, true)();
-                            var tries = [15000, 22000, 30000, 40000];
-                            for (var i = 0; i < tries.length; i++) {
-                                (function (ms) {
-                                    AFTER_TIMERS.push(setTimeout(function () {
+                            var _wantSlot = Number(t.getAttribute('data-slot'));
+                            /* 渐进密集轮询：0s 立即 → 1.5s → 3s → 4.5s → 6s → 8s → 11s →
+                               14s → 18s → 22s → 27s → 33s → 40s（前密后疏，共 13 拍，约 40s） */
+                            var _seq = [0, 1500, 3000, 4500, 6000, 8000, 11000, 14000, 18000, 22000, 27000, 33000, 40000];
+                            var _settled = 0;
+                            var _handles = [];
+                            for (var i = 0; i < _seq.length; i++) {
+                                (function (idx) {
+                                    var _h = setTimeout(function () {
                                         if (current !== 'sim') return;
                                         dropCache();
-                                        pageSim();
-                                    }, ms));
-                                })(tries[i]);
+                                        pageSim().then(function () {
+                                            /* 收敛：数据卡已指向目标槽 → 切换动作完成，
+                                               剩下只是等搜网，停掉后续高频刷新，只补一次稳定确认。 */
+                                            var _d = S.sim || {};
+                                            if (!_settled && Number(_d.ActiveSlot) === _wantSlot) {
+                                                _settled = 1;
+                                                for (var k = idx + 1; k < _handles.length; k++) {
+                                                    clearTimeout(_handles[k]);
+                                                }
+                                                _handles.push(setTimeout(function () {
+                                                    if (current !== 'sim') return;
+                                                    dropCache();
+                                                    pageSim();
+                                                }, 4000));
+                                            }
+                                        }).catch(function () {});
+                                    }, _seq[idx]);
+                                    _handles.push(_h);
+                                    AFTER_TIMERS.push(_h);
+                                })(i);
                             }
                         });
                 });
@@ -3020,6 +3109,13 @@
                             S.sim.TechPref = (Number(d.Mode) === NSA_ONLY) ? 'NSA only' : '';
                             paintSim();
                             afterNetmode();
+                            /* ★ 2026-12-19：切档会改信号/注册态，就地画完档位后
+                               **后台补拉 state**，让信号格/制式跟着更新（否则面板停在
+                               旧档位下的信号值，看起来像"切了没生效"）。 */
+                            dropCache();
+                            loadState().then(function () {
+                                if (current === 'sim') paintSim();
+                            }).catch(function () {});
                             /* 成功提示：后端返回的 msg 已含「正在重新选网，通常几秒内恢复上网」。
                                原来走 silent 分支，点完按钮毫无反馈，用户不知道有没有生效。 */
                             toast((d && d.msg) || ('卡槽 ' + sn + ' 已切换网络模式，正在重新选网'), 'ok');
