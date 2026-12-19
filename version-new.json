@@ -2,7 +2,7 @@
   "version": "1.5.122",
   "platform": "new",
   "released": "2026-12-20",
-  "note": "性能优化(atcollect 30s缓存+全内建解析, 老机idle 8.6%->60.8%)；lib/*.sh 代码加壳(AES-256-CBC 内存解密，11个文件加密，含 sh -x 防泄漏)",
+  "note": "性能优化+代码加壳(重推)",
   "files": [
     {
       "path": "/srv/www/app.js",
