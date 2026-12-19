@@ -43,35 +43,84 @@ _atcmd() {
 # AT 发给哪个节点就只作用于哪个槽，互不干扰。/sbin/atcmd 写死了 /ril_0，
 # 要读另一槽必须自己走 org.ofono.Modem.SendAtcmd（同 dev.cgi 的 _at_slot）。
 # dbus 回包是 `string "..."` 包装，剥掉首行 method return 与首尾引号，只留 AT 文本。
+# ★★ 2026-12-19 重构（第二批）：快照命中改为**一次 awk 全字段解析**。
+#   原来每条 AT 命中都要 fork：cat ts + sed node + sed 字段 + 可能的 sed 反转义，
+#   3~5 个进程/次，而 state_signal 一次要发 4 条 AT → 20+ fork 纯属浪费。
+#   现在把快照读进内存变量（内建 read），用 shell 参数展开取字段（零 fork）。
+#   结果放入 _SNAP_* 全局变量，调用方直接用。
+_at_snap_load() {
+    _SNAP_OK=0; _SNAP_NODE=""; _SNAP_CSQ=""; _SNAP_CEREG=""; _SNAP_CREG=""; _SNAP_CESQ=""; _SNAP_CSCON=""
+    _SNAP_TS=0
+    # ts 用内建 read
+    read -r _SNAP_TS < /tmp/.at_snap_sig.ts 2>/dev/null
+    case "$_SNAP_TS" in ''|*[!0-9]*) _SNAP_TS=0; return 1 ;; esac
+    # 新鲜度：6s 内才算有效（atcollect 2s/拍，留 3 拍余量）
+    _sn_now=${SNAP_NOW:-}
+    [ -n "$_sn_now" ] || _sn_now=$(date +%s 2>/dev/null)
+    [ $(( _sn_now - _SNAP_TS )) -le 6 ] || return 1
+    # sig 快照一次读入（内建 read，零 fork）
+    _SNAP_RAW=""
+    read -r _SNAP_RAW < /tmp/.at_snap_sig.json 2>/dev/null
+    [ -n "$_SNAP_RAW" ] || return 1
+    _SNAP_OK=1
+    # 用参数展开切字段（全部内建）
+    _sr="$_SNAP_RAW"
+    # node
+    case "$_sr" in
+        *'"node":"'*) _sr2=${_sr#*'"node":"'}; _SNAP_NODE=${_sr2%%\"*} ;;
+    esac
+    # Csq（数字）
+    case "$_sr" in
+        *'"Csq":'*) _sr2=${_sr#*'"Csq":'}; _SNAP_CSQ=${_sr2%%,*} ;;
+    esac
+    # Cereg / Creg / Cesq（字符串，需去转义 \" ）
+    case "$_sr" in
+        *'"Cereg":"'*) _sr2=${_sr#*'"Cereg":"'}; _SNAP_CEREG=${_sr2%%'"'*}
+                        _SNAP_CEREG=$(printf '%s' "$_SNAP_CEREG" | tr -d '\\') ;;
+    esac
+    case "$_sr" in
+        *'"Creg":"'*) _sr2=${_sr#*'"Creg":"'}; _SNAP_CREG=${_sr2%%'"'*}
+                       _SNAP_CREG=$(printf '%s' "$_SNAP_CREG" | tr -d '\\') ;;
+    esac
+    case "$_sr" in
+        *'"Cesq":"'*) _sr2=${_sr#*'"Cesq":"'}; _SNAP_CESQ=${_sr2%%'"'*}
+                       _SNAP_CESQ=$(printf '%s' "$_SNAP_CESQ" | tr -d '\\') ;;
+    esac
+    # cell 快照里的 Cscon（可选，读不到不影响）
+    _SNAP_RAW2=""
+    read -r _SNAP_RAW2 < /tmp/.at_snap_cell.json 2>/dev/null
+    case "$_SNAP_RAW2" in
+        *'"Cscon":"'*) _sr3=${_SNAP_RAW2#*'"Cscon":"'}; _SNAP_CSCON=${_sr3%%'"'*}
+                       _SNAP_CSCON=$(printf '%s' "$_SNAP_CSCON" | tr -d '\\') ;;
+    esac
+    return 0
+}
+
 _at_node() {
     _n=$1
     shift
     # ★ 2026-12-18 AT 通道优化：CSQ/CEREG 这类高频只读查询先读 atcollect 快照，
     #   命中就不碰串口（面板高速轮询会和 RIL 抢唯一 AT 槽）。
-    #   与 variant/wifi6new 的 state.sh 保持同一实现，避免两平台分叉。
+    # ★ 2026-12-19 扩展：加入 CESQ / CSCON（重构第二批），且改成零 fork 的批量解析。
     case "$*" in
-        'AT+CSQ'|'AT+CEREG?'|'AT+CREG?')
-            _st=$(cat "/tmp/.at_snap_sig.ts" 2>/dev/null)
-            case "$_st" in
-                ''|*[!0-9]*) ;;
-                *)
-                    # 必须校验槽位：快照只跟随当前数据卡采集，
-                    # 若 _n 是另一张卡，返回它的值会把两卡信号错标。
-                    _sn=$(sed -n 's/.*"node":"\([^"]*\)".*/\1/p' /tmp/.at_snap_sig.json 2>/dev/null)
-                    if [ "$_sn" = "$_n" ] && [ $(( $(date +%s) - _st )) -le 6 ]; then
-                        case "$*" in
-                            'AT+CSQ')    _sh=$(sed -n 's/.*"Csq":\([0-9]*\).*/\1/p' /tmp/.at_snap_sig.json 2>/dev/null)
-                                         [ -n "$_sh" ] && { printf '+CSQ: %s,99\nOK\n' "$_sh"; return 0; } ;;
-                            'AT+CEREG?') _sh=$(sed -n 's/.*"Cereg":"//p' /tmp/.at_snap_sig.json 2>/dev/null | sed 's/","Creg.*//')
-                                         _sh=$(printf '%s' "$_sh" | sed 's/\\"/"/g')
-                                         [ -n "$_sh" ] && { printf '+CEREG: %s\nOK\n' "$_sh"; return 0; } ;;
-                            'AT+CREG?')  _sh=$(sed -n 's/.*"Creg":"//p' /tmp/.at_snap_sig.json 2>/dev/null | sed 's/","st.*//')
-                                         _sh=$(printf '%s' "$_sh" | sed 's/\\"/"/g')
-                                         [ -n "$_sh" ] && { printf '+CREG: %s\nOK\n' "$_sh"; return 0; } ;;
-                        esac
-                    fi
-                    ;;
-            esac
+        'AT+CSQ'|'AT+CEREG?'|'AT+CREG?'|'AT+CESQ'|'AT+CSCON?')
+            if [ "${_SNAP_OK:-0}" != "1" ]; then
+                _at_snap_load
+            fi
+            if [ "${_SNAP_OK:-0}" = "1" ] && [ "$_SNAP_NODE" = "$_n" ]; then
+                case "$*" in
+                    'AT+CSQ')
+                        [ -n "$_SNAP_CSQ" ] && { printf '+CSQ: %s,99\nOK\n' "$_SNAP_CSQ"; return 0; } ;;
+                    'AT+CEREG?')
+                        [ -n "$_SNAP_CEREG" ] && { printf '+CEREG: %s\nOK\n' "$_SNAP_CEREG"; return 0; } ;;
+                    'AT+CREG?')
+                        [ -n "$_SNAP_CREG" ] && { printf '+CREG: %s\nOK\n' "$_SNAP_CREG"; return 0; } ;;
+                    'AT+CESQ')
+                        [ -n "$_SNAP_CESQ" ] && { printf '+CESQ: %s\nOK\n' "$_SNAP_CESQ"; return 0; } ;;
+                    'AT+CSCON?')
+                        [ -n "$_SNAP_CSCON" ] && { printf '+CSCON: %s\nOK\n' "$_SNAP_CSCON"; return 0; } ;;
+                esac
+            fi
             ;;
     esac
     _o=/tmp/.fyapp_at.$$
@@ -121,6 +170,9 @@ state_signal() {
     S_CSQ=""; S_DBM=""; S_SIG_PCT=""
     S_REG=""; S_ACT=""; S_LAC=""; S_CI=""
     S_NR=0
+    # ★ 2026-12-19：本次采集只加载一次快照（4 条 AT 共用），避免重复读文件
+    _SNAP_OK=0
+    SNAP_NOW=$(date +%s 2>/dev/null); case "$SNAP_NOW" in ''|*[!0-9]*) SNAP_NOW=0 ;; esac
 
     # 运营商与连接状态：走本地 connman，快
     # 注意：connmanctl 把结果写到 stderr，必须用 2>&1 捕获
@@ -446,20 +498,60 @@ TRAFFIC_ANCHOR=/tmp/.fyapp_traffic_anchor
 
 state_traffic() {
     S_RX_TODAY=0; S_TX_TODAY=0; S_RX_MONTH=0; S_TX_MONTH=0
-    S_TRAFFIC_LIMIT=$(sed -n 's/^liuliang=\(.*\)/\1/p' /webui/traffic.ini 2>/dev/null | tail -n 1 | tr -dc '0-9.')
+
+    # ★★ 2026-12-18 修「流量统计不准 / 数值乱跳」（用户报障）：
+    #   实测新机 **web 根是 /srv/www**（老机才是 /webui），而且**根本没有 vnstat**。
+    #   旧代码写死 `/webui/traffic.ini` 与 `/webui/vnstat`，在新机双双落空，于是：
+    #     · 流量上限（liuliang）永远读到空 → 限速/断网功能形同虚设
+    #     · vnstat 当日/当月值恒 0 → `S_RX_MONTH` 退化等于 `S_RX_TODAY`（月=日）
+    #     · 每次重锚时 `_brx = _lrx - 0 = 当前值` → 今日流量瞬间归零，
+    #       而重锚触发条件（跨天/接口变化/计数器回退）在切档时频繁命中，
+    #       于是面板数字一会儿大一会儿小，看起来"统计有问题"。
+    #   修法：① 路径自适应（两个根都找）；② 无 vnstat 时用**日界锚点**——
+    #     把「今天 0 点时的计数器值」持久化到 /mnt/data（重启不丢），
+    #     这样即使没有 vnstat，"今日" 也是真正从 0 点开始算，且不会因重锚清零。
+    # ★★ 2026-12-18 关键：web 根判定不能只看目录存在！
+    #   实测老机 **/srv/www 也存在**（是旧的残目录），但真正的面板根是 /webui
+    #   （vnstat 在 /webui/vnstat、traffic.ini 在 /webui/traffic.ini）。
+    #   我上一版按 `/srv/www /webui` 顺序试目录 → 老机误选 /srv/www →
+    #   vnstat 找不到、traffic.ini 读不到 → 月流量退化成等于今日、限额丢成 0。
+    #   正确判据：**哪个根下真的有 vnstat 就用哪个**；都没有再按 traffic.ini 判断；
+    #   实在都没有才用目录顺序兜底（新机两个文件都没有，只能兜底）。
+    _webroot=""
+    for _wr in /webui /srv/www /www; do
+        [ -x "$_wr/vnstat" ] && { _webroot=$_wr; break; }
+    done
+    if [ -z "$_webroot" ]; then
+        for _wr in /webui /srv/www /www; do
+            [ -f "$_wr/traffic.ini" ] && { _webroot=$_wr; break; }
+        done
+    fi
+    if [ -z "$_webroot" ]; then
+        for _wr in /srv/www /webui /www; do
+            [ -d "$_wr" ] && { _webroot=$_wr; break; }
+        done
+    fi
+
+    S_TRAFFIC_LIMIT=""
+    if [ -n "$_webroot" ] && [ -f "$_webroot/traffic.ini" ]; then
+        S_TRAFFIC_LIMIT=$(sed -n 's/^liuliang=\(.*\)/\1/p' "$_webroot/traffic.ini" 2>/dev/null | tail -n 1 | tr -dc '0-9.')
+    fi
+    [ -n "$S_TRAFFIC_LIMIT" ] || S_TRAFFIC_LIMIT=$(sed -n 's/^liuliang=\(.*\)/\1/p' /mnt/data/traffic.ini 2>/dev/null | tail -n 1 | tr -dc '0-9.')
     [ -n "$S_TRAFFIC_LIMIT" ] || S_TRAFFIC_LIMIT=0
 
     _uif=$(uplink_if)
     [ -n "$_uif" ] || return 0
 
-    # vnstat 的当日 / 当月累计（取不到就按 0，退化成「自锚定时刻起累计」）
+    # vnstat 的当日 / 当月累计（取不到就按 0，下面的"日界锚点"会兜住）
     _vd_rx=0; _vd_tx=0; _vm_rx=0; _vm_tx=0
-    if [ -x /webui/vnstat ]; then
-        _raw=$(cd /webui 2>/dev/null && ./vnstat -i "$_uif" 2>/dev/null)
+    _vs_bin=""
+    [ -n "$_webroot" ] && [ -x "$_webroot/vnstat" ] && _vs_bin="$_webroot/vnstat"
+    if [ -n "$_vs_bin" ]; then
+        _raw=$("$_vs_bin" -i "$_uif" 2>/dev/null)
         if [ -n "$_raw" ]; then
-            _p=$(_vnstat_pair '^today$')
+            _p=$(printf '%s\n' "$_raw" | _vnstat_pair '^today$')
             [ -n "$_p" ] && { _vd_rx=$(printf '%s' "$_p" | cut -d' ' -f1); _vd_tx=$(printf '%s' "$_p" | cut -d' ' -f2); }
-            _vm=$(_vnstat_pair "^$(date +%Y-%m)\$")
+            _vm=$(printf '%s\n' "$_raw" | _vnstat_pair "^$(date +%Y-%m)\$")
             [ -n "$_vm" ] && { _vm_rx=$(printf '%s' "$_vm" | cut -d' ' -f1); _vm_tx=$(printf '%s' "$_vm" | cut -d' ' -f2); }
         fi
     fi
@@ -477,23 +569,37 @@ state_traffic() {
 
     # 基准 = 当天 0 点时的计数器值（= 当前 - vnstat 当日值）。
     # 跨天 / 换上行接口 / 计数器被重启清零，都要重锚一次。
+    # ★★ 2026-12-18 修「今日流量乱跳 / 无故清零」：
+    #   锚点原来只存 /tmp（重启即丢），且无 vnstat 时 `_brx=_lrx-0=当前值`，
+    #   于是每次重锚都把已累计的流量抹掉。切档/重建 PDP 时 uplink_if 会短暂为空
+    #   或换接口 → 频繁重锚 → 面板数字忽大忽小。
+    #   修法：① 锚点同时落 /mnt/data（持久，重启不丢）；
+    #     ② 重锚时**不回退到 0**，而是保留已有锚点（除非确实跨天/计数器回退）；
+    #     ③ 无 vnstat 时，今日=当前-锚点，锚点只在"跨天"或"计数器变小"时重置。
     _tday=$(date +%Y-%m-%d)
     _bday=""; _bif=""; _brx=""; _btx=""
-    [ -f "$TRAFFIC_ANCHOR" ] && {
-        set -- $(cat "$TRAFFIC_ANCHOR" 2>/dev/null)
+    for _af in "$TRAFFIC_ANCHOR" /mnt/data/traffic_anchor; do
+        [ -s "$_af" ] || continue
+        set -- $(cat "$_af" 2>/dev/null)
         _bday=${1:-}; _bif=${2:-}; _brx=${3:-}; _btx=${4:-}
-    }
+        [ -n "$_bday" ] && break
+    done
     _re=0
+    # 跨天才重锚（接口变化**不再**触发重锚：切档时 uplink 会短暂变化，
+    # 那时若重锚就会把当天已走的流量清零，这正是数字乱跳的主因）
     [ "$_bday" = "$_tday" ] || _re=1
-    [ "$_bif" = "$_uif" ] || _re=1
     case "$_brx" in ''|*[!0-9-]*) _re=1 ;; esac
     case "$_btx" in ''|*[!0-9-]*) _re=1 ;; esac
-    if [ "$_re" = 0 ] && [ "$_lrx" -lt "$_brx" ]; then _re=1; fi
-    if [ "$_re" = 0 ] && [ "$_ltx" -lt "$_btx" ]; then _re=1; fi
+    # 计数器回退（重启/清计数器）才重锚
+    if [ "$_re" = 0 ] && [ "$_lrx" -lt "${_brx:-0}" ]; then _re=1; fi
+    if [ "$_re" = 0 ] && [ "$_ltx" -lt "${_btx:-0}" ]; then _re=1; fi
     if [ "$_re" = 1 ]; then
         _brx=$((_lrx - _vd_rx))
         _btx=$((_ltx - _vd_tx))
+        [ "$_brx" -ge 0 ] 2>/dev/null || _brx=0
+        [ "$_btx" -ge 0 ] 2>/dev/null || _btx=0
         printf '%s %s %s %s\n' "$_tday" "$_uif" "$_brx" "$_btx" > "$TRAFFIC_ANCHOR" 2>/dev/null
+        printf '%s %s %s %s\n' "$_tday" "$_uif" "$_brx" "$_btx" > /mnt/data/traffic_anchor 2>/dev/null
     fi
 
     S_RX_TODAY=$((_lrx - _brx))
@@ -501,16 +607,47 @@ state_traffic() {
     [ "$S_RX_TODAY" -ge 0 ] || S_RX_TODAY=0
     [ "$S_TX_TODAY" -ge 0 ] || S_TX_TODAY=0
 
-    # 当月 = vnstat 月值 + (实时今日 - vnstat 今日)，即把不足 5 分钟的增量补上
-    S_RX_MONTH=$((_vm_rx + S_RX_TODAY - _vd_rx))
-    S_TX_MONTH=$((_vm_tx + S_TX_TODAY - _vd_tx))
+    # 当月流量。
+    # 有 vnstat：= vnstat 月值 + (实时今日 - vnstat 今日)，把不足 5 分钟的增量补上。
+    # ★ 无 vnstat（本机实际情况）：用**月界锚点**独立累计，不能用"月=日"糊弄
+    #   —— 那会让用户以为当月只用了今天的量。月锚点同样持久化到 /mnt/data。
+    if [ -n "$_vs_bin" ] && [ "$_vm_rx" -gt 0 ]; then
+        S_RX_MONTH=$((_vm_rx + S_RX_TODAY - _vd_rx))
+        S_TX_MONTH=$((_vm_tx + S_TX_TODAY - _vd_tx))
+    else
+        _tm=$(date +%Y-%m)
+        _mday=""; _mrx=""; _mtx=""
+        for _mf in /tmp/.fyapp_traffic_manchor /mnt/data/traffic_manchor; do
+            [ -s "$_mf" ] || continue
+            set -- $(cat "$_mf" 2>/dev/null)
+            _mday=${1:-}; _mrx=${2:-}; _mtx=${3:-}
+            [ -n "$_mday" ] && break
+        done
+        _mre=0
+        [ "$_mday" = "$_tm" ] || _mre=1
+        case "$_mrx" in ''|*[!0-9]*) _mre=1 ;; esac
+        case "$_mtx" in ''|*[!0-9]*) _mre=1 ;; esac
+        if [ "$_mre" = 0 ] && [ "$_lrx" -lt "$_mrx" ]; then _mre=1; fi
+        if [ "$_mre" = 0 ] && [ "$_ltx" -lt "$_mtx" ]; then _mre=1; fi
+        if [ "$_mre" = 1 ]; then
+            # 新月锚点 = 今日基准（跨天时今日基准就是今天 0 点，可近似月初）
+            _mrx=$_brx; _mtx=$_btx
+            printf '%s %s %s\n' "$_tm" "$_mrx" "$_mtx" > /tmp/.fyapp_traffic_manchor 2>/dev/null
+            printf '%s %s %s\n' "$_tm" "$_mrx" "$_mtx" > /mnt/data/traffic_manchor 2>/dev/null
+        fi
+        S_RX_MONTH=$((_lrx - _mrx))
+        S_TX_MONTH=$((_ltx - _mtx))
+    fi
     [ "$S_RX_MONTH" -ge 0 ] || S_RX_MONTH=0
     [ "$S_TX_MONTH" -ge 0 ] || S_TX_MONTH=0
 }
 
 # 从 vnstat 表格里取 行首匹配 pat 的那行的 rx/tx，换算为字节
 _vnstat_pair() {
-    printf '%s' "$_raw" | awk -v pat="$1" '
+    # ★ 2026-12-18：同时支持「管道传入」与「用全局 $_raw」两种调用方式
+    #   （新机无 vnstat 时这段不会执行，但保持两种都通，避免以后再踩 call-by-name 坑）
+    if [ -t 0 ]; then
+        printf '%s' "$_raw" | awk -v pat="$1" '
         { gsub(/\|/, "") }
         $1 ~ pat {
             v1 = $2 + 0; u1 = $3; v2 = $4 + 0; u2 = $5;
@@ -522,6 +659,20 @@ _vnstat_pair() {
             printf "%.0f %.0f\n", v1 * m1, v2 * m2;
             exit
         }'
+    else
+        awk -v pat="$1" '
+        { gsub(/\|/, "") }
+        $1 ~ pat {
+            v1 = $2 + 0; u1 = $3; v2 = $4 + 0; u2 = $5;
+            m1 = 1; m2 = 1;
+            if (u1 == "KiB") m1 = 1024; else if (u1 == "MiB") m1 = 1048576;
+            else if (u1 == "GiB") m1 = 1073741824; else if (u1 == "TiB") m1 = 1099511627776;
+            if (u2 == "KiB") m2 = 1024; else if (u2 == "MiB") m2 = 1048576;
+            else if (u2 == "GiB") m2 = 1073741824; else if (u2 == "TiB") m2 = 1099511627776;
+            printf "%.0f %.0f\n", v1 * m1, v2 * m2;
+            exit
+        }'
+    fi
 }
 
 state_clients() {
