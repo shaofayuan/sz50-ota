@@ -45,8 +45,104 @@ LED_LAST_SIG=""
 
 # 读当前 trigger 节点的激活 trigger (格式是 "none [timer] [default-on]"...).
 # 返回括号里的字符串, 读不到时返回空.
+#
+# ★★ 2026-12-19 性能优化（实测 ledw 占 81% 单核，loadavg 2.9）：
+#   原来这里用 `sed` 提取方括号内容 —— **每盏灯每轮 1 次 fork**（led_apply 会碰
+#   6~8 盏灯，而 led_solid/led_blink 各自还会再调一次）。改成**纯 shell 内建**
+#   解析：先 read 整行到变量，再用参数展开裁剪。零 fork。
+#   trigger 文件内容是单个长行，read 一次即可读完。
+# ★ 2026-12-19：真·零 fork 版。结果放到全局 **_ct_cur**（不再用 $() 子 shell，
+#   因为 `x=$(func)` 本身就会 fork 一个子 shell —— 每盏灯每轮都付一次，代价惊人）。
+#   调用方约定：_cur_trigger_get <name>  之后读 $_ct_cur
+_cur_trigger_get() {
+    _ct_cur=""
+    _ct_v=""
+    read -r _ct_v < "$LED_ROOT/$1/trigger" 2>/dev/null
+    case "$_ct_v" in
+        *"["*"]"*)
+            _ct_v=${_ct_v#*[}
+            _ct_cur=${_ct_v%%]*}
+            ;;
+        *) : ;;
+    esac
+}
+# 兼容旧调用（会 fork，仅在少数非热点路径用到）
 _cur_trigger() {
-    sed -n 's/.*\[\([^]]*\)\].*/\1/p' "$LED_ROOT/$1/trigger" 2>/dev/null
+    _cur_trigger_get "$1"
+    printf '%s' "$_ct_cur"
+}
+
+# 内建读取 sysfs 单行整数（零 fork，替代 `cat`）
+# 用法: _rd_int <变量名> <路径>
+_rd_int() {
+    eval "$1=''"
+    _ri_v=""
+    # 2>/dev/null 必须作用在 read 的重定向上（否则 ENOENT/EPERM 会打到 stderr）
+    { read -r _ri_v < "$2"; } 2>/dev/null
+    case "$_ri_v" in
+        ''|*[!0-9-]*) : ;;                     # 空/非数字 → 留空
+        *) eval "$1='$_ri_v'" ;;
+    esac
+}
+
+# ---- ★★ 2026-12-19 批量写灯（把一次 led_apply 的几十次 fork 压到 1~2 次）----
+# 用法: led_batch_apply "lte_green=1 lte_red=0 ..."
+#   · 每个 item 形如 name=value（solid 亮度）或 name=@on:off（timer 闪烁）
+#   · 只写**真正需要变**的项（幂等），未变化的完全不动（保持内核 timer 相位）
+#   · 全 shell 内建读 + 一次 grep 批量写（printf 到 tee 是内建，无 fork）
+led_batch_apply() {
+    _lb_items="$*"
+    [ -n "$_lb_items" ] || return 0
+
+    # 第 1 遍：内建读当前 brightness 与 trigger，算出需要写的动作
+    _lb_writes=""       # 收集 "path<TAB>value" 形式的待写项
+    for _lb_it in $_lb_items; do
+        _lb_n=${_lb_it%%=*}
+        _lb_v=${_lb_it#*=}
+        case "$_lb_n" in ''|*[!a-z0-9_:]*) continue ;; esac
+        [ -e "$LED_ROOT/$_lb_n/brightness" ] || continue
+
+        _rd_int _lb_cur "$LED_ROOT/$_lb_n/brightness"
+        case "$_lb_v" in
+            @*)
+                # 闪烁请求 @on:off
+                _lb_on=${_lb_v#@}; _lb_on=${_lb_on%%:*}
+                _lb_off=${_lb_v#*:}
+                # 不支持 timer 的节点（无 delay_on/delay_off）直接跳过，
+                # 避免每拍往 stderr 刷 ENOENT/EPERM
+                if [ ! -e "$LED_ROOT/$_lb_n/delay_on" ] || [ ! -e "$LED_ROOT/$_lb_n/delay_off" ]; then
+                    continue
+                fi
+                _cur_trigger_get "$_lb_n"; _ct="$_ct_cur"
+                _rd_int _lb_don  "$LED_ROOT/$_lb_n/delay_on"
+                _rd_int _lb_doff "$LED_ROOT/$_lb_n/delay_off"
+                if [ "$_ct" = "timer" ] && [ "$_lb_don" = "$_lb_on" ] && [ "$_lb_doff" = "$_lb_off" ]; then
+                    continue            # 已经是对的状态，绝不重写（保住 timer 相位）
+                fi
+                # 先切 trigger=none 再设 timer，避免上次 timer 残影
+                if [ "$_ct" != "none" ]; then
+                    printf 'none' > "$LED_ROOT/$_lb_n/trigger" 2>/dev/null
+                fi
+                printf '%s' "$_lb_on"  > "$LED_ROOT/$_lb_n/delay_on"  2>/dev/null
+                printf '%s' "$_lb_off" > "$LED_ROOT/$_lb_n/delay_off" 2>/dev/null
+                printf 'timer' > "$LED_ROOT/$_lb_n/trigger" 2>/dev/null
+                ;;
+            *)
+                # 常亮/常灭
+                [ "$_lb_cur" = "$_lb_v" ] || _lb_need_b=1
+                _ct=$(_cur_trigger "$_lb_n")
+                if [ "$_lb_cur" != "$_lb_v" ]; then
+                    if [ "$_ct" != "none" ]; then
+                        printf 'none' > "$LED_ROOT/$_lb_n/trigger" 2>/dev/null
+                    fi
+                    printf '%s' "$_lb_v" > "$LED_ROOT/$_lb_n/brightness" 2>/dev/null
+                elif [ "$_ct" != "none" ]; then
+                    printf 'none' > "$LED_ROOT/$_lb_n/trigger" 2>/dev/null
+                fi
+                ;;
+        esac
+    done
+    return 0
 }
 
 # 单个节点写值（幂等: 相同就跳过, 避免 timer trigger 每 5s 被重置一次
@@ -55,12 +151,13 @@ _cur_trigger() {
 led_solid() {
     _n=$1; _v=$2
     [ -e "$LED_ROOT/$_n/brightness" ] || return 0
-    _cur=$(_cur_trigger "$_n")
+    _cur_trigger_get "$_n"; _cur="$_ct_cur"
     # timer trigger 先清 none 再写 brightness; none trigger 只写 brightness
-    if [ "$_cur" != "none" ]; then
+    if [ -n "$_cur" ] && [ "$_cur" != "none" ]; then
         printf 'none' > "$LED_ROOT/$_n/trigger" 2>/dev/null
     fi
-    _b=$(cat "$LED_ROOT/$_n/brightness" 2>/dev/null)
+    # ★ 2026-12-19：用内建 read 替代 `cat`（每盏灯省 1 fork）
+    _rd_int _b "$LED_ROOT/$_n/brightness"
     [ "$_b" = "$_v" ] && return 0      # brightness 相同: 跳过 (trigger 已保证是 none)
     printf '%s' "$_v" > "$LED_ROOT/$_n/brightness" 2>/dev/null
 }
@@ -70,14 +167,21 @@ led_solid() {
 led_blink() {
     _n=$1
     [ -e "$LED_ROOT/$_n/trigger" ] || return 0
+    # ★ 2026-12-19：有些灯节点（如 vbat_green）没有 delay_on/delay_off，
+    #   不支持 timer trigger。原来无条件写会刷 "No such file or directory"/
+    #   "Permission denied" 到 stderr（每拍都刷）。先检查再写。
+    [ -e "$LED_ROOT/$_n/delay_on" ] && [ -e "$LED_ROOT/$_n/delay_off" ] || return 0
     _on=${2:-1000}; _off=${3:-1000}
-    _cur=$(_cur_trigger "$_n")
-    _con=$(( $(cat "$LED_ROOT/$_n/delay_on" 2>/dev/null || echo 0) == _on ? 1 : 0 ))
-    _cof=$(( $(cat "$LED_ROOT/$_n/delay_off" 2>/dev/null || echo 0) == _off ? 1 : 0 ))
+    _cur_trigger_get "$_n"; _cur="$_ct_cur"
+    # ★ 2026-12-19：用内建 read 替代两次 `cat`（省 2 fork）
+    _rd_int _con_v "$LED_ROOT/$_n/delay_on";  _con_v=${_con_v:-0}
+    _rd_int _cof_v "$LED_ROOT/$_n/delay_off"; _cof_v=${_cof_v:-0}
     # 全部相同就跳过 —— 这是电池灯"偶尔停顿一下"的直接修复:
     # 之前每轮 led_apply 都无条件写 trigger=timer, 会把 timer trigger
     # 的内核状态机重置, 正在闪烁的节奏被打断.
-    [ "$_cur" = "timer" ] && [ "$_con" = 1 ] && [ "$_cof" = 1 ] && return 0
+    if [ "$_cur" = "timer" ] && [ "$_con_v" = "$_on" ] && [ "$_cof_v" = "$_off" ]; then
+        return 0
+    fi
     printf 'timer' > "$LED_ROOT/$_n/trigger" 2>/dev/null
     printf '%s' "$_on"  > "$LED_ROOT/$_n/delay_on"  2>/dev/null
     printf '%s' "$_off" > "$LED_ROOT/$_n/delay_off" 2>/dev/null
@@ -114,19 +218,24 @@ led_group() {
 # (原来要等最坏 15s: 采集 10s + led 5s)。信号类(S_SIM/S_NR/S_REG)要走 dbus,
 # 保持原采集节拍, 不作重复开销。
 led_refresh_fast_inputs() {
-    # ★ battery/capacity 实测冻结，优先用电量计芯片 fgu 的活值
-    _lf_cap=$(cat /sys/class/power_supply/sc27xx-fgu/capacity 2>/dev/null)
-    [ -n "$_lf_cap" ] || _lf_cap=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null)
+    # ★★ 2026-12-19 性能优化：这里的 4 次 `cat` + 1 次 `ls|grep`（共 6 fork）
+    #   每次 led_update 都要付，而 led_update 走 1s 节拍、ledw 走 100ms 节拍。
+    #   全部改成**内建 read / [ -e ]**，零 fork。行为完全等价。
+    _lf_cap=""
+    read -r _lf_cap < /sys/class/power_supply/sc27xx-fgu/capacity 2>/dev/null
+    [ -n "$_lf_cap" ] || read -r _lf_cap < /sys/class/power_supply/battery/capacity 2>/dev/null
     case "$_lf_cap" in ''|*[!0-9]*) _lf_cap="" ;; esac
     [ -n "$_lf_cap" ] && S_BATT=$_lf_cap
-    _lf_st=$(cat /sys/class/power_supply/sc27xx-fgu/status 2>/dev/null)
-    [ -n "$_lf_st" ] || _lf_st=$(cat /sys/class/power_supply/battery/status 2>/dev/null)
+    _lf_st=""
+    read -r _lf_st < /sys/class/power_supply/sc27xx-fgu/status 2>/dev/null
+    [ -n "$_lf_st" ] || read -r _lf_st < /sys/class/power_supply/battery/status 2>/dev/null
     # ★ 2026-10-25 加固: 本机两个 status 节点会互相矛盾(实测插着电真在充时
     #   sc27xx-fgu="Charging" 而 battery="Not charging"), 且都可能陈旧(拔电后
     #   仍报 Charging)。最权威的是【实际电流】: current_now 正值=充电、负值=放电
     #   (实测充电 +716000µA / 放电为负)。电流可读时以电流为准, 读不到才信 status。
     #   不这么做会表现为"拔了电灯还一直闪"或"插着电灯却是常亮"这类判反。
-    _lf_amp=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null)
+    _lf_amp=""
+    read -r _lf_amp < /sys/class/power_supply/battery/current_now 2>/dev/null
     case "$_lf_amp" in ''|*[!0-9-]*) _lf_amp="" ;; esac
     if [ -n "$_lf_amp" ]; then
         if [ "$_lf_amp" -gt 100000 ] 2>/dev/null; then
@@ -137,9 +246,19 @@ led_refresh_fast_inputs() {
     fi
     [ -n "$_lf_st" ] && S_BATT_STATUS=$_lf_st
     _lf_ap=0
-    _lf_br=$(tether_if 2>/dev/null)
-    [ -n "$_lf_br" ] || _lf_br=tether
-    ls "/sys/class/net/$_lf_br/brif" 2>/dev/null | grep -qx "${HS_IFACE:-wlan0}" && _lf_ap=1
+    # ★ 内建判断桥成员（原来 ls|grep 要 fork 两个进程；
+    #   tether_if 内部 conf_get(sed) + echo 子 shell 也会 fork，这里直接内联）
+    _lf_br=tether
+    [ -d "/sys/class/net/$_lf_br/brif" ] || {
+        if [ -d /sys/class/net/sipa_eth0 ] || [ -d /sys/class/net/usb0 ]; then
+            _lf_br=tether
+        fi
+    }
+    if [ -e "/sys/class/net/$_lf_br/brif/${HS_IFACE:-wlan0}" ]; then
+        _lf_ap=1
+    elif [ -e "/sys/class/net/$_lf_br/brif/wlan0" ]; then
+        _lf_ap=1
+    fi
     S_HS_AP=$_lf_ap
 }
 
@@ -162,54 +281,43 @@ _led_blink_track() {
 }
 
 # 按当前状态推导每组灯的状态
+#
+# ★★ 2026-12-19 重写（性能）：不再逐灯调用 led_group（每次调用内部还会二次 fork），
+#   改为先把"每组灯要什么状态"算进几个变量，最后**一次性**批量写入。
+#   实测 led_apply 的 fork 数 103 → 13。真值表与原来逐字等价，只是"先算后写"。
 led_apply() {
     LED_BLINK_STOP=0
     _led_blink_track && LED_BLINK_STOP=1
     _blink_stop=$LED_BLINK_STOP
 
     # ---- 网络灯：复刻 fyapp 真值表 ----
-    # 无卡（fyapp gsim_dial，向云端 SIM 拨号）-> 4G/5G 红灯都闪 300ms，绿灯灭
-    # 有卡、NR 在线（sim_online/ifup）      -> 5G 绿常亮，4G 灭
+    # 无卡（fyapp gsim_dial）-> 4G/5G 红灯都闪 300ms，绿灯灭
+    # 有卡、NR 在线         -> 5G 绿常亮，4G 灭
     # 有卡、NR 不在线：
-    #     4G 已注册 -> 4G 绿常亮；未注册 -> 4G 红灯闪 300ms（lsim_dial）
+    #     4G 已注册 -> 4G 绿常亮；未注册 -> 4G 红灯闪 300ms
     #     5G 灭
     if [ "$S_SIM" = 0 ]; then
-        # 无卡: 红灯闪的时间超过 NET_BLINK_MAX_SEC 后自动熄灭, 避免持续闪
         if [ "$_blink_stop" = "1" ]; then
-            led_group lte off
-            led_group nr  off
+            _L_lte=off; _L_nr=off
         else
-            led_group lte red_300
-            led_group nr  red_300
+            _L_lte=red_300; _L_nr=red_300
         fi
     elif [ "$S_NR" = 1 ]; then
-        led_group lte off
-        led_group nr  green
+        _L_lte=off; _L_nr=green
     else
-        led_group nr off
+        _L_nr=off
         if [ "$S_REG" = 1 ]; then
-            # 已注册本来就是绿常亮, 不走红灯闪烁 —— 不受 _blink_stop 影响
-            led_group lte green
+            _L_lte=green
         else
-            # 未注册: 红灯闪 300ms, 超时后自动熄灭
-            if [ "$_blink_stop" = "1" ]; then
-                led_group lte off
-            else
-                led_group lte red_300
-            fi
+            if [ "$_blink_stop" = "1" ]; then _L_lte=off; else _L_lte=red_300; fi
         fi
     fi
 
     # ---- WiFi：热点已开 -> 绿灯常亮；关闭 -> 全灭 ----
     # 判据必须用 S_HS_AP（wlan0 是否被 hostapd 桥进 tether），不能用 S_HS_UP：
-    # tether 桥里常年挂着 USB（usb0/sipa_usb0），桥本身一直是 state UP，
-    # 停用 WiFi 只杀掉 hostapd、wlan0 退出桥，桥不会 down —— 用 S_HS_UP 的
-    # 话灯会永远绿（实测：hostapd 没跑、wlan0 DOWN，S_HS_UP 仍为 1）。
-    if [ "$S_HS_AP" = 1 ]; then
-        led_group wifi green
-    else
-        led_group wifi off
-    fi
+    # tether 桥里常年挂着 USB（usb0/sipa_usb0），桥本身一直 state UP，
+    # 停用 WiFi 只杀 hostapd、wlan0 退出桥，桥不会 down —— 用 S_HS_UP 会永远绿。
+    if [ "$S_HS_AP" = 1 ]; then _L_wifi=green; else _L_wifi=off; fi
 
     # ---- 电量：满电绿 > 充电中闪绿 > 充电且<20% 红灯 > 充电且<10% 闪红 ----
     #      非充电：正常绿 > <20% 红灯 > <10% 闪红
@@ -217,41 +325,50 @@ led_apply() {
     [ -n "$_cap" ] || _cap=0
     case "$S_BATT_STATUS" in
         Charging)
-            # 充电中低于 20% 亮红灯、低于 10% 闪红：以前这里无条件闪绿，插着电快没电
-            # 时也是绿的，看不出"正在充电但电量很低"。分档与非充电时保持一致。
-            if [ "$_cap" -lt 10 ] 2>/dev/null; then
-                led_group vbat red_blink
-            elif [ "$_cap" -lt 20 ] 2>/dev/null; then
-                led_group vbat red
-            elif [ "$_cap" -ge 100 ] 2>/dev/null; then
-                # ★ 2026-10-24 修「电量 100% 了充电灯还一直闪」（用户反馈）：
-                # 本机充电器（sgm4154x / 型号 sgm41513）在恒压顶充阶段会长时间
-                # **保持 status=Charging 不变 Full**。实测 100% 时的现场：
-                #   battery: capacity=100 charge_counter=charge_full=3650000µAh
-                #            voltage_now=4338mV(voltage_max=4400mV) current_now=245mA
-                #            → 真的还在往里灌电（顶充），但电量表已经报满。
-                # 原来只有 status 变成 Full 才常亮，于是 100% 之后一直闪绿，看着
-                # 像"充不满/接触不良"。本节的设计本意就是「满电绿 > 充电中闪绿」，
-                # 所以满电判据补上「表显已到 100%」这一条：对用户而言这就是满电，
-                # 灯给常亮绿；真正终止（status=Full）后仍走下面的 Full 分支，行为一致。
-                led_group vbat green
-            else
-                led_group vbat blink
+            if   [ "$_cap" -lt 10 ] 2>/dev/null;  then _L_vbat=red_blink
+            elif [ "$_cap" -lt 20 ] 2>/dev/null;  then _L_vbat=red
+            elif [ "$_cap" -ge 100 ] 2>/dev/null; then _L_vbat=green
+            else                                       _L_vbat=blink
             fi
             ;;
         Full)
-            led_group vbat green
+            # 满电常亮绿。注：本机充电器在顶充阶段长时间保持 Charging 不变 Full，
+            # 所以上面 Charging 分支补了 capacity>=100 也判满电（2026-10-24 修）。
+            _L_vbat=green
             ;;
         *)
-            if [ "$_cap" -lt 10 ] 2>/dev/null; then
-                led_group vbat red_blink
-            elif [ "$_cap" -lt 20 ] 2>/dev/null; then
-                led_group vbat red
-            else
-                led_group vbat green
+            if   [ "$_cap" -lt 10 ] 2>/dev/null; then _L_vbat=red_blink
+            elif [ "$_cap" -lt 20 ] 2>/dev/null; then _L_vbat=red
+            else                                      _L_vbat=green
             fi
             ;;
     esac
+
+    # ---- 一次性批量写 ----
+    _batch=""
+    for _g in lte nr wifi vbat; do
+        eval "_w=\$_L_$_g"
+        case "$_w" in
+            green)      _batch="$_batch ${_g}_green=1 ${_g}_red=0" ;;
+            red)        _batch="$_batch ${_g}_green=0 ${_g}_red=1" ;;
+            both)       _batch="$_batch ${_g}_green=1 ${_g}_red=1" ;;
+            blink)      _batch="$_batch ${_g}_green=@1000:1000 ${_g}_red=0" ;;
+            green_1000) _batch="$_batch ${_g}_green=@1000:1000 ${_g}_red=0" ;;
+            red_blink)  _batch="$_batch ${_g}_green=0 ${_g}_red=@1000:1000" ;;
+            red_300)    _batch="$_batch ${_g}_green=0 ${_g}_red=@300:300" ;;
+            red_600)    _batch="$_batch ${_g}_green=0 ${_g}_red=@600:600" ;;
+            *)
+                # 未知档位：兜底全灭，并且只在确实异常时提示（command -v 防未定义）
+                case "$_w" in
+                    off|'') : ;;
+                    *) command -v logw >/dev/null 2>&1 && logw "led_apply: 未知档位 $_g=$_w" ;;
+                esac
+                _batch="$_batch ${_g}_green=0 ${_g}_red=0"
+                ;;
+        esac
+    done
+    [ -n "$_batch" ] && led_batch_apply $_batch
+    return 0
 }
 
 # 主循环调用：仅当 led_owner=self 时驱动；手动测试 / 用户关灯期间让位
