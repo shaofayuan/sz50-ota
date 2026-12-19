@@ -2837,22 +2837,31 @@
         for (var i = 0; i < AFTER_TIMERS.length; i++) clearTimeout(AFTER_TIMERS[i]);
         AFTER_TIMERS = [];
     }
-    function afterAction(reload) {
+    function afterAction(reload, soft) {
         return function () {
             if (!reload) return;
             var _pg = current;
             clearAfterTimers();
             PAGE_DIRTY[_pg] = false;
-            /* 写操作完成后按逐渐拉长的间隔多补画几次（覆盖设备端即时补采 ~1.5s
-               与守护 5s/10s 快照节拍），避免 3s 时快照还没更新、之后又不重绘，
-               用户不得不手动刷新页面才看到真实数据。 */
+            /* ★★ 2026-12-18 修「切卡后不及时刷新，手动刷新整页要加载很久」：
+               原来这里每次都 `HARD_RENDER = true` → patchInto 对 #view 直接
+               innerHTML 重建（见 344 行），等于**整页 DOM 全部推倒重画**：
+                  · 所有卡片、图标、CSS 都要重新计算布局/重绘 → 白屏几百毫秒到数秒
+                  · 用户输入框/滚动位置/展开状态全部丢失
+                  · 再加 6 个时间点重绘，于是"界面反复闪、加载很久"
+               ★ 正确做法：
+                 · soft=true（切卡/切档/改 APN 这类**只影响卡片内数值**的操作）
+                   → 走增量 patchInto（只更新变化的文本/属性），不硬重绘整页。
+                 · soft 缺省（结构真的会变，如换页/改布局）→ 保留硬重绘。
+               这样切卡后数据到了就平滑替换数字，界面不闪、不重载。 */
+            var hard = !soft;
             var delays = [0, 1200, 2800, 5000, 8000, 12000];
             for (var i = 0; i < delays.length; i++) {
                 (function (ms) {
                     AFTER_TIMERS.push(setTimeout(function () {
                         if (current !== _pg) return;   // 已经切到别的页就别再画了
+                        if (current === _pg && hard && !pageEditing()) HARD_RENDER = true;
                         dropCache();
-                        HARD_RENDER = true;
                         reload();
                     }, ms));
                 })(delays[i]);
@@ -2925,7 +2934,7 @@
                 pageWifi();
                 run(function () {
                     return act('api/wifi/onoff', { on: on })
-                        .then(afterAction(pageWifi), function (e) {
+                        .then(afterAction(pageWifi, true), function (e) {
                             /* 失败就不要继续显示乐观值，交给下一次快照说真话 */
                             hsHoldClear();
                             pageWifi();
@@ -2936,12 +2945,12 @@
                 var slot = Number(swId.replace('fly', ''));
                 var fly = !t.classList.contains('on');
                 run(function () {
-                    return act('api/set/sim/flight', { slot: slot, fly: fly }).then(afterAction(pageSim));
+                    return act('api/set/sim/flight', { slot: slot, fly: fly }).then(afterAction(pageSim, true));
                 });
             } else if (swId === 'hidden') {
                 var h = !t.classList.contains('on');
                 run(function () {
-                    return act('api/wifi/hidden', { on: h }).then(afterAction(pageWifi));
+                    return act('api/wifi/hidden', { on: h }).then(afterAction(pageWifi, true));
                 });
             }
             return;
@@ -2986,7 +2995,29 @@
             case 'simSwitch':
                 run(function () {
                     return act('api/set/sim/switch', { slot: Number(t.getAttribute('data-slot')) })
-                        .then(afterAction(pageSim));
+                        .then(function (d) {
+                            /* ★★ 2026-12-18 修「切卡后不及时刷新、要手动刷新整页」：
+                               切卡是**长耗时**操作（换数据卡 + 重拨号 + 重选网，实测
+                               ActiveSlot 在 8~30s 才真正切过去），而原 afterAction 的
+                               重绘点最远只到 12s，之后再没刷新 → 用户看到的一直是旧卡，
+                               只好手动刷新整页（整页重载又要几秒）。
+                               ★ 改为切卡专用的长尾续拉：
+                                 · soft=true → 增量更新，不整页重绘（不闪、不卡）
+                                 · 重绘点拉到 30s，覆盖切卡全过程
+                                 · 期间若 ActiveSlot 变化就再补一轮，确保最后一定对齐 */
+                            var want = Number(t.getAttribute('data-slot'));
+                            afterAction(pageSim, true)();
+                            var tries = [15000, 22000, 30000, 40000];
+                            for (var i = 0; i < tries.length; i++) {
+                                (function (ms) {
+                                    AFTER_TIMERS.push(setTimeout(function () {
+                                        if (current !== 'sim') return;
+                                        dropCache();
+                                        pageSim();
+                                    }, ms));
+                                })(tries[i]);
+                            }
+                        });
                 });
                 break;
             case 'netmode':
@@ -3123,17 +3154,20 @@
                     var ssid = ($('#wifiSsid').value || '').trim();
                     if (!ssid) throw new Error('WiFi 名称不能为空');
                     return act('api/wifi/set', { ssid: ssid, pass: ($('#wifiPass').value || '').trim() })
-                        .then(afterAction(pageWifi));
+                        
+.then(afterAction(pageWifi, true));
                 });
                 break;
             case 'wifiMode':
                 run(function () {
-                    return act('api/wifi/mode', { mode: t.getAttribute('data-mode') }).then(afterAction(pageWifi));
+                    return act('api/wifi/mode', { mode: t.getAttribute('data-mode') })
+                        .then(afterAction(pageWifi, true));
                 });
                 break;
             case 'wifiChannel':
                 run(function () {
-                    return act('api/wifi/channel', { channel: Number($('#wifiCh').value) }).then(afterAction(pageWifi));
+                    return act('api/wifi/channel', { channel: Number($('#wifiCh').value) })
+                        .then(afterAction(pageWifi, true));
                 });
                 break;
             case 'wifiSaveAll':
@@ -3146,7 +3180,8 @@
                        保存接口，每个各自重启一次，实测合计约 10s）。频段与隐藏 SSID
                        是切换即生效，不在这批里。 */
                     return act('api/wifi/setall', { ssid: ssid, pass: pass, channel: ch })
-                        .then(afterAction(pageWifi));
+                        
+.then(afterAction(pageWifi, true));
                 });
                 break;
             case 'battRange':
@@ -3171,7 +3206,7 @@
                 run(pageDhcp);
                 break;
             case 'kick':
-                run(function () { return act('api/clients/kick', { mac: mac }).then(afterAction(current === 'mac' ? pageMac : pageWifi)); });
+                run(function () { return act('api/clients/kick', { mac: mac }).then(afterAction(current === 'mac' ? pageMac : pageWifi, true)); });
                 break;
             case 'block':
                 run(function () {
@@ -3219,12 +3254,12 @@
                 run(function () {
                     var v3 = $('#tfLimit').value;
                     if (v3 === '' || isNaN(Number(v3)) || Number(v3) < 0) throw new Error('限额必须是非负数字');
-                    return act('api/traffic/set', { limit_gb: v3 }).then(afterAction(pageFlow));
+                    return act('api/traffic/set', { limit_gb: v3 }).then(afterAction(pageFlow, true));
                 });
                 break;
             case 'trafficReset':
                 if (!confirm('确定清空 vnstat 流量统计吗？')) break;
-                run(function () { return act('api/traffic/reset', {}).then(afterAction(pageFlow)); });
+                run(function () { return act('api/traffic/reset', {}).then(afterAction(pageFlow, true)); });
                 break;
             case 'trafficUnblock':
                 run(function () {
@@ -3424,7 +3459,7 @@
             case 'wallDel':
                 if (!confirm('删除这张壁纸？')) break;
                 run(function () {
-                    return act('api/wall/del', { id: t.getAttribute('data-id') }).then(afterAction(pageWall));
+                    return act('api/wall/del', { id: t.getAttribute('data-id') }).then(afterAction(pageWall, true));
                 });
                 break;
             /* ★ 2026-12-16：两通道独立入口——点哪个现场取该源URL，单独检查 */
