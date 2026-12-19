@@ -1,8 +1,8 @@
 {
-  "version": "1.5.120",
+  "version": "1.5.121",
   "platform": "new",
   "released": "2026-12-19",
-  "note": "修 ota.sh 升级后重启逻辑：老机被误启 sz50d 与 fyapp 双守护抢资源（实测 AP 反复重启）→ 按 _local_platform() 严格分支，老机只重启 fyapp 绝不启动 sz50d；新机只重启 sz50d",
+  "note": "性能优化：atcollect 每拍 dbus 查询加30s缓存 + collect_sig/cell 的 grep|sed|cut|tr 链路全改 shell 内建(0 fork)；state.sh 的 CSQ/CESQ/CGREG/百分比解析同样内建化。实测老机 idle 8.6%→60.8%、sys 69.5%→26%；新机 fork 145→107/s",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "7e7681c3ce3ca78f5737ca938c159b3a9b6b6b718b3544763debcf6f960a18c7"
+      "sha256": "6ac068c33c48748fa33561caa91d4e1f9969ca4a14861ddb338545dfb01f2eb5"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -27,7 +27,7 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files-new/state.sh",
-      "sha256": "c681ece315c373f854a94829a858f2c27315cac40045a1354a51aac73d0f7917"
+      "sha256": "949030702b59b8c711aac93313cd028387409b2ceff38f0a60b87d6e5a6e7fab"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -97,7 +97,7 @@
     {
       "path": "/home/root/bin/atcollect",
       "url": "files-new/atcollect",
-      "sha256": "a12294fec2d21f5141d1d568c64f6a50f8d467870e599b70bb7776b26ece9d12"
+      "sha256": "1a0ec89812356584c32add7f92c9eeea6e876fb50f87e05cc96b2363f3c4460e"
     },
     {
       "path": "/home/root/bin/atsnap",
