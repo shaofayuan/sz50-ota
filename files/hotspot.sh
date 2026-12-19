@@ -1060,6 +1060,36 @@ hs_beacon_stalled() {
 #   重载后 5 分钟冷却期内不再判死。
 hotspot_ensure() {
     [ "$(hotspot_autostart)" = "1" ] || return 0
+
+    # ★★ 2026-12-18 修「老机 WiFi 没了（wlan0 down / 客户端搜不到 SSID）」：
+    #   实测老机 phy1 变成 `Soft blocked: yes`，于是 `ip link set wlan0 up`
+    #   直接回 `RTNETLINK answers: Operation not possible due to RF-kill`，
+    #   wlan0 永远 down、carrier 读不到 → hostapd 起来也无法 ENABLED/无法发 beacon。
+    #   原因：`hs_rfkill_unblock` 原来只在 `hs_release_wlan`（AP 启动那一刻）调用，
+    #   **运行中**被谁重新 soft block（connman 掉电 / 驱动重载 / 面板开关）就没人管了。
+    #   对策：每轮 ensure 先复查 rfkill，被 block 就地解除，再拉接口。
+    if [ -f /sys/class/rfkill/rfkill0/soft ] || ls /sys/class/rfkill/rfkill* >/dev/null 2>&1; then
+        _rf_blocked=0
+        for _rf in /sys/class/rfkill/rfkill*; do
+            [ -d "$_rf" ] || continue
+            [ "$(cat "$_rf/type" 2>/dev/null)" = "wlan" ] || continue
+            [ "$(cat "$_rf/soft" 2>/dev/null)" = "1" ] && _rf_blocked=1
+        done
+        if [ "$_rf_blocked" = "1" ]; then
+            hs_rfkill_unblock
+            sleep 1
+            # 解 rfkill 后接口仍可能是 down，补一次 up
+            [ -e "/sys/class/net/${HS_IFACE}" ] && {
+                _ops=$(cat "/sys/class/net/${HS_IFACE}/operstate" 2>/dev/null)
+                case "$_ops" in
+                    up|unknown) ;;
+                    *) ip link set "$HS_IFACE" up 2>/dev/null ;;
+                esac
+            }
+            logw "wlan0 曾被 rfkill soft-block，已解除并拉起接口"
+        fi
+    fi
+
     if hotspot_is_up; then
         hs_ensure_bridge
         hs_ensure_dhcp
