@@ -1,8 +1,8 @@
 {
-  "version": "1.5.115",
+  "version": "1.5.116",
   "platform": "new",
   "released": "2026-12-19",
-  "note": "Web前端优化：固有数据(IMEI/型号/设备ID)与实时数据(信号/电量/网络)分层缓存；切卡改为渐进密集轮询(0s/1.5s/3s...40s)，两卡信号与注册态同拍刷新；切档后台补拉state；soft操作重绘点6→3",
+  "note": "存储优化：禁用原厂 atrouter（无PC连接时每秒刷4条user.err，占日志97%，1.5小时写满4MB×2份）；日志轮转收紧到1MB不留历史；新增storage_fix.sh开机幂等固化；新机日志占用17.4MB→24KB",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "fbce37b9dd31b99adb8366f096a58e1e0787a5dbeb108d17506371060bf78574"
+      "sha256": "614f43e7bb4e2a9d62208e072d5e379caa49f78b0031c8fbeefff767244a866a"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -60,6 +60,11 @@
       "sha256": "8c3ad4b38fab8cfba361702912ce4bbaf1188f46225467dc26f74bbd61780319"
     },
     {
+      "path": "/home/root/fyapp/lib/storage_fix.sh",
+      "url": "files-new/storage_fix.sh",
+      "sha256": "577ab15e8bd1ed211463f1abea65ff41c141fce54c6e35e02d0bd447f21a2975"
+    },
+    {
       "path": "/home/root/fyapp/lib/clients.sh",
       "url": "files-new/clients.sh",
       "sha256": "26b320bd30af8f6f4cc99767018868cbe488063de3ab8e7b5474c73eb8904460"
@@ -82,7 +87,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "613e014871b26a228924549be6d7e17c536a5f4c1ba319102260725b341e64f4"
+      "sha256": "5dd3d5acfff7c60c55c264cd2bf59746bd8a54994ea2636cd45243ff4dbb93bb"
     },
     {
       "path": "/home/root/bin/ttyd",
