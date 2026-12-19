@@ -2440,6 +2440,15 @@ _api_netmode_at() {
     if [ -n "$_a1" ] && [ -n "$_a2" ]; then _c1=$_a1; _c2=$_a2; fi
     case "$_c1" in '') _c1=131 ;; esac
     case "$_c2" in '') _c2=3 ;; esac
+    # ★★★ 2026-12-19 结论（实测 + 用户确认）：**空槽的 AT 档位天然就是 0**。
+    #   新机槽2 被用户拔卡后，RIL 在 dbus 路径设 `LTE only` 时会**自己**把
+    #   AT+SPTESTMODE 改写成 `3,0` —— 这是 RIL 固件对「无卡槽」的正常表达
+    #   （无卡 = 该槽没有制式偏好可言）。手动写 `3,1`/`3,3` 能存住，但下一次
+    #   dbus 操作又会被 RIL 冲回 0。
+    #   → 所以 **0 不应被当作"非法值"去纠正**（强行改写只会与 RIL 打架、
+    #     造成面板档位与实际不一致）。这里只保留「空 → 兜底」，
+    #     真正的合法性判断交给 `_a1/_a2` 那段（那里 0 会置空，避免参与让位计算）。
+    #   注：有卡的槽不会读回 0，所以这个放宽只影响空槽。
     # 注意：不再把让位值 1 兜底成 3 —— 1 是 SA 的合法让位值
     if [ "$_aslot" = "1" ]; then
         _n1=$_amode
@@ -2460,12 +2469,17 @@ _api_netmode_at() {
         esac
     fi
     # 目标对 == 当前对 → 无需改动（与 dbus 路径的「已是」早退同口径）
+    # ★ 2026-12-19：这里**只校验空值**，不否决 0（空槽天然是 0，见上方结论）。
+    case "$_n1" in '') _n1=131 ;; esac
+    case "$_n2" in '') _n2=3 ;; esac
     if [ "$_n1" = "$_c1" ] && [ "$_n2" = "$_c2" ]; then
         _conf_set netmode_pref "$_aname"
         _conf_set netmode_ril "$(_ril_of "$_aslot")"
         _ok "{\"ok\":true,\"msg\":\"$(_jesc "卡槽 $_aslot 已是 $(_netmode_name "$_amode")，无需改动")\",\"Mode\":$_amode,\"Slot\":$_aslot,\"Reselect\":false}"
         return 0
     fi
+    # ★ 2026-12-19 诊断：把参与计算的四个值记下来，定位「3,0（非法档位）」的来源
+    echo "$(date '+%F %T') NETMODE_AT slot=$_aslot mode=$_amode atpair=[$_atpair] a1=[$_a1] a2=[$_a2] c1=[$_c1] c2=[$_c2] n1=[$_n1] n2=[$_n2]" >> /home/root/fyapp/log/api_write.log 2>/dev/null
     _w=$(_atx "AT+SPTESTMODE=$_n1,$_n2")
     case "$_w" in
         *OK*) ;;
@@ -3747,7 +3761,16 @@ api_clients_op() {
 
 # ---------------- 流量 ----------------
 
-TRAFFIC_INI=/webui/traffic.ini
+# ★★ 2026-12-18 修「流量上限设置无效」：新机 web 根是 /srv/www（老机才是 /webui），
+#   这里写死 /webui/traffic.ini 在新机不存在 → 面板设的 liuliang 落到一个新建的
+#   孤立文件，net.sh 的 net_traffic_guard 又去读 /webui 那个（同样不存在）
+#   → 流量上限功能整条链失效。改为按实际 web 根自适应。
+__WEBROOT=""
+for __wr in /srv/www /webui; do [ -d "$__wr" ] && { __WEBROOT=$__wr; break; }; done
+[ -n "$__WEBROOT" ] || __WEBROOT=.
+TRAFFIC_INI="$__WEBROOT/traffic.ini"
+# 兼容：老位置已有值时沿用（避免升级后设置丢失）
+[ -f "$TRAFFIC_INI" ] || { [ -f /webui/traffic.ini ] && TRAFFIC_INI=/webui/traffic.ini; }
 
 _traffic_ini_set() {
     [ -f "$TRAFFIC_INI" ] || : > "$TRAFFIC_INI"
