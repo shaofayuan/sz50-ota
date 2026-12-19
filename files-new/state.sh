@@ -244,7 +244,10 @@ state_signal() {
     #   真值走 AT+CESQ 的 LTE RSRP（第6字段，idx→-140+idx），与 dev.cgi _cesq_vals 同源。
     #   CSQ 严格限 0~31，且只作 CESQ 不可用时的兜底。
     _r=$(_at_node "$_atril" 'AT+CSQ')
-    _c=$(printf '%s' "$_r" | grep -m1 '+CSQ:' | sed 's/.*+CSQ:[[:space:]]*//' | cut -d, -f1 | tr -dc '0-9')
+    # ★ 2026-12-19 性能优化：原来用 grep|sed|cut|tr 四级管道解析一行就 fork 5~6 次，
+    #   而 state_collect 每 5s 跑一次 → 单这一行就占 1+ fork/s。
+    #   改用 shell 内建参数展开，**0 fork**。判据完全保留（仍只接受 0~31）。
+    _t=${_r#*+CSQ:}; _t=${_t%%,*}; _c=${_t//[!0-9]/}
     case "$_c" in ''|99|[3-9][2-9]|[1-9][0-9][0-9]*) _c="" ;; esac   # 只留 0~31
     [ -n "$_c" ] && S_CSQ=$_c
 
@@ -256,38 +259,62 @@ state_signal() {
     #   修法：优先取第7字段 NR RSRP（算法 -156+idx，与 dev.cgi _cesq_vals 同源），
     #   NR 无效(255/空)才退回第6字段 LTE RSRP，都没有再用 CSQ。
     _cr=$(_at_node "$_atril" 'AT+CESQ')
-    _cl=$(printf '%s' "$_cr" | grep -m1 '+CESQ:' | sed 's/.*+CESQ:[[:space:]]*//')
-    _nf=$(printf '%s' "$_cl" | awk -F, '{print NF}')
-    _lte_i=$(printf '%s' "$_cl" | cut -d, -f6 | tr -dc '0-9')
-    _nr_i=''
-    [ "$_nf" -ge 9 ] 2>/dev/null && _nr_i=$(printf '%s' "$_cl" | cut -d, -f7 | tr -dc '0-9')
+    # ★ 2026-12-19 性能优化：原来 grep|sed + awk算NF + cut|tr 三路 + 3 次 awk 算术
+    #   共约 12 fork。全改内建（IFS 拆字段 + \$(( )) 算术），**0 fork**。
+    #   优先级与阈值全保留：NR(idx7,≤97) > LTE(idx6,≤97) > CSQ。
+    _cl=${_cr#*+CESQ:}; _cl=${_cl%OK}; _cl=${_cl//$'\r'/}
+    _cf=''; _nf=0
+    if [ -n "$_cl" ]; then
+        _oifs=$IFS; IFS=,
+        # 用 set -- 拆字段，不 fork。注意不能直接用 \$7拿到则说明字段数不足
+        set -- $_cl
+        _nf=$#
+        _lte_i=''; _nr_i=''
+        [ "$_nf" -ge 6 ] && { _t=$6; _lte_i=${_t//[!0-9]/}; }
+        [ "$_nf" -ge 7 ] && { _t=$7; _nr_i=${_t//[!0-9]/}; }
+        IFS=$_oifs
+        unset _t
+    fi
     _chosen=''
     if [ -n "$_nr_i" ] && [ "$_nr_i" -le 97 ] 2>/dev/null; then
-        S_DBM=$(awk -v i="$_nr_i" 'BEGIN{printf "%d", -156 + i}')
+        S_DBM=$(( -156 + _nr_i ))
         _chosen=NR
     elif [ -n "$_lte_i" ] && [ "$_lte_i" -le 97 ] 2>/dev/null; then
-        S_DBM=$(awk -v i="$_lte_i" 'BEGIN{printf "%d", -140 + i}')
+        S_DBM=$(( -140 + _lte_i ))
         _chosen=LTE
     elif [ -n "$_c" ]; then
-        S_DBM=$(awk -v r="$_c" 'BEGIN{printf "%d", -113 + r * 2}')
+        S_DBM=$(( -113 + _c * 2 ))
         _chosen=CSQ
     fi
     if [ -n "$S_DBM" ]; then
-        # 用真 RSRP 反推百分比（-120→0%，-80→100%），与前端 sigBarPct 同口径
-        S_SIG_PCT=$(awk -v d="$S_DBM" 'BEGIN{p=(d+120)*100/40; if(p<0)p=0; if(p>100)p=100; printf "%d",p}')
+        # ★ 内建算术代替 awk（0 fork）。与前端 sigBarPct 同口径：-120→0%，-80→100%。
+        _p=$(( (S_DBM + 120) * 100 / 40 ))
+        [ "$_p" -lt 0 ] && _p=0
+        [ "$_p" -gt 100 ] && _p=100
+        S_SIG_PCT=$_p
     elif [ -n "$_c" ]; then
-        [ -n "$S_SIG_PCT" ] || S_SIG_PCT=$(awk -v r="$_c" 'BEGIN{ p = r * 100 / 31; if (p > 100) p = 100; if (p < 0) p = 0; printf "%d", p }')
+        if [ -z "$S_SIG_PCT" ]; then
+            _p=$(( _c * 100 / 31 ))
+            [ "$_p" -gt 100 ] && _p=100
+            [ "$_p" -lt 0 ] && _p=0
+            S_SIG_PCT=$_p
+        fi
     fi
 
     # 注册状态与制式
     _r=$(_at_node "$_atril" 'AT+CGREG?')
-    _l=$(printf '%s' "$_r" | grep -m1 '+CGREG:' | sed 's/.*+CGREG:[[:space:]]*//')
+    # ★ 2026-12-19 性能优化：4 次 cut|tr → 内建拆字段（**0 fork**）。
+    _l=${_r#*+CGREG:}; _l=${_l%OK}; _l=${_l//$'\r'/}
     if [ -n "$_l" ]; then
-        S_REG=$(printf '%s' "$_l" | cut -d, -f2 | tr -dc '0-9')
-        S_LAC=$(printf '%s' "$_l" | cut -d, -f3 | tr -d '"')
-        S_CI=$(printf '%s' "$_l" | cut -d, -f4 | tr -d '"')
-        _ac=$(printf '%s' "$_l" | cut -d, -f5 | tr -dc '0-9')
+        _oifs=$IFS; IFS=,
+        set -- $_l
+        IFS=$_oifs
+        _f2=$2; S_REG=${_f2//[!0-9]/}
+        S_LAC=$3; S_LAC=${S_LAC//\"/}
+        S_CI=$4;  S_CI=${S_CI//\"/}
+        _f5=$5; _ac=${_f5//[!0-9]/}
         [ -n "$_ac" ] && S_ACT=$(_act_name "$_ac")
+        unset _f2 _f5
     fi
 
     # NR 是否真的在线。不能用上面的 act 判：NSA 下锚点是 LTE，act 报 13，
