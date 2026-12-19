@@ -1,8 +1,8 @@
 {
-  "version": "1.5.117",
+  "version": "1.5.118",
   "platform": "new",
   "released": "2026-12-19",
-  "note": "修 WiFi 空闲客户端被误判楔死导致 AP 每3-6分钟重启（16点后实测22次）：改用 hostapd state=ENABLED 作主判据，tx/rx 计数仅在 cli 连不上时兜底",
+  "note": "修恢复出厂设置的返回值：_did 变量拼接缺花括号（$_didXXX 被当成变量名），导致返回信息只显示空/热点配置，用户看不到复位了什么；两台各修8处",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "56f8cd5beb8a68d8ced422081aef2c2b7417ab3fb7f9f88f5b86f5f45c807f6f"
+      "sha256": "621f064420382a85f933ca2b6f5f7ee94ea634f65dd5a8f05875a3e3c52852b4"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "3a868410b0b96b1d40285ef89052f40e0ccec4438f2636bb44e5f6b9f6f206a4"
+      "sha256": "2cbbbef589ca37166cabccf6799af35fd1f365ad7ec277d305f2d94d6faf5fd9"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
