@@ -1,8 +1,8 @@
 {
-  "version": "1.5.114",
+  "version": "1.5.115",
   "platform": "",
   "released": "2026-12-19",
-  "note": "修复切卡/切档稳定性、LED零fork优化、SIM空槽复位风暴、射频看护限速失效、档位0误判；新增CESQ/CSCON快照采集",
+  "note": "Web前端优化：固有数据(IMEI/型号/设备ID)与实时数据(信号/电量/网络)分层缓存；切卡改为渐进密集轮询(0s/1.5s/3s...40s)，两卡信号与注册态同拍刷新；切档后台补拉state；soft操作重绘点6→3",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -17,7 +17,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "ed9d48db48de2fe1af326bc17f0d9e57bd64f71210731af29e18901e23624e10"
+      "sha256": "ed4e0d35d43fcc0b2fb2c97f4bac2a65fe3cea9ce21be87b4440051968772b1c"
     },
     {
       "path": "/sbin/atcmd",
@@ -77,7 +77,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "0a0f8f9be2aa0ba010492b3c89afc70a70b22b417b60cd31c7e28e2240115454"
+      "sha256": "fbce37b9dd31b99adb8366f096a58e1e0787a5dbeb108d17506371060bf78574"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
