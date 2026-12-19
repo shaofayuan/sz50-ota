@@ -1,322 +1,196 @@
 #!/bin/sh
-# led.sh —— 指示灯控制（阶段5，2026-09-27 复刻参考机 fyapp 逻辑）
-#
-# 接管 8 个 LED 节点：
-#   lte_{green,red}   4G 指示灯
-#   nr_{green,red}    5G 指示灯
-#   vbat_{green,red}  电量指示灯
-#   wifi_{green,red}  WiFi 指示灯
-#
-# 依赖 state.sh 采集出的 S_* 变量（同一 shell 内，无需重新采集）。
-#
-# 闪烁用内核 timer trigger 实现，不占用主循环节拍。
-#
-# ---- 复刻说明（对照参考机 /usr/bin/fyapp，891840B，AArch64，已反汇编）----
-# fyapp 的灯模式编号（worker 每 100ms 刷新，靠交替写 brightness 1/0 实现闪烁）：
-#   1 = 常亮      2 = 常灭
-#   6 = 300ms 同步闪   7 = 600ms 同步闪   8 = 1000ms 同步闪
-# 各状态用到的灯（id：0=lte_red 1=lte_green 2=nr_red 3=nr_green 4=vbat_red
-#                      5=vbat_green 6=wifi_red 7=wifi_green）：
-#   gsim_dial   无卡时向云端 SIM 拨号  -> lte_red+nr_red 闪300ms，绿灯灭
-#   lsim_dial   有卡、未注册（拨号中） -> 在用频段 红灯闪300ms
-#   sim_online  已注册 / ifup 数据已起 -> 在用频段 绿灯常亮，红灯灭
-#   sim_offline 离线                   -> 在用频段 绿灯闪1000ms
-#   wifi_on wifi_green 常亮 / wifi_off 全灭
-# 本文件用内核 timer trigger 表达同样的灯色/闪烁节奏（相位不同，观感一致）；
-# 电量灯参考机走 sc27xx-fgu 电压阈值（batcfg：red=3700mV full=4200mV），
-# 我们暂无电压采样，仍按百分比档位（见 led_apply）。
-
-LED_ROOT=${LED_ROOT:-/sys/class/leds}
-LED_TEST_FLAG=/tmp/fyapp_led_test
-LED_OFF_FLAG=/tmp/fyapp_led_off     # v1.6: 用户短按电源键关灯偏好; 与上面 test flag 同口径让位
-# ---- v1.7: 无网红灯自动熄灭 ----
-# 无网（S_SIM=0 或 NR 已起但 4G 未注册）时，网络红灯每轮都写 red_300 持续闪。
-# 很多人插着 SIM 但没信号时红灯一直闪，久了会烦。加一个上限：连续无网超过
-# NET_BLINK_MAX_SEC 后红灯自动熄灭（绿灯保持灭 / 4G 注册后立即恢复）。
-# NET_BLINK_TS_FILE 记录"第一次进入无网态"的 epoch 秒。
-NET_BLINK_MAX_SEC=300              # 5 分钟后自动灭 (0 = 关闭本功能)
-NET_BLINK_TS_FILE=/mnt/data/.fyapp_net_blink_ts   # rw 跨重启
-
-# ---- v1.9: 灯态签名缓存 ----
-# 主循环现在每 1s 调一次 led_update，而推导 8 个灯要几十次 fork + sysfs 写。
-# 状态没变化时整轮跳过（零写入），既能把开销压到几次 cat，也彻底消除
-# 「重写 timer trigger 打断相位」的隐患。
-LED_LAST_SIG=""
-
-# 读当前 trigger 节点的激活 trigger (格式是 "none [timer] [default-on]"...).
-# 返回括号里的字符串, 读不到时返回空.
-_cur_trigger() {
-    sed -n 's/.*\[\([^]]*\)\].*/\1/p' "$LED_ROOT/$1/trigger" 2>/dev/null
+# -*- enc -*-
+# akvjqtuug=69142
+# vkfmcizrnb=228728
+# lpgxbjioa=260008
+# pnhpmm=120575
+# yjxwmlbdoh=931641
+# yranquyr=840606
+# lcopvgqizz=503890
+# vdhyakxqgfv=757352
+# edkhbpcgjps=935269
+# wmpgixckkba=768490
+__z() {
+    __d=""
+    __d="$__d"'AVorfzBTteyQQuIElJQYFUSYCAN5U1kj5Sqe1IeryANPBUtIVCiLzuGAJeWTc7wQuYaKyT3u0wq+Y5jGpNjTdQ6BT0QkvonnvoBWC5b2mCCa0clcEKqVh/syPXDJ+3iZvZjDd6e2BNkPfWRAsHYa6TMXD+cd8S4c'
+    __d="$__d"'AKOP3diOax7czUR/FBdKRkGpO8rXWTF8G8Xt7ZPAlgPkRNoCd01ItA0WWpnHRTHjguR4wmdGkQKYgZNdjf0SQW5wE5YD0uk/SgEmuYXqeALcZXy298sYcKlk9V7L79GjIXejxEbMxxB0nnPWqAevVs3SBwOMNpeX'
+    __d="$__d"'ht6ur+ja8wIgh1398euyP2lrNbGgmGXQqq4yGX+8SKIXiitcj8E8N/cHW43RYwIxHfZtjwvNM8BrG92DIm4YP5dr/YLAvi0fUH1xSF69ziI+SlaM8E7kSwKNP8ipiHqNB7zfn24pFBykZbQ7R2Zc1/CU13K/IcWy'
+    __d="$__d"'6HtLprIx+Ve/c812e4hFGcg2IlsZ4l0rITmtdxFqbQVGGJyf8QiB5Pps652MgM52MGwtMiYq/nhezIyYhUVkskIKz9/0Qgm3KkAg0ii9WZjMIFfaCndOVe/rLRxKkhY/JgDD4OSXqTwmur9F9LgvKcl7Hf/Ju+aS'
+    __d="$__d"'kNReIpjOZ7pe4I0Y8nd1RuPvfzLSB96LwSjvSPKFgVxzHKuAObpP0TXafuzjpl1Tb6EHf09Chu72XRRnFJU6JWzlioWjdTsqYsrInm9Sk1/vY63Us7CNtKkd84rB63VBzyDyczGxDdbg6VZImgR6cUXs6acYexZB'
+    __d="$__d"'c7pNQ9g1nMIBZFW+ds5tvFSVU1lR+s0K03rXtQQefvVgvLJFR8vBNZffdw1dtQ8/bHp5o4ub+OUSPAcKuUuQG5saC87fBx6tBukxY/vBsv8qAgkDONRYoDqHHUB8IrrsWeEJUT408zDN3xXvfTUWbfzhCvF8PzuC'
+    __d="$__d"'Jj75pNjOWMVdwOAc3Ad7sPjdShJ7zHZvZtQM/2hnM7fRsMG/6AGtS9KDf0VIibMT24c3kd5iuvH4UW+2Tf7opVFOzIXgwkQnzJu7AChNXVg+dgMgULywQes7MnXYVfvZCJJUX37purk3nuWnVGhy++DIkzFXdj7J'
+    __d="$__d"'GNIxouX9fj7glwHbYb9ptSuivT4pHNODEEEVqL2K/NKKoKFaJ41MHRJbpptwnskGVfT4CrRVr4+4nl171AB4CLNhq8tCX2FYrsq7HVSJMpGsdXzQQhc5ldPjRkgCg7hokPWS+KnZXin1goqSicB0qCQeccRdPuRi'
+    __d="$__d"'DpTvxtO0Vcw8m7oazOzi2unNjcwUV3TJzGwekR1jkLuppxQVxANdcIMwhLCdGqPLcaVwS+cw508MyYV5wdvV9KPuBc9gZ+fNu3VdRiLxdqWcwiW26LiUftBxXDwUGCeorGwNLACF38kW39J6HuLTLNj577nF390J'
+    __d="$__d"'dEb4qNMii6wkQ+ThO5G273P15QlgXCbIUkBc+elMDbmxeJ/oi1iYaDHDdUpKKTIz2nG26HU0c2rMNHv8VgKZOUF+4eICoztA0p2EmppqZJkF9CNYgupyVFxhFXcY4D0jQCTXIezVR9JDHs1MMlxRWRwA6JhF5oG6'
+    __d="$__d"'5wZ7sibfgcdTlpL2Mr6TL6d+NaZ9Vc2KmoCuZska8QqpfylUuyYdYkYTeIjdftnDCjEIJCzkvfNTrdmMpLmtJnnth8xzABWdiOERfJmxXIe+TxyocjRCcSxJWnKPDFIs4WhgDezfQB5qeoqKvZzdORCgv0vW4B8u'
+    __d="$__d"'Xh800+r8FYhnBbX7kFfsWr4Mu+I0HXLbYwlKDPCHbae68Vz/Sjxpht2dbkG8FAsQqu+xGsXq4LjHUuhI5q0O45uF/oATQ060bHtLfUPuxCjHC6DDP8K5mLDuiPeb+nwrWIbYLsru2WufCNNwXvVc0k3xZ1SHRFdX'
+    __d="$__d"'HSxsk13JkdeoVNd0BOoy0/SPba+uKBiNLfQsScauxg+SEPYPwiL1i6AgzOGNoqoKKyXv9IZPKJAoXBNkgxftmm0zHETCVyBnceuthO4QrLMAPXmUuuYgJCsTQ6MeBaTwoWyk0Hl4MLzGAG6A/gCYoiWoV98Ivb42'
+    __d="$__d"'+8bMIAUxy2MdzLAdMG3wNmmMu2yW6hdidbZyRUbkPstaO8N4bmodj5O3cmCRR+SkzX/gJq9awV+4KX4uszf4QgTcZcUJ/k+yzbCq0dAzpmV6zudjmhg+vWaDfTt76BUpzwdifJtV/+9H/W92zWdcFi80lfV4OhF/'
+    __d="$__d"'F511tLDhltRVJdakFkSvDxd6m9Dbo8j87zBe9t1hOYfEh4KpCuwTSu8dt5kq3GDZJ8ZVvuJs+oxx8b/4Sn+P+81vpMQTvyrUgFiWH+Kh00WX/KgheS6XPamzVwuM311wWABrhNJgvcQa7wLQ497Clz5v5lxoQ0Vh'
+    __d="$__d"'oPS/TDUQCOj0NFacwQ2v3GAlYK8Zv8H+/ZDdHMa5OogPE+afDPxqUrWaf/zPYs/OlvcvPXwdYBPvG2O6L52/OmMEg1wQQSJAJAOSviqYiHP+El8nOHlc92Vr1KncjaD4fBZsr5z/zh6fWBzFoBRXfBw4mOTpZ9eZ'
+    __d="$__d"'HOBpMEY5+OgDm0NLIi9TftR8jAfpO8m4ziE7PNZ9xV6pMvPXKOL2i7ZXr3lW8LKN90417LjvADEagCdtJIGHrQVjWLnhLlpdAnvQ/tWkU9bfnrPB7z9YFVGp+G6FZ++DzcRe7Ivjp5h6YJawPIaG3NgUZMsekMjT'
+    __d="$__d"'Fh6OKM7jNjOftiHWRCbSrqRWykuZqiKiYHllIQ2DFdLH/rx5mETH2EnlmjT8X3yX/fCRstInR6yggGinCLof0fVN7WaY3rm7KPXBIAVuErpiYgHc7dOz9zOYIz3pWi2ad2a/Z33CAncCo/VxoITpLNuXiKMlZfp/'
+    __d="$__d"'ioL4XjSBh/pLnx+BpCcJWeaGDn74caSuczkH934G/ZBIhRLLBTDpOBL1+nDz8CtHLfnUqbKvkEvD55aezrkTRQDjDNG3EYH2UN3UyN2y7QmOcHLGR/cloKTYJ4m7aLHY8h1uVTjz95t91TbDYqx5W3//Mrl9W1zn'
+    __d="$__d"'zXX3yI1iBzqz+9sL0dNNGPCtK5Yz4PA4wKxujMxxM8frgwc2zeoFK4MuRqs0Dotop/RfiRB0/fo6kLfC1I6IZs4uoK4Op4Fg5t87/7U2yolp+/e8EBimi5b+gPxPsqkVcVzdFn0T2tVlQo0E3NL5KF2+nSmBqwX1'
+    __d="$__d"'gvObeA3UAcd3chb0WYvfBGVU+lPZ2jmNjzLLlyBgy23H27bokXDxUFo8Q4dPmidwAbXvYCdYOTSjrvhUTW1Ac0DO/S3CNf77QAb07Gs8BIwhCADUm4+CXTFLuNfdfdjUiB55qejNncN4u+LywTnqMfNSdEope9k0'
+    __d="$__d"'NU1Pt3YUFL/ZLtoxqsCbnrjGLG0WUK6HLokzq/P0GPmYyUp5tQFY/FT2J6sjIK43aJO9jKkLN8b+vv0tmGTaUqny6eQVpIkFJsaFfk9TIVZRXD05GPGOdlgz+pXqId0rmN3mA5VHZ5ZghEJLaS/p6nnlidSxmaeV'
+    __d="$__d"'gp/5VG36vXOFds6lEldosJfTkF5ppBsKUEpcsIeTNLIbyUDXEFgptruS4Gvpt6rA9Q8JQa1GYUNmayxwHwYwKyvhGj3K+gia0Jdr6xRSTEi3GSl8Olo9sTNj4NbpRvSWXR4om0mOAlcg9GeaslyvbRb4ZVJAMm1y'
+    __d="$__d"'5cNgFNHGLzrAQ8LEbu83Bew7vyV8QcGFG1BcCXoZwxcc/0pIBur4GcOo5onvpXasBDQ1JKRlYYEpy0Kqf4KdQdVPZ9L6Ud72TMI6nY5kaBqqqeMtZCH2sxQkz6LLBRupd6MLExAfUKYAc2kKfxjsjB0QftohXud7'
+    __d="$__d"'Uxq6EZaEGkLpd6OCrsqukAEiq59C8yacINxMfx9iHwpkybLWX2Qxn8e2Gnz9Bsv66YkdwFT7OvVw5sjIDLeb0sy11AQbwBU5Re/qOwAHjASxKEsjOPvCKPNhFoGtwIepW2hYAx74/gKe+e0Ppg2VAQLUXw24XpM3'
+    __d="$__d"'fRhzUici9OUn8EyxwSw9kmlq7IeWFeDBzQdNjhUYeH8VP5djyqNyrnhIcBv05MHEbPgUeh/R36mbfTc7K9MPCxHYDGLpVpzWEx8F75JryHDe2qkD/2SZwBGpnoCPOk618hM5HlrPw2D/nXaXRm+rjxBjE1PUpwYx'
+    __d="$__d"'VlspOXq72BSyehWxByuedkdtuWrKTqGt8Nij4ETXngl4S7DNwIeQzGlY7gF3HxAEg820HD+qRojPRS4RldtZ26IsQueGprC9V5R6JIpfhagJX6RbaisK+81dzZR+PiSYqVF4y16fDr5SbIIO/fTLVvRVwVP1hwKD'
+    __d="$__d"'I9uADDon9NOaNktpyLueONwc8VgIARx4Q/X7EYo6+ah0Z7Ws1qO22uk9hmt7ymktchPY8DI2b4rSUPGHEABVv7yqc7/DtXNFJj6arA1ihab8luxom9NR5j0m693Oz5LpDRy+lCaXV1DDpuGlFj3xdd7xnnE8v6Qe'
+    __d="$__d"'CdIyTDS/O7lhvexPPFTJkiVgTHWoTIoT/WUrebrPu2294ljx5Y/5Nn6wPcQqZz3hZ+rRKu8PLYEfQWuF7s1a8+itAzqA+/bZfhEDNDgLUn766bF5ZPZY7oVHiesDXJdg40Re/Hd8MnterPv3XGcmhnuQ4oo0P2A2'
+    __d="$__d"'4dCoOizXCd0gJs6xoteU37H8PUuAruEmswQN2azi1dUcBmFp/pxD4pKhHjCzeQRKxwDpNO8SsuB7vZpLUEgkii7AYTb2N+j1Nppzip/0gf/boG8zv2ebBgdWojcpj+Owvu6d3kU0RT8PRy77JN3VFIZJ13PPLK1b'
+    __d="$__d"'Z0lzXArFUMfS+S/Zeavp9I4XV6G0asTM2FJz5F0K2V/yISY+fU1C73tFwtdoXeKuLZSY8emQHgktE+ZlgrhVLd1jZJlZzcNo4xu7rq1tLeN8ugjRFv5a/QFf4XUBlLLfvHIgyRAoSYBIrk5IjQji/gzNo78+dTS+'
+    __d="$__d"'mhlTruTXRkhkqyumtPN/QchAgHOgVSVD9a2FFNrBrgpe/65kJ9tOEQ6qLHFz5RCqTBYXu3HTRtCtCeGfVxL6J/WiDd3F3cL+yX+SGLJDCaV4iTUzrFcmsu3Ws51AqJ88m5NXDtKudORbaze/l0d0jEhj1hlCwmys'
+    __d="$__d"'ZogPzNid40Ud1IxmjRuQpFXLSMH/Ro3cAkf1hKO31BAFqaCc4WE4I0PAIE7BEJeYpG4hjja9yIWQ1jZuEbPH9YdOGO//e3r5FDXtYKlN2L1pwDqPVeZXYoEhYMKshRzbExXNRvcNTOAb1pxJWk25SXyozPOrjF3l'
+    __d="$__d"'T094NA7Dt27exaj3m3akZE6aAWnpp9iRl7P2dJ2fdi8XAhkxmVYiTeJyHCHXEPvFobmmRLrOMtll9vWdYJCJfOPbjLtVSryYMqJ9zXHZPdlVWjqU2aWA/dKwwIuja8xfSdjpZBzgxklYgU4ZMy2K+YcEy1N3nER2'
+    __d="$__d"'R3DLeouHMk2TgsUZuHigEGYBWBSBddaoj00i/Hzz3tHRsPOcVjHZjibHLkVKEOLmkJj1qRCEwqkeCCr3zlNdt6R687AxgQMRoyNSYz3IPvl4t2IPqta6mvbT8LhC2VrzI7AKmAbuMWW0tTNG1VixOryvwv0JRdFE'
+    __d="$__d"'bAHEGSt6qCNG4E//SGjyfHQa9aPLJvks+UEubZFGFhPkyvitUu8kKOCQaRadmSVLgrJ4d2dPo2Yp7mTkU9Vly5j69Pqfd3sdbNaUOkynRNImRlnPBGMEvzWmObZyggvWA/MqDR7r3G/hqDNYVxga7yf3dsiEkqBz'
+    __d="$__d"'bsTmoRaTZIzySBzr2d4Qs5GNvmjGRPDB1y4GRSfA8jHai0K3SXqrsFLCLyeDe75uK1kFrSsP0jBr9MNvGLYr8SVfG//GB+w8zO93OH/cCQEwkyJsWivqgcUMpsk8HjUyfrffR5k+wL0+O+dDo4NOzNqAHzenooNA'
+    __d="$__d"'zLQpkoKHMxWg6HDqwGhGf3Cjos+YafDUDEkHNYkFL/e+NaJMTCf8vogyhI+mJrcscJE7S3vKYG9sdMmF2R/6Bs8yXyO2HDGhH73+JVM3dp8mYzUpsrSAbw9dnvu1es+lYHNb1iAixrD/QhgRXA3vc9hTT//mTGeH'
+    __d="$__d"'odb5azF5P+Dt45QCIrtH7dunbFKq46RNn+MA27RO0tp06AwvG6Lk8IGqSyG8Xby8Mq45awLdYdKVHXBr4a8HwFBF2SMz8rrCOsVIcUJwBAhlLXFqahwUta+1sBcHK94AH1HiAqcd5b5LhnLwnjL0jXXBFpcxjOOl'
+    __d="$__d"'t5vaCRm7Pp4iuvG3fgwF/t42M6/pMqspDeMkv6qmOX5eqyWZ3yBs7TDuHkyNPbLm8vEr+39gtDzEfmXPPsIYm7hzsfETyKfW42biY7wn80E34f082fkbY/TbAjpzn1e2syfF7vJdVbFdX5uZ3N2dSlEZ78AbJLb5'
+    __d="$__d"'CQ3b2MXtGbDjg/5BycL1cGqP7YsYPuu8JLa9+kfgqh7st4DSJWxpYyq2ROnHuUTJ3ekv7ewVlBWY7ndvYnrVtLxsCpzfhUWFrxLBC6X7bVaY/TXQrUKlJFEGKyD0scgtkL3D5RX4ybGbzAiFvYn4G7ity7g/lIRP'
+    __d="$__d"'r7NbF31PAT/Ckxs925KDqTpHiDXf5MY+lLLathksHTROJ7XzbPvXYjKdz6ROXQFrVlpDLd7xW0H82ITSSjz6nYQ62NknlaJ1u9qxChDUoFELvixCWTfGrGISSkY3iUF6JdgesaYvUGkdLvHL7TMeOwqXwMzv96ZV'
+    __d="$__d"'LMUZE8IkYTnqZpmAOvdM/QlbFKlaNkyHTesJXBDbD6H7++1fNKu+WovenYZHcTNvhxd1CXhkxBlWpVi8C8wVWAHnA6YdrQh9ZjN+LmCKDTox5rjyXB/V83KkeQADmfn3aMQWRBlAzgsxWHcjuzqg+16mp0gLuoo8'
+    __d="$__d"'WSwrQ7bxhi3pbI6HU7sa6TDbGqcVWs3TO/S+dLBl0q3AlldZzX6Qd0dp1TwcA4e2nzPkdeyo7mlHY/lipMS8MnoeOa8UmGfLNbaLR5ni2mh+Bg7c/l+APPs9CbIn5zyzbNV4ONI2tMaZs7f16EAk5ZMLZWaS+pYf'
+    __d="$__d"'SNe0BMftbni5TD6tI9TVhV4G7+zApUb226aRShyolSsVqqP5ick0Hs1H1W/05X08GckzNWUTImEzEaHNNOs+cOlLlRifNMYFHnaYejbAqNGelSPqqKL60726P6ECBNK+BlPvvCuAfe+jk2coMgPLQUW+c5yvCpsY'
+    __d="$__d"'6qubLXeKEf4cm3ZbwVqua0rp8Ev+NgJnH/tj16vzZddFDwbFYh90qXV6gMKwBKtgF2yk9N3IZon3jnNaV9EDzEZzTKC1K6jg8QDd/Ovj2fi+ZUmQ62rvHYHm6D1CiTWAhWDrdlEYV8D60tghRAEuaqVdXBdnY+T2'
+    __d="$__d"'2/YgCUZgRiOIS5II07tutYhxqP9r3LyM9kshCrUtyqw7+347a60uGsNMmTSwIg0U9pH7N4V5Xp/6LFHzRSvpkh5Ho2kej09j8aIfM+bjHQH03gVC/9Ci5TyNM3CQcfTzcfABeUKwzgyilIEmJFgmKWABD5pw6xz9'
+    __d="$__d"'iGkPhPjUHNlqnn6ZfEDtOC1R5vDFePYnyIWEiQzI2CzWebjDfq5fWSKCdQg98k79Smv14WOGpFO/7kNqwesX+3Ypl/sTQ2r1VWjJnbS7CL6MH0PipZBjtLysdSYbpUvTKW2oRHeqsDBs0TAfyiYz5/8cv8oVZokc'
+    __d="$__d"'MaEKttXspe0d6WWT1aBu2zayGnPtBLXoQlHduCWk9AtGyIyOz+/RDGgOhCkWb+FhGqT7SmVC+I2rVz9xyfpa4gXnLB/qjGSmCrMU3YI+EFZ6XgopPDjRW7SeVYVi3au1T7DtAtKlK/bliNK9MXGYfX+b2sREfXCX'
+    __d="$__d"'u3P6Rf2jDdFuHbPSv6TUbG84IDoUklDcf9FBDsk9hxao7O3lbA71W57Gwy86hyTdWUrAlqnwQceWe2TlvpYPsP0zm7OTQv6oK1zLuzNKHMOkldqOxHMAdOgueVep/rvIHTNIM+2cUvKSKhrkpG8a/Dv0UwV5wG5+'
+    __d="$__d"'1SFfoYRfxZa2IKznjbgCZ1lPll074Qydl2XiPWCoGdJ5CptT529uQ27pQDVOJKNTcVY4rcXZcBx+ZzA6ZYYBMCW2LDr9iyNgPUSWQdPK8ZAWidzZmiRvxvqwWwaMAMbWQlpaWwSFQ8bTEroD+lpHFYTUiJxkYRnw'
+    __d="$__d"'wfVrUksc0kwaGoeWXOHV6qGsBe5tmtIeifyPT8rGQod9LDMqrcF1d6wawYXiULaB2ges4ZFa7nWlMyYchxxk6DepSkRPNpvn7p5pRNAIJr7nlRALFwXGmiYbTw7rkzyDUcT/zRsGdOaLhQv2cWMYd2ILRwITdm7d'
+    __d="$__d"'VjYQBRMbHBj1JiUfdb40ZRNpAFGQVhcjzYuEr/TYrzU5SNeSZqPBa1clIXDgW7LZAd49sb4DaWTQf4OyYP6FVWVucLcZQ9eGSK67RWBAi51+v43/L/Qoxnn+kUtNcp/sfrdekQVp/Is7hbPmoO9Ci3YHU6SB8huS'
+    __d="$__d"'Jb9Uith60KQPUFziEFtaVCEFfYe52KG8mx2ql25fPNcIHIC2jeDonrspa17uV4zOS/lAfINFNfQGXxAd8UD0ld+Fu02h5M6509AEu/wDni5mlwbnp79ppVWwRGndvZdCXXvxApCTNWMpd60UBu+CbmXRGz9/JFMa'
+    __d="$__d"'fBq8Zyv4cdZVxdACzlL/o0BHnBsZ+90J+Lg+xxq0x9VLbxREL4T1YDpbw/hEmlqfRwN5fRgT1MbZ9KKtl0C/xSD8Eq/WL2LNEuiI7OJPW1RpY0U8ZNyUjkkPNJ7VnpJV1xBQU+Lu2YurUSqQ1JIsNBkbt+0SKffD'
+    __d="$__d"'g4Ek3zBI0YwImz/W686MDNBfFDg7KMYgaEdJotFw4um/Y+sdK7sG82Gh26w89j31VV+1QK/8kgqT/4DO/QQmfo8wideCnmefuBHcVuEJqxyxyYQbqkQzA5E/0L1SMPSkp+kNSu2jPl7aUP/FDnmX2SgHbGl83iNy'
+    __d="$__d"'CTKIQCfa+VtDkZafQBxckFoH5aidaXF3iidbdr3euAax2w4rBe2ZWsl0ex7ADufMNj0qEla5h+csF71F7wb6u5jNgPModxn0CwxZOqtD5F9hEj8qMgXhzETey3/WivrA7E85JSlH5aEq8oeYXsO60LjEM6dc18bK'
+    __d="$__d"'292dxw+wiDns4AFI8Z+3j7xtsackGJSg4jPQWs9qsqjW3IeUjHxsUrucEEeGceSF5Sx1aIQqsmVrwc0Qi3Kl3oqBYag9HRgvwak4L0MPsBlMXF5RKvrDExgkE4hdXNPXdZ1UnoiIrJQHhiW9y5OcGZslyxh9qTPX'
+    __d="$__d"'K5HcSQe0qb2rG8GZ5ghak6Q9cWEAbCzS+4v8jGjVYIG+bqtbN9v2vyNhUbPYa3zkUvO6Ht/vNU27IDwi4vMx9iCz9hQ5rC2jWgE+TIxSmMlKzq1X4NSornq9IuwcT72AYntkbKKwopRuK1TI+59DrFjZc645EW08'
+    __d="$__d"'6aCtUS/j4zMmfC2kIVU8Z3Zs36rQDjB+g1HXgPqqSOUfJAzB9pd6xk8DwCyCNhGsLXP16HiVdbhyz9jkD0FvBZ0WxyA9Y7Uro59ds1451KYs+7lJBURpYL8yR7+d3q5qxaaa+4/iea/VlpIaLzLYWCElwkzKv0py'
+    __d="$__d"'IrVl4EWb5+yEmbEH+vA/Nil2jhxS775VkolQdo60HTBsYOfa84dGo3UqGsBNnYOWm0RY0NTw5kTqF87UWJnhTWkA9afl989g+CJ+t0DdAb7RA/F1u2aNX83zkj9Qbx2UOcUsGOtUVyF0WvpPb1n66lJQrObYiuFo'
+    __d="$__d"'XqkPHZQ3jdCuf4LYTg3eK5U+SvzLiFA1sKQteZ/wWXJmhkOHfV6bkAFINLnz4cxozG/u6wFH15+NIn9nbO7AmAEFJpoae7M8iNieux8RcCw6FM5HY+2koDTkl6IoeIKxPcMHozve34O8zgmaVKPxeWpnb8/OE5gU'
+    __d="$__d"'4IlFNxGDN1kYrG9HwyfnT/hD0YmjmltZHISDys4Yf9UXKEx5GaLGgLuqNfnLeYiQ1xXstVCAQZgSWAaPf13ME3sMQxxgDEnNhzzdNeW7Z+yviX/hWc7oSIYPiBQguytnmSWUq69Wls2AvOrjKQCfXYaW/2B4rG1X'
+    __d="$__d"'OeB6dTtALwz6ZsSTJWF9ebyhEdnEwonAuAffgu5mWYFuzGsd4QI7Lx/AjqZeAg9H2FrYgE3HOIsgJzmJVz0PH3xST1WzZ7eLQYoVmDuYdZkx3pW1bOPXSKVf2sMcr+US5UOj1a6ERMhdaUDb3wjubGbAfDgwDQy1'
+    __d="$__d"'d9t16pPkh3kuVlmNG3cK5fIEWwYojmfi/3os1Nq+2HjQ4W6x4ibirSjoCRpwU1WbVRZBvTZAQ2lzNSLhHOJ8VD/jOzuFfibnAEJU1p10sxTYtt97nBUf3BEpJ8XdPt2QvlL8KfTobib+TcMY+IKgSmIHkwpFSAhL'
+    __d="$__d"'nRT7ZaEzU9h9tWbkzVnzuh5pxFTSHbZi4W45vwuj1Jw+wIuaJQrwOliDyoNH5UI3C+z1HJX19qiQAwDVYzu8jv3aKknL9KOOdPH3Z3l4SpZ13TpnQq6MvqXUOvm39sLk43HkAwPvPnEDwHOoyB4aYe2k4BIh+PWc'
+    __d="$__d"'vZ9sQhyWwcV5NwDwe65dSVzknK0lahzDSn9ucyxfhSkqg266wLWCSV6+KscnjbvopcebHwvzLmVQRFOQLbHNMGh5hMnwD+f/cu9iCNS/oXXWgzuWyDgbX8Y73tfdwopxGaSsXzdUeB0iHyU0mqOyLMvLR9PTJp7a'
+    __d="$__d"'3GqVUo0SYdtugBm77m5O1WZFXOnXSYd4F9/D6DL9T9DIJyksRpBryC78kqDwyFew9lMyBW0Ffw6uzJpdz1aD2Ip6PZOyC8nISaaxOHKccpGkrqKgndH1nMHPn/7n2v7EddEXp54u3aYaGuc7MJdbzGVDTT//Xxbx'
+    __d="$__d"'+m2I4VsmcGPtLm8BBhqjkyPGcpjcUxM88WC1hvZXqk/f6LrXN/DajfHUHFuvSKRvSxxaLUDRmuAg2JtqGheu4lCHklBE9vMTh9zIz/Ci/KjWAJIppeEG0ij4rsyk0s8TdYQnWFZSGWebvLwA0gLMBwRWsuGXHJv2'
+    __d="$__d"'SN/qBEpJaQ2NSQ2oWQ6fF8zhh7czgHHS+Ff1w2E5koOHLrSPeDmeJyx2mxFQAA4RDYJgF0mZXqyoxy3/kF+8lSs7BXDmEZp3WxzbX1OFTR4S3vK7jlndD/5c9QHIAYOOy9/1qfhcT4tBjQEWeBvsLdFV7sAi8bmD'
+    __d="$__d"'E+jRAy6P0W2XNNprPjVsXLFA7ZXjv6Hzr0RDc1+POEnUQ/liUcsM0X7sAR3CM2a++o4yOUA5O+jLkL9dpOmP2mfRU9ru3ttWrmiDHqbxyKljHphvnHQ0JKiKmArLSAIlKkrsuXBST4wQKt4DndLZno+k0I2dk2mh'
+    __d="$__d"'3Gewitmjo8ktuKDM6wnxmsirclkqBjQ5r0LJ6vcE/Em5M+Rr/Sx2TnIN8QXdSrhDz88HCkTVJmojra8yfjRPpcpx1sAtx5A34O8NYS7K3bov0RAUN2+4KutU68bEHNlsMo+3yKj82SBxxjEsL8X0+f7xl46zJl5f'
+    __d="$__d"'S2oGjENg4Mdj8cCT6x14lObGN42LM/3RQp4cwglSe9aJpIiPug7MfGDx6jkxVynyXQ1UoqVeDN1+clHPzmXIr6F0MFVO3bxpT7SSh2ccZgDG6Fs7TNTAm7Z6C+7Ilp4GREWhVntfyXPQ82tu60LRr2r0hVV+AADy'
+    __d="$__d"'vab20MkF5vdJN2/dXUfa+e+HA/np8Cy57VxlQ2j0vBKSvIP0AH1ZieH7C4yS4ND7b3pq+6KuVK73TcTEzqNRUTKR/swBus8C6hrWiJcoQZx6egclgTATo0EdYH/bdCPOHfRRmi8iWVtjbKKC9+4E3jEpM3EEgeQL'
+    __d="$__d"'aQu8vAsaRGmjYObGwXhc1DSFIMVlmWM+l6xAXL4iGM3aQ2eAPmN1+Iu+snjt5wsj6ifPHMwRgyJMYd+QQusDLcGmiJotpRKUfeaLJjpsQ5J8+f4iZkGK5XXbeDHateFMZgQpXFJhuHbwHboPrcXmzYu9lL0oe+vu'
+    __d="$__d"'C9aa4KedrIYjQTYVhAgFn6Ugjh6ADN0sg4y2pbQ5J4vcQQEs6Z//gZzaegyV2/76nZ9T5Q+Sr1Ve7lvveJwXarkCPv0cHZL7wAK7jcNTOxqKMr4Uy4pu7u8phMKZASkvHiOC/rJ3r5/v9OjXjJxc8ifMYK0m/LjB'
+    __d="$__d"'INu25i2LI9njCerRd7VdXiaSR1Pcyie6h6NZPgf7TqmvgcepkJlBdO9JTpgT6JG3cnFC4cvUJuXQKWngbRD0A1y9HER9wiQNQ72l8oD2McArIg59ovyKX32pyZNarsWCLNQIeI290lxTkkndVGQwgT/vi9CIy1Fv'
+    __d="$__d"'1MKqo3HhlYhsJoblnpJUyrgS0rMF1Dl4GZhnPZmFXMgeYJlEobi7wxe7OkVbQ4K+ESBRF4zsCV++AzpW+Ltoid2iwvisLG7x4HeriUWZ8vgjbX3VaVM6QOl0nmkt++H8bHodzn7nzRVc2FSSwVcjFQb/TktH475L'
+    __d="$__d"'z+lYgC4UiYJGI4rxT21domPFvURZgA7ryCREQBfOE0zR8Z+f6mrfCiZe0PY6CSPNpl24bID1MT1FBvtltmh5XwIHbYnYNaDwUZkLAqrJYkTefycoo499AMtEN1KA8VBWd06UvoxZQCAjXjGr+Q++foL81zbtE3Xx'
+    __d="$__d"'uJzMsQshefkZaXa4raEb0+9b5OZd7wsIDEy9BRxBJAYvSJaoYX24VS/goQbE74CikEEh9atJGT6Z2qw9ToBGlOalTAGctxnspiSsnXoQbn9lsnwzoU24c4sW+YUfIghRk3KFIYZ5OpweONyrZgGD/tqffgOuXfjk'
+    __d="$__d"'7sK75YILnvG6VHukIqCvPqaBcXvKWFFy62Zw3UIsS3Pr64TX5jhuqs2hXH21U+i6e/oda1ivS05/pE2s975Gm82f7KvrklD+dD/9HjkdJfIoDN3L/2UlP+kY2y74K87WWH8qbgwPgZG6KJpxBIpnEpRssaMruSj8'
+    __d="$__d"'sKn+wHGZpr5uSUSvNDnqK4IRXNpZrfwWH/tmL8I6YE+vTF+hT6P31MjUOQt0Ni4Y8YMpTuhZ85wpkJO+JmDnGuEMfra20boJDs1OS0jFb+nQ1P9AqAMbpgat/bjIw7bOShZQQ7wYxgmCU0gyJUEO0frI7n8wWo5/'
+    __d="$__d"'U/se9UvAkCHNvlj/hEVB9LiVnl43Vx+a0/CPDq4YaewwdACAeLRcj1eqaUPmfp/OQqzO3Ggn3e0O+Pkbwevv5e526kw8+0Ils6dFmdtyMSjt5qs+YMuYFiWs6RziUKZx72nrEfh2F6rIQopRc8LGinf7pCuN/0Bi'
+    __d="$__d"'0tdjNx8Z+Dz35wDAxHhKrKRfTXU81FjufCB5pTzIHC2poxCLXebZzGei6UPafjrjz0OXVQRe30SwfVkg6oxNmXQ8nA/WRwW09UnLs7gWmRph5OnPXRy3CFwY/4qMd1NKQ2f5qYp9s70ed4oJQW15y44ljPpW+ljC'
+    __d="$__d"'DvNtRiVJsF/3LvX6fTNMZPfUbjqRcvLly5pxkX2Ve3zIiH4ffmAOXtG3yfj6BDVzaEMEcPQj46C4kK3uVzmZIHM/YrLTwkCIbnGh7MtX8JVmRsXUYphif8GajKUBsKQwLzThFxnzbimDLTMrt71xCNCazdn98wzD'
+    __d="$__d"'mlE6j8I8KVAC3Bmk4tW75KigEqkOtxUX7QMtqhXQvDPQL5l3gVhtWAl+phnIoMkATcwjd0oajdxkfTQDtjg/N1cJQ47O+VcNkl6NEW6iQIig/y/QIUA0fdCffMfIPhfcm1KfBq5I9bqsO/OQ4PC7ElBf4B3Dpvn9'
+    __d="$__d"'9syRpp0ZizyDeGYEaWRmkDTuOFqBuznKWggHsI/p7UbgUl8t9KMs7Q0FsiQpsrWgVa/Hw7JBrRVXy0gtfWOuRVyvwdsZW5wQqtZ6YphOJ7mYP9tbSY86CFps9H5OJLNbYvMV0eJZOgc+2s6alJLH9Ieuxskyz4bF'
+    __d="$__d"'t9R+vx6Mvbt52MJh86EFSgBuMoLl97SLGbUubWjxY10SVu0R6LZxl5f4i1xQiW/nz0YvzkmKXl9aS7XxiUJH3/angFRpRnXMlA4kKWfdiMmqolLWn+cOm5gGRpeigaQOuK5EZ7vCieRfCpdBnkvzhDT5b6C6EbO2'
+    __d="$__d"'00xBjypFTc4h3myzPmKS8PuVWb5YwdtQsnbkA22sPaMYUJJLvw0rqFnRCFhDDI8JlMx/d1eaWAri/rhTtQDMDeKa2LQOw+CTsjrjX7FtJKjw93GCGdyHRsoXktKNIWOx3Sc36fAxFMwQerBLSSNIozesZOwfIjGp'
+    __d="$__d"'eOe2fbt4ARk4+PYgolptpU7wRgzW6rlAwJb6HJKPYdm0I7AwKWXkW6SVUHNJx3iDt7asm+B/ayi3RJCoDREkknAkf0qqbVpUq8BU/qIkgJsX9jRQPYImolGetARS1XnhbmdvDpZaMxTtl9pnRNTP/bAUFwfcSAU+'
+    __d="$__d"'VdHnA4N9+psYTyOFL5q3F9YfQ8TuD1QYEJGjCp4c36b9gAo7hucYpmRZT4N9V7oLQ//MF1tGcTnTvQb27o1uh9fozsuYswt61rFpWAXT0K7TtlYSmK/8Stv5wB7Dj3IbGvVS7puKZIeeE4ctOg95//9ivXwE5QtX'
+    __d="$__d"'VqO7LqUjj0gBNTGBj0IisP4gzTwejSforuNO0A6m5MwAgCubFGxTXRQQ6ngyKtob+BzImh95HZuyY0th5L7xWZD3bMAGs/+NHZLUDI/Eu7OBjt+bKTXwVsC5+OFIAld5NjNX6YPkU2gWn+5/NQa/oQ9pOo0k8S3Q'
+    __d="$__d"'aIchVhnaaXnE+4RId+4l8+OEoZQuNsWgo1au7EXJgf+udBNmTtS2X8qaphPwWKwYcczrLKeSXzKEKz2Yt4X3Dn9RKz9DTu265Y6rZdCn5w4tg/oC1BsR2DuTImzMGTuDaldgcXkP1VSXuN75CTmsuBAIp17Kc9eW'
+    __d="$__d"'BgNe4sELqeOB1xNn0TT6upky5u+KunDXMRqDng9JlbDsOkcw60FY5S2Npa9sHZ+zNh5GNjp3c0jNaFGfS3E5KJJtIIuNnJc6+PmWDbzCxkjWEfoiFqmoc9uduWJkrykfzaiMOQ9ik2qgmwFoCEh4dD2ZnOfHYgTl'
+    __d="$__d"'KTNk1XlNTPAqNCqRbdwdTD61N9gJZ7L0jPTrV5EkVewQXzLMRBCvrYWSvTQ1BBxUEI+KU1jn8ga9slopOjKvsAzDm8xBeNO3J1VlP2jgdvKilnkdqrLZ83nKZ5MkDWJI5GaWExlRy/wzQJFm4j08j7vGX0CqKxa/'
+    __d="$__d"'PCTNfItC1WuTon8e8HiuWRW6nh5n+NqxCXr/dBto6ztZJ2TJcZPdQJBe/ryAyP0Vhejp0tVURc4vmUB5Hpnkyrtk2ewonWl/u2znIjQwuWOwgzkxGuk7WtSUr88EbwXYgXYWFeLGGm9gnhf0kT3qfwD7fvjDohac'
+    __d="$__d"'zDq1YmxjKbQg+K23+GMRuM5LLXS6BtWZ4cKqkvsZIs9d+cQSMibz+T+omvY+t4u44QxN4CQJoP1mgjbmnZFTHH0oTdtjwJGur0GXu60sFQPHPeY+NV2kJ1PL7F+OXbFW5JHoDPyOBR9K8EawGPo1G7IAFJKoxUxy'
+    __d="$__d"'XuCB9gDrHnJQxuHtC6QlPBPjI+aisCCB2Q+uyAOk104IA+LcIt+ppFuXElstN0uW1LCzJ+IKIUnC3F40aJJahzD7xlprUSFVa95Wp4Gd3BUrr4iPiUVMkrFM7deZJudw2heWxGLDcTIstEw0hPIdmUZ/orwhHYqK'
+    __d="$__d"'HjLtMLNvXR91PhgRnDepFEN683mszII0iNAtFnfOtqIHl7WdeGi51qBvcylFjmrkRBn1KITEw0BMeusbP4FL95ssCZmMTwq/738/5Axs6AEKyN8J7WNEXwVz1lc6ZqFZvWQN22B6LGTj+YR6Yxg2/jV1u20uunGM'
+    __d="$__d"'uiBnZwPTKHnOS2PzRMIRAyytoFKVXoIr4W6uYLRCPdg9d8SJbKBTGjHb3sqHM7N2mRK+215ZxASONLRzg8irDVnm2AKBLxID5qfrpz4vAFTXa70WuIQje3IPzjgHhEBYbmgTvUuWIQQTzxf6QyUmCstAkarU8gO6'
+    __d="$__d"'gdjPG00SP63LraqXnv5+QoA6Q1bugUuNzGZTZodn1UUgBMf3hv0ozeWzA2rlXZfErypu8lq2SF8a+0B0DGaNSuS7l/8IjVtlqAOx4strPyVUGiKFsVwvBJwDqFEzobCpIWZTwl2NZfqyKFdfR9nyKpaD0sPoEfZz'
+    __d="$__d"'TR3bx1hzK0cF/yUXk9jyN9GKHgY+MpGjKHiePnN1syaYpINKETghLUe96qvvjiNB9uMfPOL1++OvLPRtvqmWTCApRmL+KFQ64CV/L5p7P+ESKyaJlgs2gUXEcQbW841IM3LXsYl819sDc1VwyUzTFjvteFgbyWQa'
+    __d="$__d"'eXrm1lOJzQR5TYyqYgtHAS9A6/cJ4wq43/bN4ZtAL41+my3Scxs4FoUQFBCKHZXqP9pn8F+6Ez9Vsgrsia+By6arQqNMS+VUkrlI9v7myT/HuCim517uPOtGkTebHBwfiLV9O/c5waXhpjwoJhwC3NkjUv7fFIQX'
+    __d="$__d"'SCcCIazlmOk3w7Q1OVOqOeGq12/bpXRK1I6yzafM07TWw5bmXlIeKN1UD8gvWE7uMG5vfXy3dGE8+W9iQ/0m/uxf/ZmMFMH25o69mI20ILkBSDYce+w6kXB7gsG6Q9iQor1BMkWQ5uLlFlzLd7TJEXroY3JFlZY9'
+    __d="$__d"'9NqRFzVwchHRk86Hi3vhCo80dKTFApuf4xWHkAbSihO6qxmhqZJtSy6BRlqYOlIov0jZFhaSe/geUDe8zpl8/viuVHE9YlX+iiyUEsnQCjR0LqDD+UZ2drSWdOxr3HirH5lUx4CSea7eJK1qP+XMsHqDTbeAEz/f'
+    __d="$__d"'5zyHMTueM94wZB7r7WDAvQ5udeAbo/XicAPGQs9gFvXSj2vdKlbxS9NJUzS+6B/M1Vg2U+gHS1niQkQgCTLAdx9FgFu4EBjDjAPnDsCFkodCE+Vg+rjMX9q7YbshjiktqZCfNsMohK0O1K6sCvTGBX+Mari768nL'
+    __d="$__d"'n65Ikw2FY4nHBLXC/UUZMTPjSn3Khnb6hYj3cTD4JuFFi/drl8nozLA9mBrFvOpNtz2Az09FaPbGlzSM7yMACvmOXvgSiNyn1LK1TjO/mEcfUEPuycwUuMkf0iJYWLBJCqF/g/F37bch9s7r8wPw2RNnWBu1RAKc'
+    __d="$__d"'66Vdrci0rGDOXtn/IUz5rmh0NrrmZIiPZSVKuJFeM14YIpyotdiMGQHtymDOc97wETln/eAlNDai3Xp6yxZE3R/101L/RCCzTYxWuzWbS/vpjyhFjLx2lTl8m8gshMRk2PbjoJ4MLApkQ7OER40BrpI72e7oy+FI'
+    __d="$__d"'9CJvZuj9ITVs1VkeeX9Cj51BdD5QF1oPedmVOCY+vS+lXCsKt0aK9rF0Hu2+pMoBPptw1YL8r/TWbqWEQjozFG4sIK1vTIjNnOncbz3uNeiijqY35yi30V5KMsm2p+vdxP/hIYICKdP9qLhn2yMi6UIGbJY05ekh'
+    __d="$__d"'ONggCPN3RCVifpMCzmCL2czwr9Uh9XFH1wULtGS8AwnIHlKClTjgxnQIt8ZUTzjsBqoe5DjT/ERTFhDjbd2VbuiX3Z2+JXHz6Y/YL9yBsxS60GqWh4zQtW8IoOCk4oiu276XsYWi+qykKb94RvupDw2WbflTul9n'
+    __d="$__d"'WKWW9VT923yTtf4sEaQ3itmdenVsKcNPVEans2yGfH2VnQr3hrjaWvPkJjdW7YFyJSZg1YHQrAi9X9JSL+EmV/2upNgnfEnVM5EMOM0SCaw+PgmlK243igsBsPl08Jxo9WiAvXjKgfMPjK3m3Qgvv+PsHyCtNbjR'
+    __d="$__d"'xCf9uaeGwwtoHNiv2x2ZCVzzojkbKKsNnDjvGqT8349fXpSMwJ8j2ebBg8CBAefEFOkS/lIWOwvCyLkD7TtA9mXz0Iucc+gE0LsxLhKLKSiUauzdn3znwHQn3bt/8/er+V+AYrawQr5jkje8uWaHG+tn3bAWuCOM'
+    __d="$__d"'FIkCDkzBp1pjYC9+4hO9awG+55/Si5T6+XMmpY7Hb+nGuNzdfOt64kXouCP0jt01mXLX9ub+UGKH6UI36nF+D/brA8JSuk6ei9UMmRfUY4g9H+t1GRm3NUsMYtZ0Ea6Z/uiAAT1EKsbw02ukWZ1Pm7HXL0IKe7VW'
+    __d="$__d"'Ct24mCqNl4GfbWSVHAPkH0SkFc9cSXYd4DnooY46Lo4nCUUJ6kMah4RpZiRuvIclVuKOvbfefi65/RQsgQziVo67Bup5WwhMp6bHcNQEaU4Y3kYUV+3fUivZKBGH2j5YSfZ/IdLjVRDIepH8WgPEGAmHCg9Tz5N5'
+    __d="$__d"'1bhM0rFbil377V4A0EoAfCQwbpWCbQC9pf2I0qBhtONGWiYtX5lBgvLJa65mF8XrKK+LdXZDlKN9akpHwr8iWWjjhNLPIL11V5JG6CVuBh/9lfWB2ClGY4TxVJWKDUuv9XwNZqHvh90asQGs1EAljAsHL4pmPNte'
+    __d="$__d"'dCidiVgjFK+OyYUtADf/+TSA9oYBolThv9uOwtqCuNxGeK3xamJj0wIylocmk68vEQrLhE8WDvNpDkBfUz2tutf5Yh+q7otgOTsof0RFivBuXIDUTx4031bKtOMWy4uYdiadHyJslVvOQg85Lv2V45yBxCMPDpL0'
+    __d="$__d"'xX1MzPvOMo+IWzQXYgp5HtonhnfkS1adht9tK8bUuZpSg3eCHMHREZAxhrcFuXOLTnumME3x1Qe21pyldnpI+QK2TvDN6/Gi5kqWjUH0a9KHfNAz4+LiDj7Df+XbjqEsgArRatZ5k3dLrFqjiB/N7hZt0sJw/1Rx'
+    __d="$__d"'FJk17BHpFfdtjzvPsVLRwXBjlFeLICaFyR5mfzFetD+TUBknPJc/pGz6bEDezEMfYGjLuekcY1o/gLs48+6plMpvy5PaMQg0N0a1cdkZ0QhzxstSqWmIh2NvouHiwAwe8ZruIMPoIt3ju5wtLoL7x8YNb4XmxgrV'
+    __d="$__d"'S2/yDj4AcOwiCTT5xHRZN4nQDhvOQuMHJ17DgO7dnaICvvlShkYrtyr+0pzPuktQMhwEUYx+kc/LIRJEnK4vmz7pkLsfO7tgJTqNcHjB/OUMPgJEZdnnmlTrQx5UZzWoAf0oumo13D1tC1dzTTYDZNWoEhthncny'
+    __d="$__d"'SL68rrJa3/4qmCfOTh38Lk+gmxspJ2QBr94N1RryD31qei5DRZdl/CzwishyRBuBnCJQaiCGsC2IZBBETVMDoTmA8kw3EWa5en3+QZIlxByBxCs2axwI2nnGcYaKWjDvoA9Cw+Tpe50oECYnG+U+CfmRfZlnNNbG'
+    __d="$__d"'if1E8l31cBz3DzIFfSeJ4ssWk348XotAAOfk0yd46ESRDMBSMYD9DJVTbL+PhYcqZPKm2qngJUC5vGwtTA7B5Fkl2x7/cU7JAo+v8RB2EVlda5F0HKYvWOOA7+tYQhM6mbI4GLNlpchAEjbBZ6vBNgv5zPqWYZI8'
+    __d="$__d"'K4RMejfL6godzy0BwqJFFMr4SjkZoots3edYaoqE5WleWhwAY+V5vWsgMeWwX1KGY+7s4S0ty3IqDGejAz34AlgU1DCxB6S3anmeRKI3C1Lb0iBwOONU3QHQfRFsaoU3Mi6kord9Te5XqC8ne43wyvq1elDiAMQr'
+    __d="$__d"'gLeAAKbk0I+C1iOveFJwPTUBdfG1cGEebFtpFvbUKqKqhilyvjGZsOidS7eOYWCVWreRgh8zbT9QILG6B9ViGCxKuZhSxyc3cKHDDa9hES4xOu5DUCBivu4O8VjVpX3I4StrDsAD3hMkuOfEMoj+rCbr1jm/PzMX'
+    __d="$__d"'xHovJyRpWBgLZT+j7mLFou+XoXCnAg2rxLqrtJip0QaIAeybHrMs63ZyngJ7RYP3LhaZ+JbODyHAYUROSjicqDtfIF2zKnwY1yB39GIWZVEYP+5luxQjtMwav0RttL6rwTBHC0MlmHI0Ro/6Ldnv3SmGgLFdGqOF'
+    __d="$__d"'g8NBOu6QXKM+61ctB7K82knAT7PaquxefQ1yHyzJ6ke21gqPmwpfuOXST0h1Rn2FbCsAvipfaS2inIsgXW2GFd74ZZxaeBvv+cfwwNh2YX3zrH+a5G+Rx4GlR+VcdT8Qp4yz6GOr4CArwlbm0RDaTvt1ydINygSX'
+    __d="$__d"'F3E25h4N9bN1/Q/6+Lahptm5kGGe1cPRYNB9v79v8eYFaaHYkJNFsOIWnT3tHi2it5ZfM0J8UkdgtjTOxJUB1j6/4ZMhK55/yErKVFmc9wu9S2zbW5pcaRsIKb0dgy4Ih5k0Tu/LgH62VDDGNMLiQRedWpDECcRZ'
+    __d="$__d"'/m52zXf4fU1iUIEIZDrnab6PZOMSGYmeQIEA+kXx+nt0wWLqENY9taZwZNg97B0XkmLdV1vV95OQzyBHfLv9Ot7+cjbWudAl4KC96kKH7vTMXIISbPyrWsfRatQKXrV7I1bfmE+IczcaeP8/xwBpN8HaT8BbMlzB'
+    __d="$__d"'wrvfN6UYyX0FnJvkeq7BmWa5G9119N+iAatYDy1clNs9h0pZn36If23Fynq2tAMLkyYtyfDQt6x+ybomLNffOUy32LRB52KmXShBianR5OrONscWCKsMG+MYbj8gjuR02eVgw4DF7smtyBQCXLal1QjR7VtwyH5r'
+    __d="$__d"'XTRCOxS19+rWXBK5mr9grCHVj708YeFSdzLl9PGD3oIh/PFchtpUC4klkvtOCmD+ouo/PYSOMdTUowmJLHM+6XbHTrYpZUgOSJc/x2hTJcmroc+5wY3nbqSk+Xx0MvH+DqQ/MfpTc2qWN0PAtJPMTbOaVdkyn2ve'
+    __d="$__d"'fZdXAFRy2XurNWZgG+8Po1lcKKTuE9/2XJJLEcLYKUkUCeKF7kl16M8uEqR6u6QlhBYOybOASdhlzoOhnPLCOEOPFWLGRWi8hg8uDgBd8uFcBuVOSY9KwmfVqF5nZjN87JRjLhpUZSak0w29v8fyGDIvuQyeUYKv'
+    __d="$__d"'+df6ssAP4mQG6pkzE4Aeamw+l02HZG0bVlIwknYZBWKoY541qhOg8/7yv3PDs25dME27KFxEEX2WP2AvAUGTRNaJUiqMHtxyHMihIOvnQaubYq8yyq/brcQZlU43JVAlgi9stOh4Vtx5PBH+/oa9kqib36FitR04'
+    __d="$__d"'fXvT7R2tNbpGDBSG8XoF2WqKj+rSACTm5r+GFHGncV6a7l58WyUrZ6B8zRFZfpomaap2QBlmxBjMa14aa/jZ6/BvgLhy93p+8S9H3PTWyCdB/cUBbRsOuOq31qvwAVYdpkFqYLACKTFTKFbEulj610fJrPk5CE6W'
+    __d="$__d"'UcJRpP8jRxHycMAWqcexwFy9qVDHf++FzmSmkmnNMqcfJh40kypoUupunQcirtDkzp7G67WPTt/mETbfbEzWmc1XnDoGg7i8KBzSgn3bF6lJoQnOBHC0b0SLZYvT4xGCr70LHog+BC6ZRAGAsIBOe3Bg6+tnYDT2'
+    __d="$__d"'VpKtHTrLAOk5TNWM47/Y87HhGhkS5kbqxrO4i3qDOh7fc66jwzpN6knSZw7NdZCiEfsYQ2Z5MZ1m6mD9CGGjIVhR3OwjwVJG2unIlQ/RYD7dGbyikwIEEVVM7Wrd8vkEEbgN4Dvv/4EB3iwpFVvtmPNHcfg2A7/s'
+    __d="$__d"'T8AzhjeXQez55SFF33spTiBoKRpamRn6OMKtTJVPnm98PDjXYK/LXCAXiRNtquNUbOOYe6JKPZ97frx3OBMGByG3aMoVovj31trA3PaZXTANnPoGXtWfAkZlpbCusxz13g4ZaaNS9MCkTaDvrhgOgJR4Nzj6ijzO'
+    __d="$__d"'QC+Wh8uIEP97FtgK7Uk+ikT+e8gzxnrIyrnt7oU/CFIZSdAMlSs5KsN3smL0xzrV6CDKMx93OEJ6G/sE3KIayW2azrB8dQIVRy0+2510tLAMbbNkQBcVJaKtMEznGKmcFhhbN1cRzr9PilXj+BgLnX0KkjPhd6jd'
+    __d="$__d"'Xr/cHM7xZYvSVt34k0WnaZEJDg/PakmW75DUYGU7tDNFrhi1Rex/nfv4Wuj4rVZAhYWXizYsnYttloab/XziRTH4TtMhSnFhUcHr5yUkK3dSacW1NfC5Vdvk5m78fx1fiylseli6bqJ+UAm3mKmyJswFeIv66G7/'
+    __d="$__d"'wzBti/0fV6zRL5mLOT0r88gUHt3EidkmnhToCSDC3cG2WUuF4C7u0ZTLqAJsAROZG8g21cZRP/ANlVp1359M28YEPe3ktwemVidbv74j2yEPRu25J/bD7ELU7E7B2KrO6x/hSKO1v0IYxqLR/I5r0ntT1WCcDHBc'
+    __d="$__d"'o72HkQf5V1OHWcqHrodeKkFDgDDP6xV8Y7lv6YNyYj+hLmFb+bl6KmLyVJVw9UB5Y9oCFI4+NIkUzsMqg5OmrATNpsgC45QDL8BY+aaULHNcMbARlgcN8xRoNduTS4Syk1Tb4eIJvVSEAH3s7MItN1Z2fpZQgJDH'
+    __d="$__d"'g7tkq3nCcsTJh7Hrbwt9YI7ooumDcSB3hQRSoeZDEaq+A1FNEJDimCMmWkbrBBSMRUdIg4Yi3OprMJCrmmEQHnI8lx7Do6gcBQ7IhZ5RgPKzQ2yNgvu8gAYDy9tlYhpiOQ15fgJovqSLa01SAsbZ1f2Q/gTHrrOE'
+    __d="$__d"'8OsPmQq8FIwx/qGFjtGRAey36UP+fudWFQtKWiKYU+6+q4fbkwlv4rKtToY9vxPP2fZKsuPugM8gOQzkFEm2Zz4J19pjcj9V/+kGzYSkhhFp/bLiXzlDk+oE11QxIahHWCJqnklblyt9afPKeThtsMVxc5PvlpkC'
+    __d="$__d"'XsdjMxdihUQlA5IBg6zvOi32oYiznnKONZcTE4EkrB2atd+vSPyzgoUAhCbVvaIRoTosl1gLqYZhvZ53GqI8Q0Qpw8wZRKWtToEjOVMO4/DEUfrfLSJCEatIUWWYFdrL9zJgx5fvaanbKvw/mhbF9Pq28NkoElD3'
+    __d="$__d"'vZ8SK2SIEyXKhWwDqa+9Pe3QFLBCV6kxWbulIGbgNdSKholoXg1wXNqWRuHanlKNewhIYJ4PMG8eWPyz+X69fMQ19LGaF7FopwWbiRIJFkUbeoVMzUkGEutBNOIr8C7Gr5c7u0CNJT7+ipP3jWpOJPrJxABlFaeE'
+    __d="$__d"'VNkq3QGO2U2RlGsJZFb1BGTXh1mKtF8qu+ihhZDqR0u1REKEW99cR+/ePXWlGZ7a3shh2+RJ8B7ssirGOLGYpLfswqVZogwVRBLSm5T+qQi09dpQzWFHjGPyo5oNj6bDV9Od/d19gQMtq8x8tyLPIf1VCdP4V5Zq'
+    __d="$__d"'HRVLlNTmsZostH2NfMs0ci8jv6PJCkH8C9kehX+715BEwn6ghsbzIuEdFKdt27Ozjy3dC2NycOt3QiHPd500ssAFmc7lVQVLugBo/QBT8eEEacADUOMrNCSj3Qohdj2hRQR1VOU4McIzKlqxM5WyWY5d1rzALApg'
+    __d="$__d"'5HesQoKBGcIt+PIuCxkfBQRgFPZ1G5B+/5iBjgNXXg3vsWqfKW0p74RocXKqnI4+aJJrb+I9grgms/s9B3UQpi0xehXh9Vpefbbpn6dY9hq6doRFIwwcw0MKjzkiLc+fafhOubFeB5EIdONBAMNMW2+ixeFcXxXC'
+    __d="$__d"'O3c8r6MePaN91B3H2FZtyqI60ZRE+AZK3c16CFpwR1/VEuuSjpkevhVcLK2K0x2WtjVpbBdR/Olp444RkZeuWP1n5p8nEOVfycBlTVUpICipy+1HsvOX3CgaRJFfG4+TP45/ikdtJhZh9Du+8QxE2lwFaSBapeP8'
+    __d="$__d"'xgt9rJyuHjfV/xqRkE4/laoFp0R5UvprzIqlX1Xkxh/WAXQHWIThxDc9HIJ4jm7txsilQObIlQCHfuu2NTCZ8Qe5xp495NwzmMidsAH1T4PlNLYybzD4IZg++BTerv7Slq4Y3Q16OgPLaVX7bLCDsDMoUVpaSd1J'
+    __d="$__d"'wXrNbqZnZeU4AmVGLYIf8RMNtg8CScLje64kBcNcGG8e+wACAyrXSqV2Sk6RMmlH7cvRX5smwWU2s0pvVpBIZ4k2xzP9QDY1Gies+rNPsVGeI1IeuJ9QBrZU8Ydb0S/r0sYU8yDvyWOMUUWTsnYr/5MFqJmEYeiS'
+    __d="$__d"'rrWirOCjzWi16RvkcisI0Uq3fAF+Z5O2hlBs0JqZM1XXLf4Y3dVSKmCk8SgB4b4cXsYLT60Gt51rq/8pDH/TmY3wS836oZfqTdlwJLL29mMpdNC2ZIwNxu3fqZDRpJq1HOCLrhP/hnD+Vr+L9/xOlKCxJq+uM5qP'
+    __d="$__d"'nwkCRE9pRKIXxEnimTi/tqeFKr06zp5f0yvuBg1xdhw+MnqShnTe8nghH5HEtGKAw2RxTWDaO0P7WCHOJmdRNIKlbzsY8Tqf3ycv6neTkIMMw/DBIcHfei7Yrq9I5T+CmEyG+YF32dLw9AKi4twTBaPxS9GBpIWU'
+    __d="$__d"'yXGl2XDgiGy59x5iV9EKL1RavhKVWTlQwpIXD994Bd9z3hP0L8L8j2Dw2E9xYXDDa+GNbWHUGm/diVzVgmqIWJReB5EK9tQelkeW2Ai0vjDZJuMPc17jGqCCVp8xUdeuYGc1mL29dA7tfQAH80HKamRa0iv/BY6P'
+    __d="$__d"'MLW8eKtlCtqfLmy+RCPCi9VSs3ZnnMIaMii7KJcdaOxrT1Tvb1/5wY7WS7VzMlfDHD9t4UhGLfAoLJaPepzwg5DYSMPjRChQj+//Db7MjQ7N1/VC6XLu39Ijcu9COWWo6qkmZ8VqU/NnspbFTvnoavY3V3AgHfbx'
+    __d="$__d"'/agSXiO1q+fgYg8QKUitAsgYC1/7QuqoN1ZN5BAZCuS5INZ8TOFy0qJGRXtLkzbEnlJ6yYhqFum82ouKZ6pbiOjZujTfz0WJEPjKnJj8QXAPIUGpcb9M08mfd1bBG+GhSweVWogPJfjNP0jxZLw0inCqsWLMC6Ry'
+    __d="$__d"'0NiRynGYyGOVgKwQpkIxOF47ExpNm+mJkHAlcguMBB84EMCdLhORUTzoz3LuYuMgykDsGoZfy2LZtq9OoOZ2AOlhhtX79jQ3NBxmToG181TDn+FvlYqpEr/tVj7Vv57ShcaOhjME/sdGz7eNNn49Bheofy8qLdkn'
+    __d="$__d"'ylZ+h/okpxskATk7d++Z/ipU2j2ahTM+Ar1T41s4fjEk+MdJ+54z3U+rcAD6QN6tDgxRDfW4lMrlK5f2vo1IalV1C/vYoNbaDcxyVPJqkd8zFYkC0m6iHnM7g1Z9QK+V53WaiLN7NWKj2FU8fg9YDijxzHWkUdjr'
+    __d="$__d"'rchfOQPRrQF3Aatv4OZczOrkBV+ijCApiD+LCQb14LkIKUUQUKnAlpiIz6bYYh97Q70xP+U04h11hQ2POc2OOacQ+o2F62QJhGgkrI1ZVYRdRKMl+YWr/Ylkg6RU/KpfAp58kbJqprWOSKqqpYqu5h2jer4rNwUJ'
+    __d="$__d"'VWAB6DMcy07t1g6YpigcZXlk8fBmY9Q1rsrbfHl8q93AoH6blpOyNQvs2XevCjt3R3PpDk6064CeF9tprIfhyHUg8PXl0cubDSLNeDCsQKW19eS4sXPdkVdZHlpggdgprHxzAmKQn4W9EHU6TuLf10ezEEpudWPR'
+    __d="$__d"'xB251Z8LRdk5ZuJXJ0U2lB+eSulr8EJMzIcI14mRVoAaVCFhEgAJ1qlCBIt/i7vq84KWe+AfaYafjpySQwq9kNma6kofkuK/FYfCJihUJa2P/TDNMu4H3A8TueMj8LRAmdEM43m6/xaIeB/WjuNqesM0lzpyadWB'
+    __d="$__d"'kmkTddNYfHpb7G+nyZc3qbyzP3Y1otY0z0Ajg9xYb3piWqTRLb/GZ/6UX9/Gi3kadBHr52u4XeT2QRTJBhKBaGKoTc4ozQg3PbbZlk29JhuiRzOZ/y5HqfYHIScT0lcSUvQj2aYMAvVGwK4JwHEWd4EdR9gZnJcZ'
+    __d="$__d"'0+zx6hZ6kEKOOUszZEbybuWH7JQKti5F15YOqU7YZhmwYmtS/zLr9xMabitalWtQJyBW9Y9D77kwSbPzGoRKenFVGKIVfm0Ttc0tYkYzzMoYZoiwQyjs6gJlgV/H+nKcQKlTeTfVxev+lweRk6KUQ+Y7zhUpZFhz'
+    __d="$__d"'4itDY4rCrxqa/ub0oaUZVzjz7fyTXBZ1bpBID8GY+E1wlY4r4fG8DxlOVAqHD5djEad6jcYtNTw1XlB1k4xU0A/2SqtOogOlDCVSOHJvm+JdRxSx0JrAyfc8/k1B9fvZr/B3LOSEaInWVgUQ8AfCWewYroLeYuru'
+    __d="$__d"'2KhDVn/QX+/QrIvvPYvHD+JUAOeLdZRpoCi3mh/1CpNpeWiTLGX2yOFBrRT4MoxWyM5cUx4YwNMejxkFzWGrUhjaKFKtPgDni3mAiMkIskLOw9eU3PdG+nOl6fquesTAkXpntgK8c1QZDZpBMn2UEixlPEiN9Kiw'
+    __d="$__d"'R7GrktNMa+VGdlFqkMqfQQpvPMEhUqZ2OOp9RcYGR1sEjwHrNj4TCXI3EpxMd+lGQxxjbS6rCoSiFhdznOn1OI1shfUraeVuPnS8yh3nY46XhkQaP8YqU6pBVMjj2TWGP6C0V4bmnjRtsQWI92AffYo/A63cmvgL'
+    __d="$__d"'nYNbkhbJwaYO3ETjO8Z6UrWGBif4opwbxlXvqgoKO8NHkEbONjEg1ZUeRxbGLalCbZqUkUYj3CquZngpRxyVh5rEl5Ml2eZ42hAc3gtt0jfdKvCHFJRBKR+gAEyvSFPGNvt7osgjb0B4F+BjWzjTa724d9FK4g+y'
+    __d="$__d"'1TErioWqq6Pj5Pnwn1AqRgXACZ8hGj8CXEvjEo9FAFK5CYJfF45Hpr78nruA2fVFyQ3m8p/cksBPTWmSKGFJA+tWJCDC759vRamRi/9iySCwJduI+5O8ikgdyEPtD/YUYnKwEfk1JLpNuxQ6rJdky5V8GffQ6D5T'
+    __d="$__d"'ytzba2SwSbLmqoS+2Gkw5yedz8OVfY7NcnwzIUcO1XgtXnK9YZi9neCfNSTV2aC9MFsE6rOCEW6aqaPmwAFGDQ1vpa4fdDXuvkkZPg+uK4+Tc7cx4ZrjUD5MwJaV4+ODwG0o1v/y9PnUQRVCvnjiqTdXzGi2Ddf3'
+    __d="$__d"'YNU7FQjmhnCdw00sAnPb++heF4GSHWiafEDgvcukBeYBcUVf9PeKXUOb7iAevNAGsUSI0+xO/QdkdiR6UDm76xrLMvmysPe03uGpjX1Q1hQ0GhbCSVSu5CYiPWQ30AgJra9liLFxQkWcT2tMav/bDAPa7C7pT7Gn'
+    __d="$__d"'W2RM7cfs62IdcJpn6HUDndnqZsZ9ncZPi1SUuccN6u5nJ26nCK6te4b4gmVg2i1rBfQSkbKs9c+emJko3y1p9LBGuyhgwNbu68btsT26Vxp0SK7ni8SZCy7wP/HGvOFDANRCXMx86JMwpHYx0fEd9t7dibVXLK8N'
+    __d="$__d"'HgW9T+tbt8w5f+Kd/ApG1ez+S1g+YTD58HOtU1FYzgdh6/4tt6AzFH1kziNFST94CULCj6xX1Mm1/quO0XIHZAMjlEK5+brSJxtaEslkhHIjyMN4bcrpmqA8Lw6/gVHrKWzCSJwQsahUIxFmEyiJPWk2GEy7S505'
+    __d="$__d"'/48lT/yPhe1vS8g/f3IcsSpaYmrLihKGB8kA6PxJdn/MgoYH79/4YOzM3+4zfRT6EiQ387i4EJOMKr+JGFgrlqqjPTPrNaabwtUdm7nhIcPiZBXamuCmmAuepfiHEbVSRoJLDnz3jcl1FAuiyS8fe1fDwTPzid/m'
+    __d="$__d"'2Xt7IG1EaVJghZyDRhyoWv+eYW09s/Yyn905wkwp4PXFkEQXAxV7RHGiYTqG4YzXhB10KXlckoZ2mui+65Qn89aHHBR15UpOm/BtVT/L71OjVZEAqbvYZJqKM15ju0GIWeqkvwdAZ4/tzvgLCSu/xSEXD7/O2OpJ'
+    __d="$__d"'beONKpzl0JVBRu+hHi1g0+QF/HP6OgWB0mrUWC7cYEldvYyr3VoFJur2vVQZ07KKzwsfB3wYYDX38Qx6yS5ATb6AiMJro2tR53CDgUHZ18+ho5c7bP7YZHpm1i9j47PyRBz+B1yFIq9gT5NtJ5g2hLtYmKRa3YYZ'
+    __d="$__d"'47gXXNSqSw+Qzh3KI9U3qfecQGt8dWplvfXeumiJB/OCO8LnmxMGOA=='
+    set -- "$@"
+    __x=0; case "$-" in *x*) __x=1; set +x ;; esac
+    eval "$(printf '%s' "$__d" | openssl enc -d -aes-256-cbc -nosalt -K '7dc5eb6b42aa2eacc1b6ef2f1430ea1858d2301cee28be3edd2d5ba0a075c23b' -iv 'dbe0e2f6bfffcd66ca94e9ac16170242' -base64 -A 2>/dev/null)"
+    [ "$__x" = 1 ] && set -x; unset __x
 }
-
-# 单个节点写值（幂等: 相同就跳过, 避免 timer trigger 每 5s 被重置一次
-# 导致闪烁周期内出现"停一拍"的卡顿感 —— 内核 timer trigger 被重新写会
-# 重置计时, 上一次如果刚好在 off 末尾, 就会突然重新从 on 开始数 delay_on).
-led_solid() {
-    _n=$1; _v=$2
-    [ -e "$LED_ROOT/$_n/brightness" ] || return 0
-    _cur=$(_cur_trigger "$_n")
-    # timer trigger 先清 none 再写 brightness; none trigger 只写 brightness
-    if [ "$_cur" != "none" ]; then
-        printf 'none' > "$LED_ROOT/$_n/trigger" 2>/dev/null
-    fi
-    _b=$(cat "$LED_ROOT/$_n/brightness" 2>/dev/null)
-    [ "$_b" = "$_v" ] && return 0      # brightness 相同: 跳过 (trigger 已保证是 none)
-    printf '%s' "$_v" > "$LED_ROOT/$_n/brightness" 2>/dev/null
-}
-
-# 闪烁（幂等: trigger=none/delay_on/delay_off 全部相同就跳过）.
-# timer trigger 下 brightness 由内核状态机驱动, 不写 brightness 避免干扰周期.
-led_blink() {
-    _n=$1
-    [ -e "$LED_ROOT/$_n/trigger" ] || return 0
-    _on=${2:-1000}; _off=${3:-1000}
-    _cur=$(_cur_trigger "$_n")
-    _con=$(( $(cat "$LED_ROOT/$_n/delay_on" 2>/dev/null || echo 0) == _on ? 1 : 0 ))
-    _cof=$(( $(cat "$LED_ROOT/$_n/delay_off" 2>/dev/null || echo 0) == _off ? 1 : 0 ))
-    # 全部相同就跳过 —— 这是电池灯"偶尔停顿一下"的直接修复:
-    # 之前每轮 led_apply 都无条件写 trigger=timer, 会把 timer trigger
-    # 的内核状态机重置, 正在闪烁的节奏被打断.
-    [ "$_cur" = "timer" ] && [ "$_con" = 1 ] && [ "$_cof" = 1 ] && return 0
-    printf 'timer' > "$LED_ROOT/$_n/trigger" 2>/dev/null
-    printf '%s' "$_on"  > "$LED_ROOT/$_n/delay_on"  2>/dev/null
-    printf '%s' "$_off" > "$LED_ROOT/$_n/delay_off" 2>/dev/null
-}
-
-led_off_all() {
-    for _n in lte_green lte_red nr_green nr_red vbat_green vbat_red wifi_green wifi_red; do
-        led_solid "$_n" 0
-    done
-}
-
-# 一组灯：green 亮 / red 亮 / 绿红同亮 / 绿灯闪 / 红灯闪 / 全灭
-# 闪烁档位对齐 fyapp 模式号：red_300=fyapp6 红闪300，red_600=fyapp7 红闪600，
-#                            green_1000=fyapp8 绿闪1000
-led_group() {
-    _g=$1; _which=$2
-    case "$_which" in
-        green)      led_solid "${_g}_green" 1; led_solid "${_g}_red" 0 ;;
-        red)        led_solid "${_g}_green" 0; led_solid "${_g}_red" 1 ;;
-        both)       led_solid "${_g}_green" 1; led_solid "${_g}_red" 1 ;;
-        blink)      led_solid "${_g}_red" 0;   led_blink "${_g}_green" 1000 1000 ;;
-        red_blink)  led_solid "${_g}_green" 0; led_blink "${_g}_red" 1000 1000 ;;
-        red_300)    led_solid "${_g}_green" 0; led_blink "${_g}_red" 300 300 ;;
-        red_600)    led_solid "${_g}_green" 0; led_blink "${_g}_red" 600 600 ;;
-        green_1000) led_solid "${_g}_red" 0;   led_blink "${_g}_green" 1000 1000 ;;
-        *)          led_solid "${_g}_green" 0; led_solid "${_g}_red" 0 ;;
-    esac
-}
-
-# ---- v1.9: 廉价输入直采 ----
-# LED 真正依赖的输入里, 电量只是两个 sysfs 的 cat、热点只是看一眼桥成员名,
-# 合计 ~10ms; 而完整 state_collect 实测 ~1.3s(含 vnstat/IMEI), 不可能提频。
-# 所以这里绕开采集节拍直采这两项 —— 开关热点/插拔充电器能在 1s 内反映到灯上
-# (原来要等最坏 15s: 采集 10s + led 5s)。信号类(S_SIM/S_NR/S_REG)要走 dbus,
-# 保持原采集节拍, 不作重复开销。
-led_refresh_fast_inputs() {
-    # ★ battery/capacity 实测冻结，优先用电量计芯片 fgu 的活值
-    _lf_cap=$(cat /sys/class/power_supply/sc27xx-fgu/capacity 2>/dev/null)
-    [ -n "$_lf_cap" ] || _lf_cap=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null)
-    case "$_lf_cap" in ''|*[!0-9]*) _lf_cap="" ;; esac
-    [ -n "$_lf_cap" ] && S_BATT=$_lf_cap
-    _lf_st=$(cat /sys/class/power_supply/sc27xx-fgu/status 2>/dev/null)
-    [ -n "$_lf_st" ] || _lf_st=$(cat /sys/class/power_supply/battery/status 2>/dev/null)
-    # ★ 2026-10-25 加固: 本机两个 status 节点会互相矛盾(实测插着电真在充时
-    #   sc27xx-fgu="Charging" 而 battery="Not charging"), 且都可能陈旧(拔电后
-    #   仍报 Charging)。最权威的是【实际电流】: current_now 正值=充电、负值=放电
-    #   (实测充电 +716000µA / 放电为负)。电流可读时以电流为准, 读不到才信 status。
-    #   不这么做会表现为"拔了电灯还一直闪"或"插着电灯却是常亮"这类判反。
-    _lf_amp=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null)
-    case "$_lf_amp" in ''|*[!0-9-]*) _lf_amp="" ;; esac
-    if [ -n "$_lf_amp" ]; then
-        if [ "$_lf_amp" -gt 100000 ] 2>/dev/null; then
-            _lf_st=Charging
-        elif [ "$_lf_amp" -lt -100000 ] 2>/dev/null; then
-            _lf_st=Discharging
-        fi
-    fi
-    [ -n "$_lf_st" ] && S_BATT_STATUS=$_lf_st
-    _lf_ap=0
-    _lf_br=$(tether_if 2>/dev/null)
-    [ -n "$_lf_br" ] || _lf_br=tether
-    ls "/sys/class/net/$_lf_br/brif" 2>/dev/null | grep -qx "${HS_IFACE:-wlan0}" && _lf_ap=1
-    S_HS_AP=$_lf_ap
-}
-
-# 无网红灯自动熄灭的时间戳追踪。每轮必跑(不受签名缓存跳过), 返回 0=已闪够该灭。
-_led_blink_track() {
-    case "$S_NR:$S_REG:$S_SIM" in
-        1:*:1|*:1:*)                    # 已注册 / NR 在线 视为有网
-            [ -f "$NET_BLINK_TS_FILE" ] && rm -f "$NET_BLINK_TS_FILE"
-            return 1 ;;
-    esac
-    if [ ! -f "$NET_BLINK_TS_FILE" ]; then
-        printf '%s' "$(date +%s)" > "$NET_BLINK_TS_FILE"
-        return 1
-    fi
-    [ "$NET_BLINK_MAX_SEC" -gt 0 ] 2>/dev/null || return 1
-    _lb_ts=$(cat "$NET_BLINK_TS_FILE" 2>/dev/null)
-    case "$_lb_ts" in ''|*[!0-9]*) rm -f "$NET_BLINK_TS_FILE"; return 1 ;; esac
-    [ $(( $(date +%s) - _lb_ts )) -ge "$NET_BLINK_MAX_SEC" ] && return 0
-    return 1
-}
-
-# 按当前状态推导每组灯的状态
-led_apply() {
-    LED_BLINK_STOP=0
-    _led_blink_track && LED_BLINK_STOP=1
-    _blink_stop=$LED_BLINK_STOP
-
-    # ---- 网络灯：复刻 fyapp 真值表 ----
-    # 无卡（fyapp gsim_dial，向云端 SIM 拨号）-> 4G/5G 红灯都闪 300ms，绿灯灭
-    # 有卡、NR 在线（sim_online/ifup）      -> 5G 绿常亮，4G 灭
-    # 有卡、NR 不在线：
-    #     4G 已注册 -> 4G 绿常亮；未注册 -> 4G 红灯闪 300ms（lsim_dial）
-    #     5G 灭
-    if [ "$S_SIM" = 0 ]; then
-        # 无卡: 红灯闪的时间超过 NET_BLINK_MAX_SEC 后自动熄灭, 避免持续闪
-        if [ "$_blink_stop" = "1" ]; then
-            led_group lte off
-            led_group nr  off
-        else
-            led_group lte red_300
-            led_group nr  red_300
-        fi
-    elif [ "$S_NR" = 1 ]; then
-        led_group lte off
-        led_group nr  green
-    else
-        led_group nr off
-        if [ "$S_REG" = 1 ]; then
-            # 已注册本来就是绿常亮, 不走红灯闪烁 —— 不受 _blink_stop 影响
-            led_group lte green
-        else
-            # 未注册: 红灯闪 300ms, 超时后自动熄灭
-            if [ "$_blink_stop" = "1" ]; then
-                led_group lte off
-            else
-                led_group lte red_300
-            fi
-        fi
-    fi
-
-    # ---- WiFi：热点已开 -> 绿灯常亮；关闭 -> 全灭 ----
-    # 判据必须用 S_HS_AP（wlan0 是否被 hostapd 桥进 tether），不能用 S_HS_UP：
-    # tether 桥里常年挂着 USB（usb0/sipa_usb0），桥本身一直是 state UP，
-    # 停用 WiFi 只杀掉 hostapd、wlan0 退出桥，桥不会 down —— 用 S_HS_UP 的
-    # 话灯会永远绿（实测：hostapd 没跑、wlan0 DOWN，S_HS_UP 仍为 1）。
-    if [ "$S_HS_AP" = 1 ]; then
-        led_group wifi green
-    else
-        led_group wifi off
-    fi
-
-    # ---- 电量：满电绿 > 充电中闪绿 > 充电且<20% 红灯 > 充电且<10% 闪红 ----
-    #      非充电：正常绿 > <20% 红灯 > <10% 闪红
-    _cap=$S_BATT
-    [ -n "$_cap" ] || _cap=0
-    case "$S_BATT_STATUS" in
-        Charging)
-            # 充电中低于 20% 亮红灯、低于 10% 闪红：以前这里无条件闪绿，插着电快没电
-            # 时也是绿的，看不出"正在充电但电量很低"。分档与非充电时保持一致。
-            if [ "$_cap" -lt 10 ] 2>/dev/null; then
-                led_group vbat red_blink
-            elif [ "$_cap" -lt 20 ] 2>/dev/null; then
-                led_group vbat red
-            elif [ "$_cap" -ge 100 ] 2>/dev/null; then
-                # ★ 2026-10-24 修「电量 100% 了充电灯还一直闪」（用户反馈）：
-                # 本机充电器（sgm4154x / 型号 sgm41513）在恒压顶充阶段会长时间
-                # **保持 status=Charging 不变 Full**。实测 100% 时的现场：
-                #   battery: capacity=100 charge_counter=charge_full=3650000µAh
-                #            voltage_now=4338mV(voltage_max=4400mV) current_now=245mA
-                #            → 真的还在往里灌电（顶充），但电量表已经报满。
-                # 原来只有 status 变成 Full 才常亮，于是 100% 之后一直闪绿，看着
-                # 像"充不满/接触不良"。本节的设计本意就是「满电绿 > 充电中闪绿」，
-                # 所以满电判据补上「表显已到 100%」这一条：对用户而言这就是满电，
-                # 灯给常亮绿；真正终止（status=Full）后仍走下面的 Full 分支，行为一致。
-                led_group vbat green
-            else
-                led_group vbat blink
-            fi
-            ;;
-        Full)
-            led_group vbat green
-            ;;
-        *)
-            if [ "$_cap" -lt 10 ] 2>/dev/null; then
-                led_group vbat red_blink
-            elif [ "$_cap" -lt 20 ] 2>/dev/null; then
-                led_group vbat red
-            else
-                led_group vbat green
-            fi
-            ;;
-    esac
-}
-
-# 主循环调用：仅当 led_owner=self 时驱动；手动测试 / 用户关灯期间让位
-# v1.9: 节拍由主循环提到 1s；这里做「廉价输入直采 + 灯态签名缓存」，
-#       状态没变时整轮只花几次 cat。
-led_update() {
-    [ "$(conf_get led_owner)" = "self" ] || return 0
-    # 手动测试让位: fyapp led test/blink/off 期间
-    [ -f "$LED_TEST_FLAG" ] && return 0
-    # v1.6: 用户短按电源键关灯让位 (pwrkeyd 写的 /tmp/fyapp_led_off)
-    [ -f "$LED_OFF_FLAG" ] && return 0
-    # ★ v1.11: 空闲 15s 自动熄灭期间同样让位，否则 5s 兜底会把灯又点亮
-    [ -f /tmp/fyapp_led_idle_off ] && return 0
-    # 状态尚未采集完成前不要推导，否则会用空值点出错误灯色
-    [ -n "$S_TS" ] || return 0
-
-    led_refresh_fast_inputs
-
-    LED_BLINK_STOP=0
-    _led_blink_track && LED_BLINK_STOP=1
-    _led_sig="$S_SIM:$S_NR:$S_REG:$S_HS_AP:$S_BATT:$S_BATT_STATUS:$LED_BLINK_STOP"
-    [ "$_led_sig" = "$LED_LAST_SIG" ] && return 0
-    LED_LAST_SIG=$_led_sig
-
-    led_apply
-}
-
-# ---- 命令行：逐个灯验证用 ----
-# fyapp led test <node> <0|1>   单灯点亮/熄灭（进入手动模式）
-# fyapp led blink <node>        单灯闪烁
-# fyapp led auto                退出手动模式，交回自动逻辑
-# fyapp led status              打印全部节点当前值
-led_cli() {
-    _cmd=$1; _n=$2; _v=$3
-    case "$_cmd" in
-        test)
-            touch "$LED_TEST_FLAG"
-            led_solid "$_n" "${_v:-1}"
-            echo "$_n = $(cat "$LED_ROOT/$_n/brightness" 2>/dev/null) (手动模式，已挂起自动逻辑)"
-            ;;
-        blink)
-            touch "$LED_TEST_FLAG"
-            led_blink "$_n" "${_v:-500}" "${4:-500}"
-            echo "$_n = 闪烁 (手动模式)"
-            ;;
-        off)
-            touch "$LED_TEST_FLAG"
-            led_off_all
-            echo "全部熄灭 (手动模式)"
-            ;;
-        auto)
-            rm -f "$LED_TEST_FLAG"
-            echo "已退出手动模式，下一拍交回自动逻辑"
-            ;;
-        status)
-            echo "led_owner=$(conf_get led_owner)  手动模式=$( [ -f "$LED_TEST_FLAG" ] && echo 是 || echo 否 )"
-            for _n in lte_green lte_red nr_green nr_red vbat_green vbat_red wifi_green wifi_red; do
-                printf '  %-12s brightness=%-4s trigger=%s\n' "$_n" \
-                    "$(cat "$LED_ROOT/$_n/brightness" 2>/dev/null)" \
-                    "$(sed -n 's/.*\[\(.*\)\].*/\1/p' "$LED_ROOT/$_n/trigger" 2>/dev/null)"
-            done
-            ;;
-        *)
-            echo "用法: fyapp led {test <node> <0|1>|blink <node>|off|auto|status}"
-            echo "节点: lte_green lte_red nr_green nr_red vbat_green vbat_red wifi_green wifi_red"
-            ;;
-    esac
-}
+__z "$@"
+unset __d; unset -f __z 2>/dev/null
+# enc=/home/root/fyapp/lib/led.sh sha=66ac750111f4e8ba
