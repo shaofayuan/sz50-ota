@@ -1139,13 +1139,13 @@ api_band_lock() {
         _at_slot "$(_act_slot)" "$_r1" >/dev/null 2>&1
         # 写入的掩码本身就是结果，去掉 AT 前缀直接回显，省一次回读
         _newl=$(printf '%s' "$_r1" | sed 's/^at+splband=1,//')
-        _did="$_did\"Lte\":\"$(_jesc "$_r1")\","
+        _did="${_did}\"Lte\":\"$(_jesc "$_r1")\","
     fi
     _r2=$(_build_mask "$_body" nr "$NR_KEYS")
     if [ $? -eq 0 ] && [ -n "$_r2" ]; then
         _at_slot "$(_act_slot)" "$_r2" >/dev/null 2>&1
         _newr=$(printf '%s' "$_r2" | sed 's/^at+splband=2,//')
-        _did="$_did\"Nr\":\"$(_jesc "$_r2")\","
+        _did="${_did}\"Nr\":\"$(_jesc "$_r2")\","
     fi
 
     if [ -z "$_did" ]; then
@@ -4317,7 +4317,7 @@ api_sys_reset() {
     [ "$_confirm" = "true" ] || { _err 1001 "未确认（confirm 必须为 true）"; return 0; }
 
     _did=""
-    [ -f /home/root/fyapp/fyapp.conf ] && { rm -f /home/root/fyapp/fyapp.conf; _did="$_didfyapp.conf " ; }
+    [ -f /home/root/fyapp/fyapp.conf ] && { rm -f /home/root/fyapp/fyapp.conf; _did="${_did}fyapp.conf " ; }
     # ★ 复位后补回 led_owner=self：不补则 led_update() 首行判断永假，全部指示灯永久熄灭，
     #   且 Web/面板没有写这个键的入口，用户无法自救（实测踩坑）。
     # 显式写默认SSID/密码：避免 fallback 到 connman 残留(实测重启被写回)
@@ -4327,8 +4327,8 @@ api_sys_reset() {
     [ -n "$_SN" ] || _DEFSSID="SZ-MiFi"
     printf "led_owner=self\nhotspot_ssid=$_DEFSSID\nhotspot_pass=12345678\n" >> /home/root/fyapp/fyapp.conf 2>/dev/null
     _did="$_did led_owner=self "
-    [ -f /home/root/fyapp/tasks.conf ] && { rm -f /home/root/fyapp/tasks.conf; _did="$_did定时任务 "; }
-    [ -f "$TRAFFIC_INI" ] && { sed -n 's/^liuliang=.*/liuliang=0/p' "$TRAFFIC_INI" > /tmp/.devcg_rst.$$ 2>/dev/null; cat /tmp/.devcg_rst.$$ > "$TRAFFIC_INI"; rm -f /tmp/.devcg_rst.$$; _did="$_did流量限额 "; }
+    [ -f /home/root/fyapp/tasks.conf ] && { rm -f /home/root/fyapp/tasks.conf; _did="${_did}定时任务 "; }
+    [ -f "$TRAFFIC_INI" ] && { sed -n 's/^liuliang=.*/liuliang=0/p' "$TRAFFIC_INI" > /tmp/.devcg_rst.$$ 2>/dev/null; cat /tmp/.devcg_rst.$$ > "$TRAFFIC_INI"; rm -f /tmp/.devcg_rst.$$; _did="${_did}流量限额 "; }
     # ★ WiFi 恢复出厂设置：SSID/密码/信道/频段恢复原厂值。
     #   面板改过的 SSID/密码存在 hostapd conf 里，删 fyapp.conf 不会复位它们。
     [ -f /mnt/data/hostapd_compat.conf ] && { printf 'interface=wlan0
@@ -4429,11 +4429,11 @@ force_40mhz=1
         sed -i "s#^[[:space:]]*TetheringPassphrase[[:space:]]*=.*#  TetheringPassphrase = #" /mnt/data/fy/config/wifiinfo 2>/dev/null
         _did="$_did wifiinfo(SSID/密码) "
     }
-    [ -f /var/lib/wifi/hostapd.deny ] && { : > /var/lib/wifi/hostapd.deny; _did="$_did黑名单 "; }
-    [ -f /var/lib/wifi/hostapd.accept ] && { : > /var/lib/wifi/hostapd.accept; _did="$_did白名单 "; }
+    [ -f /var/lib/wifi/hostapd.deny ] && { : > /var/lib/wifi/hostapd.deny; _did="${_did}黑名单 "; }
+    [ -f /var/lib/wifi/hostapd.accept ] && { : > /var/lib/wifi/hostapd.accept; _did="${_did}白名单 "; }
     # 热点配置（SSID/密码/频段/信道/带宽/最大连接数/ACL/DHCP 池）全部存在 fyapp.conf，
     # 上面删掉 fyapp.conf 即已复位，无需再动 connman。
-    _did="$_didDHCP/热点配置 "
+    _did="${_did}DHCP/热点配置 "
 
     rm -rf /mnt/data/fyapp/wall 2>/dev/null
     rm -f /tmp/fyapp_ng_blocked
