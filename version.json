@@ -1,8 +1,8 @@
 {
-  "version": "1.5.112",
+  "version": "1.5.114",
   "platform": "",
-  "released": "2026-12-18",
-  "note": "v1.5.112 修卡2支持5G+LED误亮：①sz50d重抢NR/档位兜底原写死128,1会把卡2的5G抢回卡1,改按conf netmode_ril动态(槽1=128,1/槽2=1,128)+_check_plmn同源 ②dev.cgi切档无条件纠正到数据卡槽导致给卡2设5G被改成卡1,改为目标槽有卡就尊重用户选择 ③LED熄灭后任何事件(含1%电量跳变/充电态跳变)都会rm标志重新点亮,改为熄灭是用户级状态只有主动动作才解除",
+  "released": "2026-12-19",
+  "note": "修复切卡/切档稳定性、LED零fork优化、SIM空槽复位风暴、射频看护限速失效、档位0误判；新增CESQ/CSCON快照采集",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -17,7 +17,7 @@
     {
       "path": "/webui/app.js",
       "url": "files/app.js",
-      "sha256": "0b9431675ad606e250b15327473f79a238a9e51fbbecdc8b12212ef491ea88f0"
+      "sha256": "ed9d48db48de2fe1af326bc17f0d9e57bd64f71210731af29e18901e23624e10"
     },
     {
       "path": "/sbin/atcmd",
@@ -72,12 +72,12 @@
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
       "url": "files/hotspot.sh",
-      "sha256": "c66db18e8c6c5633f8ba1c309a3d47763b5f272433cda7a1b961634ef190af25"
+      "sha256": "dd559853cd70dc419476dd43d40dbc92a2d12a86da95fee53fc1a0fea1524e97"
     },
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "5fe464eb8e2441da39ccf2fbf851808f5f08a4320a79bfb88740b5430820f85a"
+      "sha256": "0a0f8f9be2aa0ba010492b3c89afc70a70b22b417b60cd31c7e28e2240115454"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
@@ -132,7 +132,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files/net.sh",
-      "sha256": "4c03bca202afce883a299a7291b377b0e8608bd2a71dd0649e355edca1ca6c15"
+      "sha256": "b30cf6c60c5d904bdbcf9ee5e7395446cdd3173f19471b46195f0667ef8501db"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
@@ -157,7 +157,7 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files/state.sh",
-      "sha256": "a7a41de0847c9fa6d175f7773661db090fa3e393be4e4a776daf4e6b5399fad6"
+      "sha256": "c681ece315c373f854a94829a858f2c27315cac40045a1354a51aac73d0f7917"
     },
     {
       "path": "/home/root/sz50d.sh",
