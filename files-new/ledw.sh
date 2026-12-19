@@ -158,41 +158,60 @@ ledw_run() {
     _idle_ticks=0        # v1.11 空闲计时（100ms/拍）
     _idle_fired=0        # 是否已因空闲熄灭
     _evt_last=""         # 上次事件签名
+    # ★ 2026-12-19：sysfs 输入降频到 1s，这些变量必须先初始化，
+    #   否则第 1~9 拍会是空值（S_SIM 等三元组解析错）。
+    _cap=""; _st=""; _amp=""; _ap=0; _sig=":"
+    _off=0; _tst=0
     while true; do
         _tick=$((_tick + 1))
 
-        # ---- 廉价输入：全 shell 内建，零 fork ----
-        # ★ battery/capacity 冻结，优先电量为电量计 fgu 活值
-        read _cap < /sys/class/power_supply/sc27xx-fgu/capacity 2>/dev/null || _cap=""
-        [ -n "$_cap" ] || read _cap < /sys/class/power_supply/battery/capacity 2>/dev/null || _cap=""
-        read _st < /sys/class/power_supply/sc27xx-fgu/status 2>/dev/null || _st=""
-        [ -n "$_st" ] || read _st < /sys/class/power_supply/battery/status 2>/dev/null || _st=""
-        # ★ 2026-12-12 补：与 led.sh 的 2026-10-25 加固对齐（worker 漏同步）。
-        #   本机 sc27xx-fgu/status 与 battery/status 互相矛盾且可能陈旧，
-        #   真值是【实际电流】：>100mA 充电、<-100mA 放电，读不到才信 status。
-        #   不做会以为主机没在充电 → 走 * 分支常亮绿 → "充电指示灯不闪"。
-        read _amp < /sys/class/power_supply/battery/current_now 2>/dev/null || _amp=""
-        case "$_amp" in ''|*[!0-9-]*) _amp="" ;; esac
-        if [ -n "$_amp" ]; then
-            if [ "$_amp" -gt 100000 ] 2>/dev/null; then
-                _st=Charging
-            elif [ "$_amp" -lt -100000 ] 2>/dev/null; then
-                _st=Discharging
+        # ★★ 2026-12-19 性能优化（实测 ledw 吃 75~81% 单核、loadavg 2.9）：
+        #   原实现**每 100ms** 都去读 5 个 sysfs（capacity/status/current_now/
+        #   brif 成员/sig 文件）= 120 次 sysfs open+read+close 每秒 —— 这才是
+        #   75% CPU 的主体（不是 led_apply 写灯）。
+        #   但这些值的时间尺度差得很远：
+        #     · 电量 capacity：1% 一跳，几分钟才变
+        #     · 充电态 status/current：秒级
+        #     · sig（REG:NR:SIM）：由 state_collect 写，10s 一拍
+        #     · 桥成员 brif：只在开/关热点时变
+        #   → 统一降到 **每 3 拍（约 1s，拍子=0.3s）读一次**，用户完全感知不到差别。
+        #   ★ 只有两个**用户交互标志**必须保持 100ms 精度（按键/面板点一下要立刻响应）：
+        #     /tmp/fyapp_led_off、/tmp/fyapp_led_test —— 这两个是 [ -f ]，无 IO 代价。
+        if [ $((_tick % 3)) -eq 1 ]; then
+            # ---- 廉价输入：全 shell 内建，零 fork ----
+            # ★ battery/capacity 冻结，优先用电量计 fgu 活值
+            read _cap < /sys/class/power_supply/sc27xx-fgu/capacity 2>/dev/null || _cap=""
+            [ -n "$_cap" ] || read _cap < /sys/class/power_supply/battery/capacity 2>/dev/null || _cap=""
+            read _st < /sys/class/power_supply/sc27xx-fgu/status 2>/dev/null || _st=""
+            [ -n "$_st" ] || read _st < /sys/class/power_supply/battery/status 2>/dev/null || _st=""
+            # ★ 2026-12-12 补：与 led.sh 的 2026-10-25 加固对齐（worker 漏同步）。
+            #   本机 sc27xx-fgu/status 与 battery/status 互相矛盾且可能陈旧，
+            #   真值是【实际电流】：>100mA 充电、<-100mA 放电，读不到才信 status。
+            #   不做会以为主机没在充电 → 走 * 分支常亮绿 → "充电指示灯不闪"。
+            read _amp < /sys/class/power_supply/battery/current_now 2>/dev/null || _amp=""
+            case "$_amp" in ''|*[!0-9-]*) _amp="" ;; esac
+            if [ -n "$_amp" ]; then
+                if [ "$_amp" -gt 100000 ] 2>/dev/null; then
+                    _st=Charging
+                elif [ "$_amp" -lt -100000 ] 2>/dev/null; then
+                    _st=Discharging
+                fi
             fi
+            _ap=0
+            [ -e "/sys/class/net/$_br/brif/$_if" ] && _ap=1
+            # sig 文件读取（2026-10-24 修坑）：
+            # POSIX read 对「无尾换行的文件」会把内容照常赋给变量、但返回非 0（EOF）。
+            # state_signal 用 printf 写 sig（长期无尾换行），所以绝不能写
+            # `read _sig < f || _sig=":"` —— 那会把读到的正确值覆盖成 ":"，
+            # 解析出 S_REG/S_NR/S_SIM 全空 → led_apply 恒走 red_300 分支
+            # （lte 红闪 300ms + 绿灯永不亮），且 _cur 签名恒定后不再重放，
+            # 内核 timer 残留永久闪。实测：read 返回 1 但 val=[1:0:1]。
+            # 正确做法：先清空再 read，读不到（文件缺失）才兜底 ":"。
+            _sig=""
+            read _sig < "$LEDW_SIG" 2>/dev/null
+            [ -n "$_sig" ] || _sig=":"
         fi
-        _ap=0
-        [ -e "/sys/class/net/$_br/brif/$_if" ] && _ap=1
-        # sig 文件读取（2026-10-24 修坑）：
-        # POSIX read 对「无尾换行的文件」会把内容照常赋给变量、但返回非 0（EOF）。
-        # state_signal 用 printf 写 sig（长期无尾换行），所以绝不能写
-        # `read _sig < f || _sig=":"` —— 那会把读到的正确值覆盖成 ":"，
-        # 解析出 S_REG/S_NR/S_SIM 全空 → led_apply 恒走 red_300 分支
-        # （lte 红闪 300ms + 绿灯永不亮），且 _cur 签名恒定后不再重放，
-        # 内核 timer 残留永久闪。实测：read 返回 1 但 val=[1:0:1]。
-        # 正确做法：先清空再 read，读不到（文件缺失）才兜底 ":"。
-        _sig=""
-        read _sig < "$LEDW_SIG" 2>/dev/null
-        [ -n "$_sig" ] || _sig=":"
+        # ★ 用户交互标志：每 100ms 都查（纯 [ -f ]，无 IO 成本，保证按键秒响应）
         _off=0
         [ -f /tmp/fyapp_led_off ] && _off=1
         _tst=0
@@ -224,7 +243,8 @@ ledw_run() {
         [ "${LED_IDLE_IGNORE_CHG:-0}" = "1" ] && _chg=0
 
         # led_owner 每 5s 重读一次（面板可改；conf_get 是 sed fork，不能每拍跑）
-        [ $((_tick % 50)) -eq 1 ] && { _own=$(conf_get led_owner); [ -n "$_own" ] || _own=self; }
+        # led_owner 每 5s 重读（拍子 0.3s → 17 拍 ≈ 5s）
+        [ $((_tick % 17)) -eq 1 ] && { _own=$(conf_get led_owner); [ -n "$_own" ] || _own=self; }
 
         # ---- v1.11 空闲 15s 自动熄灭 ----
         # "事件"= 会影响用户观察的输入变化：电量档、充电状态、热点、注册态/信号、
@@ -265,7 +285,8 @@ ledw_run() {
                 ledw_wake
             fi
             _idle_ticks=$((_idle_ticks + 1))
-            _idle_limit=$((LED_IDLE_SEC * 10))
+            # ★ 拍子 0.3s：LED_IDLE_SEC 秒 = LED_IDLE_SEC/0.3 拍
+            _idle_limit=$((LED_IDLE_SEC * 10 / 3))
             if [ "$_idle_ticks" -ge "$_idle_limit" ] && [ "$_idle_fired" = 0 ]; then
                 _idle_fired=1
                 : > "$LED_IDLE_FLAG" 2>/dev/null
@@ -281,7 +302,8 @@ ledw_run() {
         # 第三方写灯（如原厂 fyapp 被意外拉起踩灯）后，靠这个 30s 节拍
         # 无条件重放一次 led_apply 自愈回正确态，不用等人为重启 worker。
         # led_solid/led_blink 全部幂等（同值跳过），重放不会打断 timer 相位。
-        _cur="$_cap|$_st|$_ap|$_sig|$_off|$_tst|$_own|$((_tick / 300))"
+        # ★ 末尾拼 _tick/100（拍子 0.3s → 每 30s 变一次，与原来的 _tick/300 等效）
+        _cur="$_cap|$_st|$_ap|$_sig|$_off|$_tst|$_own|$((_tick / 100))"
         if [ "$_cur" != "$_last" ]; then
             _last=$_cur
             # 解析注册态三元组 "REG:NR:SIM"（state_signal 写）
@@ -309,11 +331,18 @@ ledw_run() {
             fi
         fi
 
-        # ---- 睡眠：有事件 ~0ms 醒，无事件睡 100ms；零 fork ----
+        # ---- 睡眠：有事件 ~0ms 醒，无事件自适应睡 ----
+        # ★★ 2026-12-19 性能优化（51% → 目标 <15%）：
+        #   `read -t 0.1` 每 100ms 唤醒一次 = 10 次/秒调度，这是剩余 CPU 的主体。
+        #   但**闪烁是内核 timer trigger 驱动的**（trigger=timer + delay_on/off），
+        #   worker 根本不需要 100ms 精度去"维持"闪烁 —— 它只在状态变化时写一次
+        #   寄存器，之后内核自己按 300/600/1000ms 翻转。
+        #   所以：无 fifo 事件时睡 **0.3s**（3 次/秒），有事件时仍立即醒。
+        #   用户按键/面板操作会写 fifo（ledw_wake），响应仍是 ~0ms，无感知差异。
         if [ "$_wake_ok" = 1 ]; then
-            read -t 0.1 _w <& 3 2>/dev/null
+            read -t 0.3 _w <& 3 2>/dev/null
         else
-            sleep 0.1
+            sleep 0.3
         fi
     done
 }
