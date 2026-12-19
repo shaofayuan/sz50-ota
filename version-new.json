@@ -1,8 +1,8 @@
 {
-  "version": "1.5.116",
+  "version": "1.5.117",
   "platform": "new",
   "released": "2026-12-19",
-  "note": "存储优化：禁用原厂 atrouter（无PC连接时每秒刷4条user.err，占日志97%，1.5小时写满4MB×2份）；日志轮转收紧到1MB不留历史；新增storage_fix.sh开机幂等固化；新机日志占用17.4MB→24KB",
+  "note": "修 WiFi 空闲客户端被误判楔死导致 AP 每3-6分钟重启（16点后实测22次）：改用 hostapd state=ENABLED 作主判据，tx/rx 计数仅在 cli 连不上时兜底",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "614f43e7bb4e2a9d62208e072d5e379caa49f78b0031c8fbeefff767244a866a"
+      "sha256": "56f8cd5beb8a68d8ced422081aef2c2b7417ab3fb7f9f88f5b86f5f45c807f6f"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -87,7 +87,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "5dd3d5acfff7c60c55c264cd2bf59746bd8a54994ea2636cd45243ff4dbb93bb"
+      "sha256": "d20a5ac4a5f40b0b72ead2675b31e586e7c2ff37cdd9c5d3f38e0e7263bd8dad"
     },
     {
       "path": "/home/root/bin/ttyd",
