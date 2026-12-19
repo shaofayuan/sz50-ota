@@ -880,6 +880,37 @@ _ap_beacon_ok() {
         : > "$BEACON_MISS" 2>/dev/null
         return 0
     fi
+
+    # ★★★ 2026-12-19 修「有客户端但空闲 → 每 3~6 分钟重启一次 AP」：
+    #   实测（2026-12-19 18:20，1 个客户端在线但手机待机）：
+    #     · wlan0 tx_packets=2676、rx_packets=1872，**30 秒内完全不变**（+0/+0）
+    #     · miss 累到 5（阈值 4）→ 每 3~6 分钟判"楔死" → kill hostapd 重启
+    #     · 16:00 之后重启了 **22 次**（日志 17:28/17:32/17:33/17:39/17:45/17:50…）
+    #   ★ 根因：**已关联但空闲的客户端不产生任何数据帧**，而 beacon/管理帧
+    #     不改变 tx_packets（本机驱动把 beacon 计到别处）。所以「计数不增长」
+    #     在有客户端但空闲时**同样是正常的**，不能作为楔死判据。
+    #   ★ 真正可靠的活性判据是 **hostapd 自己的状态机**：
+    #     `status` 里 `state=ENABLED` + 进程存活 + 接口 up → AP 一定是健康的
+    #     （楔死时 hostapd_cli 会连不上，或 state 变成 DISABLED/其他）。
+    #   → 现在：先用 hostapd state 判定；只有 **state 读不到**（cli 连不上）
+    #     且计数**连续 4 拍不增长**时，才判死。这样空闲客户端不再误判。
+    _hst=$(hostapd_cli -p /mnt/data -i "$IFACE" status 2>/dev/null | sed -n 's/^state=//p')
+    case "$_hst" in
+        ENABLED)
+            # AP 状态机健康 → 无论计数是否增长都算活着
+            : > "$BEACON_MISS" 2>/dev/null
+            printf '%s' "$_sum" > "$BEACON_LAST" 2>/dev/null
+            return 0
+            ;;
+        '')
+            # cli 连不上（可能 socket 被重建），退回到计数判定
+            ;;
+        *)
+            # state 明确不是 ENABLED（DISABLED/COUNTRY_UPDATE 等）→ 真异常
+            return 1
+            ;;
+    esac
+
     [ "$_miss" -lt 4 ] && return 0
     return 1
 }
