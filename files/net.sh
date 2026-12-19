@@ -203,7 +203,11 @@ _plmn_from_imsi() {
     case "$_pi_mcc" in
         460)
             case "$_pi_r5" in
-                00|02|04|07|08) printf '%s' '46000' ;;
+                # ★ 2026-12-19：补 13 → 46000（实测卡1 IMSI=460130349903168，
+                #   前5位 46013，但网络侧 PLMN 是 46000）。缺这条会返回 46013
+                #   （该网络不存在）→ RegisterManually 必被拒 → fallback 到别家 →
+                #   CEREG 2,8 断网。13 属于移动（物联卡/转售号段）。
+                00|02|04|07|08|13) printf '%s' '46000' ;;
                 01|06|09|10)    printf '%s' '46001' ;;
                 03|05|11|12)    printf '%s' '46011' ;;
                 15)             printf '%s' '46015' ;;
@@ -225,23 +229,44 @@ _expected_plmn() {
         case "$_ep_c" in ''|*[!0-9]*) ;; *) printf '%s' "$_ep_c"; return 0 ;; esac
     fi
     _ep_sim=$(dbus-send --system --print-reply --dest=org.ofono "$_ep_ril" org.ofono.SimManager.GetProperties 2>/dev/null)
-    # ① 卡内 HPLMNwAcT（第一真值）
-    _ep_h=$(_get_hplmn_crsm "$_ep_ril")
-    if [ -n "$_ep_h" ]; then
-        printf '%s' "$_ep_h" > "$_ep_cache" 2>/dev/null
-        printf '%s' "$_ep_h"; return 0
-    fi
-    # ② IMSI 兜底
+    # ★★★ 2026-12-19 最终定论（两平台统一，实测两组卡交叉验证得出）：
+    #
+    #   关键矛盾：**SIM MCC/MNC 与 EF-HPLMN 哪个更可靠，不同卡情况下并不一致**：
+    #     · 新机卡1  IMSI=460130349903168 → SIM MNC=**13**，EF-HPLMN=`64F000`=**46000**
+    #       网络侧 `AT+COPS=?` = `CHINA MOBILE/46000` → **EF-HPLMN 对，SIM MNC 错**
+    #     · 老机卡2  IMSI=460110666517442（中国电信）→ SIM MCC/MNC=**460/11**，EF-HPLMN=**46000**
+    #       但在移动网络里明显不对 → **SIM MCC/MNC 对，EF-HPLMN 错**
+    #   （EF-HPLMN 被物联卡批量写卡工具统一写成 46000，所以它对移动卡"碰巧正确"、
+    #     对电信卡就是错的。）
+    #
+    #   ★ 唯一两平台都正确的是 **IMSI 号段映射表**（_plmn_from_imsi，人工维护的
+    #     运营商号段表）：46013→46000、46007→46000(移动)、46011→46011(电信)。
+    #     所以顺序改为 **① IMSI 映射 → ② SIM MCC/MNC → ③ EF-HPLMN 兜底**。
+    #   ★ 并且"是否注册正常"的判断完全由 `check_plmn` 的**只比 MCC** 逻辑负责，
+    #     与本函数返回值无关 —— 两者职责分离，不同互相干扰。
     _ep_imsi=$(printf '%s\n' "$_ep_sim" | sed -n '/string "SubscriberIdentity"/{n;s/.*string "\(.*\)".*/\1/p;}')
     _ep_p=$(_plmn_from_imsi "$_ep_imsi")
     if [ -n "$_ep_p" ]; then
         printf '%s' "$_ep_p" > "$_ep_cache" 2>/dev/null
         printf '%s' "$_ep_p"; return 0
     fi
-    # ③ SIM MCC/MNC 最后兜底
+    # ② SIM MCC/MNC
     _ep_mcc=$(printf '%s\n' "$_ep_sim" | sed -n '/string "MobileCountryCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
     _ep_mnc=$(printf '%s\n' "$_ep_sim" | sed -n '/string "MobileNetworkCode"/{n;s/.*string "\(.*\)".*/\1/p;}')
-    printf '%s%s' "$_ep_mcc" "$_ep_mnc"
+    case "$_ep_mcc" in ''|*[!0-9]*) _ep_mcc='' ;; esac
+    case "$_ep_mnc" in ''|*[!0-9]*) _ep_mnc='' ;; esac
+    if [ -n "$_ep_mcc" ] && [ -n "$_ep_mnc" ]; then
+        _ep_p="$_ep_mcc$_ep_mnc"
+        printf '%s' "$_ep_p" > "$_ep_cache" 2>/dev/null
+        printf '%s' "$_ep_p"; return 0
+    fi
+    # ③ 卡内 HPLMNwAcT 兜底
+    _ep_h=$(_get_hplmn_crsm "$_ep_ril")
+    if [ -n "$_ep_h" ]; then
+        printf '%s' "$_ep_h" > "$_ep_cache" 2>/dev/null
+        printf '%s' "$_ep_h"; return 0
+    fi
+    return 0
 }
 
 # 换卡/ICCID 变化时清缓存（由 sim_ccid_remember 调用）
@@ -295,6 +320,69 @@ sim_present_ensure() {
         # 射频正常但 Present=false：只对「曾经识别过卡」的槽重枚举，避免对空槽反复动作
         _known=$(conf_get "sim_ccid_slot$(printf '%s' "$_ril" | tr -dc '0-9')" 2>/dev/null)
         [ -n "$_known" ] || continue
+
+        # ★★ 2026-12-19 补「Online=true 但 Present=false」（与新机同源的缺口）：
+        #   CFUN=0→1 复位后射频已是 1，但 SIM 还没枚举完（ofono Present=false），
+        #   此时只发 `SimRefresh` **无效** —— 它只让 ofono 重读已有卡，
+        #   不会让 modem 重新给 SIM 上电做完整枚举。
+        #   老机是**单 AT 槽**，不能发 AT+CFUN（会与 rild 抢串口 → parcel too small
+        #   → 整机重启）。所以用**纯 DBus 的 Modem Online false→true** 等效复位：
+        #   ofono 的 Online=false 会让 RIL 关掉射频，true 再打开，效果等同 CFUN=0→1。
+        #   限速 60s，避免反复复位。
+        # ★★★ 2026-12-19 修「空槽被反复复位」（与新机同源的坑）：
+        #   用户**主动拔掉卡**后 `_known` 仍在 → 会对空槽每 60s 复位一次，
+        #   反复打断另一槽的搜网/注册，且日志刷屏。
+        #   先用 AT+CPIN? 的返回形态区分「无卡」与「有卡未枚举」：
+        #     无卡 → 直接跳过（连 SimRefresh 都不需要，10 分钟记一次即可）
+        #     有卡未枚举 → 才复位，且最多 3 次，超了彻底放弃
+        _sr_slot=$(printf '%s' "$_ril" | tr -dc '0-9')
+        _sr_n=$(cat "/tmp/.sim_online_reset_n$_sr_slot" 2>/dev/null)
+        case "$_sr_n" in ''|*[!0-9]*) _sr_n=0 ;; esac
+        [ "$_sr_n" -ge 3 ] && continue
+        # 老机单 AT 槽：这一次 CPIN 探测是必要的（否则无法区分空槽/有卡未枚举），
+        # 但只在 Present=false 时才发，且每个槽每 15s 最多一次（外层时间戳已限）
+        _cp2=$(ATCMD_NODE=$_ril AT_CMD_TIMEOUT=4 /sbin/atcmd 'AT+CPIN?' 2>/dev/null)
+        case "$_cp2" in
+            *error*|*ERROR*|'')
+                # 无卡：不做复位，10 分钟静默一次
+                _e_ts=$(cat "/tmp/.sim_empty_ts$_sr_slot" 2>/dev/null)
+                case "$_e_ts" in ''|*[!0-9]*) _e_ts=0 ;; esac
+                _e_now=$(date +%s 2>/dev/null); case "$_e_now" in ''|*[!0-9]*) _e_now=0 ;; esac
+                if [ $(( _e_now - _e_ts )) -ge 600 ]; then
+                    echo "$_e_now" > "/tmp/.sim_empty_ts$_sr_slot" 2>/dev/null
+                    logi "SIM看护: $_ril 无卡，不打扰射频"
+                fi
+                continue
+                ;;
+        esac
+        _sr_ts=$(cat "/tmp/.sim_online_reset_ts$_sr_slot" 2>/dev/null)
+        case "$_sr_ts" in ''|*[!0-9]*) _sr_ts=0 ;; esac
+        _sr_now=$(date +%s 2>/dev/null); case "$_sr_now" in ''|*[!0-9]*) _sr_now=0 ;; esac
+        if [ $(( _sr_now - _sr_ts )) -ge 120 ]; then
+            echo "$_sr_now" > "/tmp/.sim_online_reset_ts$_sr_slot" 2>/dev/null
+            echo $((_sr_n + 1)) > "/tmp/.sim_online_reset_n$_sr_slot" 2>/dev/null
+            dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono "$_ril" \
+                org.ofono.Modem.SetProperty string:Online variant:boolean:false >/dev/null 2>&1
+            sleep 2
+            dbus-send --system --print-reply --reply-timeout=30000 --dest=org.ofono "$_ril" \
+                org.ofono.Modem.SetProperty string:Online variant:boolean:true >/dev/null 2>&1
+            _pi=0
+            while [ "$_pi" -lt 8 ]; do
+                sleep 2; _pi=$((_pi + 1))
+                _p3=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.SimManager.GetProperties 2>/dev/null \
+                      | sed -n '/string "Present"/{n;s/.*variant *boolean *\(.*\)/\1/p;}')
+                [ "$_p3" = "true" ] && break
+            done
+            if [ "$_p3" = "true" ]; then
+                logi "SIM已重新枚举: $_ril Online复位后 Present=true（${_pi}x2s）"
+                dbus-send --system --print-reply --dest=org.ofono "$_ril" \
+                    org.ofono.SimManager.SimRefresh >/dev/null 2>&1
+                sleep 2
+            else
+                logw "SIM Online复位后仍 Present=$_p3($_ril)，第$((_sr_n+1))次/最多3次"
+            fi
+            continue
+        fi
         dbus-send --system --print-reply --dest=org.ofono "$_ril" \
             org.ofono.SimManager.SimRefresh >/dev/null 2>&1
         logi "SIM丢失自愈: $_ril Present=false，已发 SimRefresh(DBus)"
@@ -330,8 +418,21 @@ check_plmn() {
     echo "$_now" > "$PLMN_CHECK_MARK" 2>/dev/null
 
     _cp_pref=$(conf_get netmode_pref 2>/dev/null)
-    _cp_ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
-              | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
+    # ★ 2026-12-19：仅5G/指定卡时以 conf netmode_ril 为准（用户选的那张卡才是持 NR 的）。
+    #   老机槽2 是**电信卡**，数据卡可能会换，但"该纠正哪张卡"应看用户的档位选择，
+    #   否则会对错槽做 RegisterManually（把电信卡按移动 PLMN 去注册）。
+    if [ "$_cp_pref" = "NR 5G only" ]; then
+        _cp_ril=$(conf_get netmode_ril 2>/dev/null)
+    else
+        _cp_ril=""
+    fi
+    case "$_cp_ril" in
+        /ril_0|/ril_1) ;;
+        *)
+            _cp_ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
+                      | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
+            ;;
+    esac
     case "$_cp_ril" in /ril_0|/ril_1) ;; *) _cp_ril=/ril_0 ;; esac
     # ★ 动态推导 SIM 应有 PLMN（四家运营商通用），不依赖写死映射
     _cp_want=$(_expected_plmn "$_cp_ril")
@@ -353,7 +454,35 @@ check_plmn() {
     #   被反复拆建，最终数据面起不来（断网）。
     #   修法：**MCC/MNC 读空就一律不做纠正**，当作"ofono 未就绪"跳过。
     case "$_cp_cur" in
-        ''|*[!0-9]*) return 0 ;;
+        ''|*[!0-9]*)
+            # ★★ 2026-12-19 补「manual 无运营商」救援（与新机对齐）：
+            #   `AT+COPS?` 回 `1`（mode=manual 但**没有运营商**，无 PLMN 字段）时，
+            #   ofono 的 MCC/MNC 全空 → 上面本来直接 return，**永远不自愈**。
+            #   实测该状态会一直挂着（COPS=1），该槽虽不供数据但也无法被人为选网恢复。
+            #   → 仅5G 时重锁主网；其余档位恢复自动选网。限速 90s。
+            if [ "$_cp_mode" = "manual" ]; then
+                _mr_ts=$(cat /tmp/.cops_manual_rescue_ts 2>/dev/null)
+                case "$_mr_ts" in ''|*[!0-9]*) _mr_ts=0 ;; esac
+                _mr_now=$(date +%s 2>/dev/null); case "$_mr_now" in ''|*[!0-9]*) _mr_now=0 ;; esac
+                if [ $(( _mr_now - _mr_ts )) -ge 90 ]; then
+                    echo "$_mr_now" > /tmp/.cops_manual_rescue_ts 2>/dev/null
+                    if [ "$_cp_pref" = "NR 5G only" ]; then
+                        _mrp=$(_expected_plmn "$_cp_ril" 2>/dev/null)
+                        case "$_mrp" in ''|*[!0-9]*) _mrp="" ;; esac
+                        if [ -n "$_mrp" ]; then
+                            dbus-send --system --print-reply --reply-timeout=25000 --dest=org.ofono "$_cp_ril" \
+                                org.ofono.NetworkRegistration.RegisterManually string:"$_mrp" variant:string:NR >/dev/null 2>&1
+                            logw "COPS 停在 manual 无运营商($_cp_ril)，仅5G 已重锁主网 $_mrp/NR"
+                        fi
+                    else
+                        dbus-send --system --print-reply --dest=org.ofono "$_cp_ril" \
+                            org.ofono.NetworkRegistration.Register >/dev/null 2>&1
+                        logw "COPS 停在 manual 无运营商($_cp_ril)，已恢复自动选网"
+                    fi
+                fi
+            fi
+            return 0
+            ;;
     esac
     [ "${#_cp_cur}" -ge 4 ] || return 0
 
@@ -367,7 +496,22 @@ check_plmn() {
     fi
 
     case "$_cp_pref" in "NR 5G only") _cp_tech=NR ;; *) _cp_tech=LTE ;; esac
-    if [ "$_cp_cur" != "$_cp_want" ]; then
+
+    # ★★ 2026-12-19 关键修复（老机槽2 是**电信卡**，用户确认）：
+    #   实测老机槽2：IMSI=460110666517442 → MCC=460 / MNC=**11**，运营商"中国电信"。
+    #   旧逻辑要求"当前 PLMN **完全等于**期望 PLMN" 才不干预。
+    #   但同一运营商在网内有多个 PLMN 标识（电信 460/11 vs 460/03；
+    #   移动 46000 vs 46011 之类），SA 驻留/跨制式切换时回报值会变。
+    #   一旦不等就 RegisterManually **$_cp_want** —— 对电信卡来说，
+    #   期望值若因 EF-HPLMN 批写而算成 46000（移动！），就会把电信卡
+    #   硬注册到移动 PLMN → 必然被网络拒绝 → CEREG 2,8 / 无服务 / 断网。
+    #   日志实锤：老机 `PLMN校验纠正: cur= -> 46000/LTE` 反复出现（41 次），
+    #   这就是"电信卡用不了/频繁掉网"的直接原因。
+    #   ★ 正确判据：**只比 MCC（前 3 位）**。同 MCC 不同 MNC 属于正常网络标识，
+    #     一律不干预；只有跨 MCC（漫游出国）才值得纠正。
+    _cp_mcc_cur=${_cp_cur%???}
+    _cp_mcc_want=${_cp_want%???}
+    if [ "$_cp_mcc_cur" != "$_cp_mcc_want" ]; then
         # ★ 纠正限速 60s：避免把刚起来的注册又打断
         _pc_last=$(cat /tmp/.plmn_correct_ts 2>/dev/null)
         case "$_pc_last" in ''|*[!0-9]*) _pc_last=0 ;; esac
@@ -393,14 +537,95 @@ check_plmn() {
 }
 
 batt_ensure() {
+    # ★★ 2026-12-19 重构（第二批）：这个函数原来是「7 件事串行」的大杂烩，
+    #   而且 `sim_present_ensure` / `check_plmn` 在**主循环里又被单独调一次** →
+    #   同一套逻辑每轮跑两遍（内部虽有各自的时间戳限速，但每次仍要 fork 读时间戳、
+    #   做 dbus 判活，纯属浪费）。
+    #   ★ 现在按「谁需要什么节拍」拆开：
+    #     · batt_ensure（主循环 10s 调）= 只做**充电相关**：batt_range_ensure
+    #       + rf_radio_ensure（射频看护，自带 120s 限速）
+    #     · sim_present_ensure → 主循环 _tick%3（15s）单点调度
+    #     · check_plmn / pdp_ensure / netmode_zero_heal / sim_ccid_remember
+    #       → 统一交给 net_supervise（主循环 _tick%2，10s，内部各自限速）
     batt_range_ensure
+    # 开机射频看护（reboot 验证发现的真实缺口）：实测老机 reboot 后
+    # /ril_1 的 CFUN=0/Online=false → 槽2 SIM 完全不在位。用纯 DBus 优先补齐
+    # （老机单 AT 槽，AT 会与 rild 抢串口），自带 120s 限速。
+    rf_radio_ensure
+}
+
+# ★★★ 2026-12-19 新增：网络侧动作统一调度（替代 batt_ensure 里的散装调用）。
+#   目的：把「改网络状态」的动作集中到**一处**，并且共享一个「最近动作」闸门，
+#   避免 5 套独立限速器互相打断（plmn_correct 60s / plmn_manual 90~120s /
+#   nr_regrab 180s / sim_reinit 300s / emergency_retry 60s×6）。
+#   本函数只负责**按顺序调用**，每个子函数仍保留自己的限速（安全）。
+net_supervise() {
+    # 档位 0 自愈（自带 60s 限速，只在读到 0 时才真动作）
     netmode_zero_heal
+    # 记录两槽 ICCID（自带 10min 限速）
     sim_ccid_remember
-    sim_present_ensure
+    # PDP 承载自愈（内部查 CGATT，未附着直接跳过）
     pdp_ensure
+    # PLMN 校验/纠回主网（自带 60s + 90s 两级限速）
     check_plmn
-    # Web终端(ttyd)看护：conf ttyd_enable=1 时确保常驻，重启/被杀后自动拉起
+    # Web 终端看护
     command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
+}
+
+# ---- 2026-12-19 两槽射频看护（开机后 ofono 常只上电第一槽）----
+RF_ENSURE_MARK=/tmp/.rf_ensure_ts
+rf_radio_ensure() {
+    _now=$(date +%s 2>/dev/null); case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
+    # ★★ 2026-12-19 修「限速完全失效」（量化实测：本函数占 94 fork，batt_ensure 76%）
+    #   原实现只在**_need=1（真要动作）时**才写时间戳 —— 正常路径**永不写**，
+    #   于是 `_now - _last` 永远 ≥120，每次 batt_ensure(10s) 都完整跑一遍
+    #   （2 槽 × dbus GetProperties + AT+CFUN? ≈ 94 fork），白烧 9 fork/s。
+    #   ★ 修：**开头就写时间戳**（先占位、后面按需动作），这样真正的 120s 限速生效。
+    _last=$(cat "$RF_ENSURE_MARK" 2>/dev/null); case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+    [ $((_now - _last)) -ge 120 ] || return 0
+    echo "$_now" > "$RF_ENSURE_MARK" 2>/dev/null
+
+    # ★ 2026-12-19：AT+CFUN? 一次读两槽（老机是单 AT 槽，逐槽发会翻倍开销）。
+    #   用带 node 的两次调用仍是必要的（atcmd 只能指定一个 node），
+    #   但把「读 CFUN」合并到循环外，且**先判 Present**：无卡槽直接不做 AT 探测
+    #   （射频关着的空槽对用户无意义，插卡时 sim_present_ensure 会处理）。
+    _need=0
+    for _r in /ril_0 /ril_1; do
+        _pr=$(dbus-send --system --print-reply --dest=org.ofono "$_r" org.ofono.SimManager.GetProperties 2>/dev/null \
+              | sed -n '/string "Present"/{n;s/.*variant *boolean *\(.*\)/\1/p;}')
+        # 无卡槽：不做 AT 探测（省一次 AT + 3 个管道）。插卡后由 sim_present_ensure 兜。
+        [ "$_pr" = "true" ] || continue
+        _cf=$(ATCMD_NODE=$_r AT_CMD_TIMEOUT=4 /sbin/atcmd 'AT+CFUN?' 2>/dev/null \
+              | sed -n 's/^+CFUN: *//p' | tr -dc '0-9' | sed -n 1p)
+        # 射频关着就补开
+        if [ "$_cf" = "0" ]; then
+            _need=1
+            # 先用纯 DBus 试（不占 AT 通道）
+            dbus-send --system --print-reply --reply-timeout=20000 --dest=org.ofono "$_r" \
+                org.ofono.Modem.SetProperty string:Online variant:boolean:false >/dev/null 2>&1
+            sleep 1
+            dbus-send --system --print-reply --reply-timeout=25000 --dest=org.ofono "$_r" \
+                org.ofono.Modem.SetProperty string:Online variant:boolean:true >/dev/null 2>&1
+            sleep 3
+            _cf2=$(ATCMD_NODE=$_r AT_CMD_TIMEOUT=4 /sbin/atcmd 'AT+CFUN?' 2>/dev/null \
+                   | sed -n 's/^+CFUN: *//p' | tr -dc '0-9' | sed -n 1p)
+            if [ "$_cf2" = "0" ]; then
+                # DBus 无效 → 发一次 AT（限速由外层 120s 保证）
+                ATCMD_NODE=$_r AT_CMD_TIMEOUT=12 /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
+                sleep 5
+                _cf3=$(ATCMD_NODE=$_r AT_CMD_TIMEOUT=4 /sbin/atcmd 'AT+CFUN?' 2>/dev/null \
+                       | sed -n 's/^+CFUN: *//p' | tr -dc '0-9' | sed -n 1p)
+                if [ "$_cf3" = "1" ]; then
+                    logi "射频看护: $_r CFUN 0->1（AT 补齐）"
+                else
+                    logw "射频看护: $_r CFUN 仍=$_cf3，稍后重试"
+                fi
+            else
+                logi "射频看护: $_r CFUN 0->1（DBus 补齐）"
+            fi
+        fi
+    done
+    return 0
 }
 
 # ★ 2026-12-16：档位0自愈。OTA/CFUN瞬间 NV 可能读回 0(非法)，导致卡搜不到网。
