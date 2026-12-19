@@ -1,8 +1,8 @@
 {
-  "version": "1.5.115",
+  "version": "1.5.116",
   "platform": "",
   "released": "2026-12-19",
-  "note": "Web前端优化：固有数据(IMEI/型号/设备ID)与实时数据(信号/电量/网络)分层缓存；切卡改为渐进密集轮询(0s/1.5s/3s...40s)，两卡信号与注册态同拍刷新；切档后台补拉state；soft操作重绘点6→3",
+  "note": "存储优化：禁用原厂 atrouter（无PC连接时每秒刷4条user.err，占日志97%，1.5小时写满4MB×2份）；日志轮转收紧到1MB不留历史；新增storage_fix.sh开机幂等固化；新机日志占用17.4MB→24KB",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -77,7 +77,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "fbce37b9dd31b99adb8366f096a58e1e0787a5dbeb108d17506371060bf78574"
+      "sha256": "614f43e7bb4e2a9d62208e072d5e379caa49f78b0031c8fbeefff767244a866a"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
