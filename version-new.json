@@ -1,7 +1,7 @@
 {
   "version": "1.5.122",
   "platform": "new",
-  "released": "2026-12-19",
+  "released": "2026-12-20",
   "note": "性能优化(atcollect 30s缓存+全内建解析, 老机idle 8.6%->60.8%)；lib/*.sh 代码加壳(AES-256-CBC 内存解密，11个文件加密，含 sh -x 防泄漏)",
   "files": [
     {
@@ -32,7 +32,7 @@
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
       "url": "files-new/hotspot.sh",
-      "sha256": "c66db18e8c6c5633f8ba1c309a3d47763b5f272433cda7a1b961634ef190af25"
+      "sha256": "44b13c53de7b5a76534c87fd672585821fd8eef1e40afed0b073042b586dce22"
     },
     {
       "path": "/home/root/fyapp/lib/net.sh",
@@ -42,47 +42,47 @@
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
       "url": "files-new/netenhance.sh",
-      "sha256": "3c7a82d3f67f29bac8e7dc72e6b15f7c330849c30eb6c52f6cf792b4f0b7f34f"
+      "sha256": "7adb4e57f5af780912c444e2cfd1f968665a6f287f2bb19affef62950f723dd3"
     },
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
       "url": "files-new/apnctl.sh",
-      "sha256": "780231b816fea9775e56092097b70781005b07c427026b26e23f2d9aa3d1cf31"
+      "sha256": "d29b774e47ae6e1a671f08772bd2fcde9de1851eca0a5fa9877fe401cb9d4fb8"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
       "url": "files-new/led.sh",
-      "sha256": "66ac750111f4e8ba03ac351a9e2105c46fb36f3e0c23ad8cff1be95ccea263ff"
+      "sha256": "3617817deeec3b097014caef4197a6c1e111f73134fcbd837d33b9c6502e7c91"
     },
     {
       "path": "/home/root/fyapp/lib/ledw.sh",
       "url": "files-new/ledw.sh",
-      "sha256": "8c3ad4b38fab8cfba361702912ce4bbaf1188f46225467dc26f74bbd61780319"
+      "sha256": "0bf95652012565a6bed7acc940012e789461a78ca9fe126f533358c55ae72dee"
     },
     {
       "path": "/home/root/fyapp/lib/storage_fix.sh",
       "url": "files-new/storage_fix.sh",
-      "sha256": "577ab15e8bd1ed211463f1abea65ff41c141fce54c6e35e02d0bd447f21a2975"
+      "sha256": "87eb8c662670a30fb84561de0450e3c91f6f414b93b88e40e9ad97842d820b2f"
     },
     {
       "path": "/home/root/fyapp/lib/clients.sh",
       "url": "files-new/clients.sh",
-      "sha256": "26b320bd30af8f6f4cc99767018868cbe488063de3ab8e7b5474c73eb8904460"
+      "sha256": "a9cd66401414f65e7e4ffc50060231c9192a90911a333f7045840333c979f433"
     },
     {
       "path": "/home/root/fyapp/lib/cloud.sh",
       "url": "files-new/cloud.sh",
-      "sha256": "c934cef5d964ad5dbadf03ddee77ac7419456432ff838ff3db3678fe4c744574"
+      "sha256": "f0d12ef9c9c5e633944ca75567dc2edc4bcbb64258f2546477d3eeeb96ebca63"
     },
     {
       "path": "/home/root/fyapp/lib/task.sh",
       "url": "files-new/task.sh",
-      "sha256": "5f9b94046d86d4f9a4333b14880115ea945925d57aa6e9bcc5d85d61a596dc60"
+      "sha256": "47569e02b78ebe65c7f8438dea5facba3274ed8a6a7cd59308a048ade840dbe2"
     },
     {
       "path": "/home/root/fyapp/lib/web.sh",
       "url": "files-new/web.sh",
-      "sha256": "a5aa244ef8c0bee7822a373e1402f24427e2a51d639ebd61782a3977528caa07"
+      "sha256": "dac6a427af93c76b35600eec2cef9b6e2ed0d48f202830a18703616591af2781"
     },
     {
       "path": "/home/root/sz50d.sh",
