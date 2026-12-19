@@ -1,13 +1,13 @@
 {
-  "version": "1.5.112",
+  "version": "1.5.114",
   "platform": "new",
-  "released": "2026-12-18",
-  "note": "v1.5.112 修卡2支持5G+LED误亮：①sz50d重抢NR/档位兜底原写死128,1会把卡2的5G抢回卡1,改按conf netmode_ril动态(槽1=128,1/槽2=1,128)+_check_plmn同源 ②dev.cgi切档无条件纠正到数据卡槽导致给卡2设5G被改成卡1,改为目标槽有卡就尊重用户选择 ③LED熄灭后任何事件(含1%电量跳变/充电态跳变)都会rm标志重新点亮,改为熄灭是用户级状态只有主动动作才解除",
+  "released": "2026-12-19",
+  "note": "修复切卡/切档稳定性、LED零fork优化、SIM空槽复位风暴、射频看护限速失效、档位0误判；新增CESQ/CSCON快照采集",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "0b9431675ad606e250b15327473f79a238a9e51fbbecdc8b12212ef491ea88f0"
+      "sha256": "bf925ba2980536949258393df474584b8c225059bc72ad966c514b52a38a5e48"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,17 +17,17 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "5fe464eb8e2441da39ccf2fbf851808f5f08a4320a79bfb88740b5430820f85a"
+      "sha256": "0a0f8f9be2aa0ba010492b3c89afc70a70b22b417b60cd31c7e28e2240115454"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "500c6d2a120660ada35dfa74781c4b8486880ad1c1c7245719be102cbeb37b65"
+      "sha256": "3a868410b0b96b1d40285ef89052f40e0ccec4438f2636bb44e5f6b9f6f206a4"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files-new/state.sh",
-      "sha256": "a7a41de0847c9fa6d175f7773661db090fa3e393be4e4a776daf4e6b5399fad6"
+      "sha256": "c681ece315c373f854a94829a858f2c27315cac40045a1354a51aac73d0f7917"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files-new/net.sh",
-      "sha256": "dd2e75d7135671525cc0f37529c54f5f28d5f17e77c7d23cba8c2b6d68def32d"
+      "sha256": "b1e4701529dbe699991cf075ac65ea59c09cdda08b58f51eca0cea4a85e214ac"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
@@ -52,12 +52,12 @@
     {
       "path": "/home/root/fyapp/lib/led.sh",
       "url": "files-new/led.sh",
-      "sha256": "a5c365e15a4dfbefbeeebf743df5c898503d22a511cd09653376da5a77cbaf81"
+      "sha256": "66ac750111f4e8ba03ac351a9e2105c46fb36f3e0c23ad8cff1be95ccea263ff"
     },
     {
       "path": "/home/root/fyapp/lib/ledw.sh",
       "url": "files-new/ledw.sh",
-      "sha256": "454ec5830a999c00090ee8932cfeacd3702b4db75e3de8e9b0fd22c3e9eda19a"
+      "sha256": "8c3ad4b38fab8cfba361702912ce4bbaf1188f46225467dc26f74bbd61780319"
     },
     {
       "path": "/home/root/fyapp/lib/clients.sh",
@@ -82,7 +82,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "6ab197371e5ec18baff49e7e95ae1f1b55f722bdbaf1e05ed3830d911cb13d0c"
+      "sha256": "613e014871b26a228924549be6d7e17c536a5f4c1ba319102260725b341e64f4"
     },
     {
       "path": "/home/root/bin/ttyd",
@@ -92,7 +92,7 @@
     {
       "path": "/home/root/bin/atcollect",
       "url": "files-new/atcollect",
-      "sha256": "1b96828f8cc2c145963b04070794026856c901e53b03d72a2e4a37f6db756b8e"
+      "sha256": "a12294fec2d21f5141d1d568c64f6a50f8d467870e599b70bb7776b26ece9d12"
     },
     {
       "path": "/home/root/bin/atsnap",
