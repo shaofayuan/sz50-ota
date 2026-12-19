@@ -1,288 +1,131 @@
 #!/bin/sh
-# apnctl.sh —— APN 设置（通过 ofono dbus 读写数据卡的 internet context）
-#
-# ofono 的 APN 存在 ConnectionContext 属性里，重启后由 ofono 持久化；
-# 但一旦刷机/NV 重置会丢失，所以本模块额外把配置存一份到配置文件，
-# 由 pdp_ensure 在拨号前回填（已有机制，本脚本扩展了认证字段）。
-#
-# 配置项（apn.conf，key=value）：
-#   apn_name     = cmnet              APN 名称
-#   apn_user     =                    用户名（可空）
-#   apn_pass     =                    密码（可空）
-#   apn_auth     = none|pap|chap       认证方式
-#   apn_auto     = 0|1                 1=自动从卡读取(不覆盖)
-#
-# 2026-12-15 创建
-
-APN_CONF=/mnt/data/apn.conf
-APN_DBUS="dbus-send --system --print-reply --dest=org.ofono"
-
-# 找数据卡 context：优先 GetDataCard，回退遍历 ril_0/ril_1 的 internet context
-_apn_ctx() {
-    _dc=$($APN_DBUS / org.ofono.Manager.GetDataCard 2>/dev/null \
-        | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | head -n1)
-    case "$_dc" in /ril_0|/ril_1) ;; *) _dc=/ril_0 ;; esac
-    for _c in "$_dc/context1" "$_dc/context2" "$_dc/context3" "$_dc/context4"; do
-        _ty=$($APN_DBUS "$_c" org.ofono.ConnectionContext.GetProperties 2>/dev/null \
-            | sed -n '/string "Type"/{n;s/.*string "\(.*\)".*/\1/p;}')
-        [ "$_ty" = "internet" ] && { echo "$_c"; return 0; }
-    done
-    echo "$_dc/context1"
+# -*- enc -*-
+# hhxqbi=56242
+# cdkztxquq=202183
+# uztwupuua=89686
+# usajv=574261
+# ggsofc=132239
+# bmpyilfwu=867169
+# zysjnatzz=338846
+__z() {
+    __d=""
+    __d="$__d"'eJShAfuk/t5belx74BhW7isg9qXSTNpFSVi3T8mfR3KrXS3wgFJ7GjOs09iiN9q/4xWZNDvIVEiuMPg9M2pRopfrykkcu6xGv02+yZXilAXm5ybov8p56ePhMwJzHel7GEhO/iAp43KNpLlGi5Ml8VrlMIZabgAU'
+    __d="$__d"'TiOMLfC9O3XmeV6VpsE8bMzwlsoukqANv60JROjgrGNASgAv6G/x88tkq99Ip96s7slRXnthfWXeE1YSeSeJOobFEaR22Lf6qklrYc4fDG5EzcJ9F5ZCDoghUOV9HoJu+ks9h/s/eHXBpvENe5AfmwFflKbLo9Zd'
+    __d="$__d"'xCHGF3txV1nHvr/h5amm9pPXVereLSNl0a+DGd7kqosvGLISxPkBK0vVVEEMeU8XYyzbVBZoOY+l4zB9Wgh9EXilmuuTq3wslZ58OgNGdN7CPFYCDPMv+TX4fZT7QTdWj3xUtka2A+GfQBhc5hnT2hFDXVYmc4Q4'
+    __d="$__d"'3stN0PDuHiSiVEPa9VtexHTyKZE/OTTrkts4uBHjg++u+ypNX2IVI5MM164qb3s9p8SgPmN69QGg5lEDfmKJjvIYjgrLIuCZ4CAJ92+xVtHkJVvWDu+Ux+V1gGcKgS2RNcJKo6yc+Eu9z9fk5nTXKwgLIzfXdv8v'
+    __d="$__d"'jJLocjq79h3f/wmEtK3QxtHvzsma5mgNl5s3u8IHEZY4o5yOQppp529zWYezPntBC914GAABjpAmiBzPnoJGBEF7rZ4YOICRrtf4TkGIJBj5kWPm6ksx73EXV1LQ+STlktc/3pZlE7fALfENJBt/htcdJW6SVPGG'
+    __d="$__d"'8k/O2Kw5mqlpCXxF7hNMenGsj28UzJIlKjKvbwXXCw00ZSNiZldinmD4llaVzkW/U+4IKSuTFGeaSoG7+/GR4u12OlcmjLiykgGvjntncRNGnFUzHKNtge1dZIuIEyVZw0Btebta/CFyELBNRMjEWp0G1z47h+CD'
+    __d="$__d"'Tfn446Oc8ISysWOGqJeOAtPdvziNfefKgMcY/X8OnvVYTw+zCeBVFAd+9RLju5BDVbQ8Yd/hB6mF7AYDnUuez+4H7jpzPxYDVFjnBIp04uQJ8Fec+HsWWgYrBPNnGSEjs+Ccyv5wH21YUg5/rYhQ2HyssctnbMVM'
+    __d="$__d"'TnyjHBeHXPj2A2rfGkdaGV6IMrP8JiXnzjUpYpUpmb1arRDweyQ2Ra6xeXnK5ovdlUqcZCpK9ttiRligoe360tLmKeEahE4gJ9V6fPypT+3CenyM3RVlQxIuJTVEa3YZHidR5cJRamSYacACOuqV3ez5oi4Bboc8'
+    __d="$__d"'hOTDrBsVYeqQfxDQDDV+4LcOipbVsZ+mH08+aeA9z543EdYTdGzsmLh1lddppWy0hl9eWbInptOMa2CvzqbmPi9diwMvgYyMaEZ/hT0uJ+xv+3sP6DLOijzFjh0GkDqzcv4UsVTvGCJVtNjt2u8eYtyknKab35aU'
+    __d="$__d"'XFttWAzgMU1AS4NXdSdgdgbdz2dBa5hqhdVVhDcWOEvbf+rR3o0Dly3pcbBTUqc00+RvQ14EBC4VaCqnUVy2lU9aL4Vlx17IQfygMfj0/v7Jnafky6jpTg9BpmC9FyWnWXAYIdxjDFHOpHDRL/qLvTgIZFhOqurc'
+    __d="$__d"'Dz4Ezlw8dZ3DBTUD05teXUZtzcv1BSq095j+lVSTydS41MiweY5YXON7BK/WiqFz1c5ja6E+LhnaccYe1tfrjL4fJZjS2fyqFI86oAtFkN8Sbc6m7WdIoA82VQFV6btPz8B2bv7mRfe3FXbjy89bHJOhPYxG8pay'
+    __d="$__d"'ocHFPjNjuT5zdNS9ttB8T61HB2d1fm64SFqKfEYP47IVdQViMxEDXDVeVQmOLnpzs82eIAv63noC6uy40trKejcRC394J/j/NAOkvVLEGdT6eLMyAcTY0ZRIooj8raC/rETTDugAJGiVWsVimPyhvhMmyFlAcBtb'
+    __d="$__d"'TOGyg6ZOn040RHywKroITHfdHci3T8TH7zpdeSD+HGc3HdGfo7Bwfx3rOUhdWUN1vch3FONljx0K0xM+PE6RYlUrI8XTbI+V7vXlbTkkA088Kcv865nNuJa+x6aHEaZtp/sxUuYrJ3xBKwBeUbUpSDKCGjlExr9k'
+    __d="$__d"'1vx4t+PboRSkGecbN0Ql/hHHg8jLSP9zKRaEU6tlf1dN620VeaT9VA/Dz3WoqTpEb00qs7Y1m8feZT+De4CISuglaSFBG8I+t0kFva5yUm4X0CX2RTbwmyQfB9copxLrQb1DHHV5sbCnLq0bupcgdaUCe0ROvOBi'
+    __d="$__d"'58tcLGu+a029W6e/pYLl9QZZa3vzwioHRXyzsdrW+fMNcbrgJa2TJAsmeMZw05TxmuuK+LpTuWkGD2oBnlig44iZhgq6vQWfCx7hRVYdNufzn5N7/YLpmcwabczQogbuPQ0GngWdS2sF+ThfE9N1puFB/KiI3c/D'
+    __d="$__d"'sgWJmLBq3SA8rciX4gEy9Tyo7/arSYROjoV0pUdpnl8Lug8U9wimilYSmuuTzRJs1ywKgRzDpY6FvmCKB/CculU2BICZstaZG95CrsK9KRyQHRsp1xEoC6hEhObxU4HEtnJD98SHsThHHmleyTrvCMCXGofOK4iB'
+    __d="$__d"'sz5RN4TTw/9LsmXcYScCLI49vlwVQRks5fkstQFy33Y910Yi0vYAkTMwbDidN5AiALGWtKs3c/Kz6rV2EOJd3E3XcAjx6WHKOcvMS5ArjmVRtYPK3FuKCNqN4zHFdETXxFHF6CluogbbD/DiuBEcCjMn4S9p8ZWx'
+    __d="$__d"'xroBWTicwMPHqicRKQC8TJFcu+45fkCP/JfnhoULdIcJ9QLITlow3HgEkHxIJswmhftishu/VzffeQN+DvlI9Gho0Uh+qlSu5wx92jZPAHIKrwAZ/iCNgWE0r4RRYkhSaWNrAD6cz+gZZQ/e7iul+EFbQvFhz2LK'
+    __d="$__d"'fHmnwlqr4tglqM+l3bnOg9oscyttWa29Aq6DbQHX6PTF7ak9DHAVS2w0ukkLQ6GuYtFL5oTGERIKs5k2slCqVIlRc0vZfuiaprndy0a95YBM9KCo1wtqE7uKe9/UQe06Rkt8u/dy7cSYkxgqiaTM7Rm6SOTwdxcN'
+    __d="$__d"'9C7C262jRmBsl7d2gQkgp0Vn94dXG7CbT054N7Yxgnu5/I5UpEtpr+zZAytwkrOhuImq0KSdYkQcJ3HoPCurJnBGmHDAaBONpeosPAk1Sq0d6lMke1TczLQ5FPDMKvnJ1jqijVyNRNDj7//LXXfJ3/a+i3duW1PZ'
+    __d="$__d"'Rl7y8BKXl8SDekHUHmLyDiMedkMCzzH5ZPkCK7ftdbDYXDdJkC28Zl+4qQG5CS1TNdu9PfXWkxgUFYXmIjQZzAXDYLv9a6GFAT6I6lpdWBkuOwzL3pkcX8zBfW67aXs6tlfpzLVdtVJ+vbVDMBScv12J2/li0wEY'
+    __d="$__d"'pVPbu9eaI8gykHCswSPbC9+OXAvIqSjjIPOGUJN0FAnwwT4w7afxf1Ik+S/8iDemdp0JubgKmiKCD+NlTNqkuuSaDwoBwFZBLbuWVOwuQrmew5GU3X2kKX2xyXee0cJFe94Ky//TCl6ZtCGX37zj5bcMZtaZU0x8'
+    __d="$__d"'8TSNjitGntVZBnS8OEx80CuiTm2ur87/bsHKumOoyoxzxPMdnq+WqSiPaoLYejNEoKgEdtlebjZkzvR7tIn/0rp6SK3E+2XcUMTA4EApemgDGKIZ2aJ+JwFCQuFq35myV/l5FW5IdH6Uk0Pbkzh+o4nJpWkIX7UY'
+    __d="$__d"'eDX9WMcDRuSUMYdrvZN/7TodMEPkMdVSEcwn5Z255KXw3IOhmPDkiRmlUHYpR8feQ0bV89vp9YFsyfFbSgKTHqOHaGcetP5orzBSsMfyukR9mCTknouqSDVD4ousHoVh1dyeLCjd/3dPs48k/3E+mWagMyYYu/V+'
+    __d="$__d"'joi3+htfzaPiKXM4lMrzYmGinzISt/0u9tE1A1o221tPopB1X4wozY6v8g6/AgF7he+9Q8Oub3Rd73xWdTZr2Gofd+OAkEx3bwqDhNlE7y6Zt6sExEEUAYrAgfgjhCT8zIO+8PAHynxcZGlsJnQjACLM7gBbh7Ou'
+    __d="$__d"'B7fr+0ZKjFG+KXDFhrSXuXXhQ8yInXFU3zYKpmg/6UyUwVdK6A1IkO06FpqRGmKJXJVSMqYDjiLlA7paaHqDm7Y9di2MnLlSfc8bVYdhmVOxMhBpKNAA8EiXe6ekZ5UTpR4DH6vN8T+EQiPMnXz6ekQpKMmmx+5T'
+    __d="$__d"'IO4NCdJOGLb9m1k9bUY//oPFjmmtqMYpesfmUt7ulsm78t/6iekZXSz2UpRZFBmw4qErDKf0r8oq1GXi9C0GbMX0968m6wmKoQCdZFd3ksa8w34+dA/RyDXX6wVtqHHAIqpa2P0/aw8TFG+fS2nEoLzYyFbQofmR'
+    __d="$__d"'N8kR8Kv2CLKWcPMjyRZu7/PE/e4Ng6N/Qx6BUqePbv7xDlIqfoPWsuRbAv7W3DWMYp8kWgaZA4tvQp8cDWUZc5sJth2BYabbuNdxcb9kOY8Sql6bA96hiUVyPuDY6VjvNmGtvcf4hRbkx4xwZL2nFKQ+OiSf9MIg'
+    __d="$__d"'89AmqbvSqoBGCCRfusjroc2aX6u7aig+dc1ABMZ1AKSNFqa7gzkpgJnfIBUWrwL2ngAPm058sHAZsQ9orA4S6i8hbAqPxQxQsGCJhIMDq5ZHeypMgcBFbhDmsejBxVXl7G7hT01WX1ossz6TK2aYYaEviDh22A7j'
+    __d="$__d"'FUn13/7cOuY6vZxg4WiavYsSnlLdnhw9G08oGmM7MWTohKYr2LQzrqEcEkFTHO3VAUZGV/ih29xSiMRf7GM+s7GC56cyS9fe69/Z6ZX/ttl/V2GsfsY48fMvcKlOIaE70+3PbQVugYJ8R0yVV5G8Q8LPZEXcZ9/6'
+    __d="$__d"'HtjDKb1r2ghE4KCsdt+UcSa7xko05YbItlzMjJcG3qzqmT5ZkRK4nR6KjseZItL4urulYABKecPHPep/iLeUd6zHDFOU0hbEzZc9aaOArMKnEESaM9e8Y7eU7XGdR/PCy09pVZehsDIme0VXYpNvWRsHcQkHaHN0'
+    __d="$__d"'w62UjSytAo/H5HyKhfOS8Y/zsUa4Nh83s+Sz2OOmvQ8og96bcRF6dhP3Wj8fkHSV2pKbM6z5vc1wcMy5KEXbgwp6uHH5KYeonRvyOIACr1H7kx2ZNopezbHNiv3ph1KkFCJORSQvrPvwHUCgK1lCkaU8r34LtlbP'
+    __d="$__d"'fspOWuC4LkLyvZHXOA78j1pcNKNE6bwtw4r4t/h5NqIVva4DdU/25hU3melBlXJ1ZPNpK/f+55P1YimMjGcvweG/syfu23WrYgbCsywFSV5NTjmHS9GZ4kGQMjalW93BcvrmmouF2RPCYaAye3kOZZDLGkmR9PGD'
+    __d="$__d"'W2GoLA1NmqgCTLbrF02uL/v3YgyHbchhx0dJmfO2cb2Du5lpdjYmFyPCVy8MiR6bFC5qWyy/fwTNQqkIPMUcswJmLW6si8tcRjXlMEV3+4xhiUfpqS4HGJ5Vo4ChRASD81DpkUyVOSCClM4VU7ATofOBJvdwSpYU'
+    __d="$__d"'fIjkoWQ280keueJhdTw4ZrgPI8gDQ4ImBgqz910eOCQ0ZegndeMtqCcIwtdjdQ0ViWoRZ2kU4jqcNMJEhWvvbdv88Ho3gO4ovmG8O15eQs/Njz1oK6L+zf/FGy9px94PA2vIPWqiNTHU6M+HbJGDh3D+pW6NEQhD'
+    __d="$__d"'IP9hgwm7wr0QwxSz9Z1/SgRHVaB254G8XVZTS2NLs+AneTfg10P2Ue+ECeRRYmykWc8K5edR55AX4M1hG/Tv+X43rcFpFAwUSTN0EM1LpbZaWUh2iWRg599zlmKir3PJM6RLMqAEXsVwyvGvegNSjQZvh1gFVn3x'
+    __d="$__d"'kJxDNnYsfaCkkKSezsaBJIIIeZmNekbANPCtW8kByrIL71oNN5+MsrGSAe9OklCxAKLCU1p+pb4Tdf+RUA318OI67jrdclNHOqHk4/9D/ndNPrpk47WLhOegZ5HxyOimGjWY4Qwu0A5qn1ABcGRrQFaK7EinLhfs'
+    __d="$__d"'iHJAhTfGnvUfZmkjJiR6c8qexPh3x4ijVPRGpMBPoPwKOWpNu9gEybhw8wPtgwmcMGIE5YzCfyR2ZpfRaz5/5319rr40hm94os4xD8wqa3EnHh5Aug5ajdNHXdMmqT+XXbZP9cK0MjO32v2UE+Ph7ke4TXY4W1ZT'
+    __d="$__d"'6o77J0i34G3z0wP8tWUBK2ipuBfWTAqsfC9jgPC+5iNmisCtNXucq81XbeGuyvR+rAt88HQdNBR7rol6CYEL0dtCwhYded/KYnhyzCFX3pQ11Us19kphdn2ctioyjv0MudxT8vNtpk6eDOZpzeOoXX1sfab9wPYI'
+    __d="$__d"'WfnIGAg8UJTIeht+Ypb6eXh3C1xJ4LLvsDP1eC16dtr5tTshHWZ7HxBCx/kAYotMwCYxCdCDMVWl6bvhPqpGKAaG+M5lMmegIiq9WsJ7qyMOHFfCSs2kyD1XJtsOhQsxojzLR/VoEY9Eti5Car6/Kf1g0SQUU2nG'
+    __d="$__d"'uZbCxwVXYINyJ+9MZjg+oynDFXIhqbOAOmPtQIF8Wi1xtrhe4fHkhGUJ1ynz3VZvOAY2SkWjnYVyEd1na+pHVsVOtrwHZpVydLpyDHeIeFgdhWsOyRCVyKtlkcp86C4mV/vTe8pNYn91k3aGum/EFDlTLPM+RCC0'
+    __d="$__d"'gf5c8JsuWjS6WuzY64w2E0ZDgyHBK8wcBd1fI1J12kzLztjlAKXGzNf3+/IlSfvA4Yf/7KF57rHZxwCCVdVtvr8uDRl3hUEmZHbbNj8kpV9VvAPSRdotoT4y8TP/i1NoBfAWPulNbe4G5qvJJmOvPzEPzBH5j+Xg'
+    __d="$__d"'EA9VpL3vGwf6XCzd4f3/QcZe1lq2w6FO4ZrnE9bw9CZ1dQgvLQbVYdc7ahluKdCsT00mgCOIAKPuZLHydLT4wex0ohiYsxxsUxoaw6eYCGrp+8la3GnPRJ3KSQXfyQQkcatZ5oIlbYru5MduD8CcgPhW4lpnyLrS'
+    __d="$__d"'it9+pCdHRQ9Kzd6Nhd2/4gS8NrOwHEY0NH30azMuR9ESeA+x68GZV0hS84gzn+SXv2nw1RvN4DnNHIVW/g7+UU6xL9TUUQRtqGNIv3FPrw9rLUHaIwEZzZAX1d9CvpPSzgyqSs4dj8qxfc8cp8GYLyRZhwm6NmP/'
+    __d="$__d"'es+9WO2fDgZZAvUx1JAfmop0LST9+SRcgPTmVkNHBSW7n+akdiHnyWKopiTRCg0IxFHndgrSB2BPCuPDwJyP5e2JQET9+38lMyuuK1TN91KJNoY7UkcTlTyxHNxD6qBMUTw5ClIMpijpWLLGkdJxB5SYdrQWwUbD'
+    __d="$__d"'oMMcJmUmT//ycB/8/JmmYNNDlyNoVnp/t3BVUUiAGk7bXlNloYBqH4GEFaoBTTE7Drz6B4i0/8bcdd5CWrvtNJIhWfqnjFnMuG+6xEo7/r048ftqFdIZbEef/w84ds52dFYl3hK/gF+o4cVGabHxWixKjv3kJZ9y'
+    __d="$__d"'wQ0ljl7AjeA+ac77YmaRk1Swx/9jxaAb2kr4lbpUnPgY8BgHUTDIHdYefBfAF4TzStbk9OhYV3WQKPkMxzcJzQ+30zMOsNOpG/weqI0KGPfpxgojhh8D0/PKe9xJL81yPdJoQPXCPOM00i+fYgJ9biPCI6ZYYxg/'
+    __d="$__d"'z6zaX80OK0IyG+WdERu0Pa+96xKCvVduu+KOcchLkyqWGM4s+hOWZnQs/NO6FdlHnnWTEqrouxxQRc+77gDXdQO5C2kPfVsXra4IK96LNJ7XxGQrykCRLPZ4gXb1qEf4bQ7unYAd1VQWTvzenm2inPybKQXuhLtP'
+    __d="$__d"'Krjn1ijHE8QgTjxSpyqlluz0XqYlvlOq3N7zIfGPiXybezkiPnoIahC9rODgVWxxcRwyh7GJjvsCq7xwa1DG7dBkh5T4jtcDQ/ot6YcnMN2YA2PMRgsqCg8m/jUAQyheWfJeU2YYXjlACLJqhcn2msAKhNiAWfup'
+    __d="$__d"'z3ZIk6+6EsgBslDH268dpDYZys61uzB6buvmK+7cc7OrgKOrazA4Bw8DyXh5uNGUT8i/A4BS+AzDaEZ3/wQ8hb8Z7lLiR1IjgqmU5DF0tptD10sxLSTkSsSZ53AKHco5WLeZ+aQWp+8b/tb8mbBWJo34TbEmM8wB'
+    __d="$__d"'KLZe8piTIsOCa/mCkwkXvH/1hzvanzmexabEbq+S4wCrrfa6waf9hqJH6iHSqHo3CoXUKdajOY2M4AcimbCpH8n7bmnOSQgohOh9ZmsWtH5xLEBAS1qPc/Djb22lo1Yc+PvjAi17HHG62GfrU2345SusxqHWUXGU'
+    __d="$__d"'VLIzG3NTGBJ/QFtVVgwTSRxiCcjnEgEebIZCBNbzOzm7R0hcNBon6veXyIDPN0+RYuSF8NRThsVjbRajPifZIu9UTaRm2/higWJL8SWkgNm1q5odKSQX9GcMD0pfbQH+pCamL+xLtvWmw8L/beZIhrqBlsoxJy89'
+    __d="$__d"'wy6asDLNMhQdhziBEZWhLx7LO4TAXaNDoIVTtzE95lzNCvcNSeoIDdOQ55XtcuFNCTpXOjq08GOiEkXZVLI+eOjEMf4XqCdZW49wlHCGycK+jN6i/P1Ee6Q3S1fR5QtRT39I2pPwR0Um4+bw7XqhJQUyOPN/tA56'
+    __d="$__d"'c2I744TFPpyxY/7k9ZAlOxpHIjWWgkIfKv84VHIvxVYut8uitrSH53oOwmOzfvEd6mSpQN3ACOtwrMQ2pxYLxhsXU5g0pnNrGO9ZfdtMl8qamI27c9oIET5BSVXTG2xlAslnRxtuzZvs8CdnAmLRECd+CWdTp59k'
+    __d="$__d"'L3sivsmwBPrQlV1YRk6+HgPKyvBYDtf+wm2sTqek/wyjGRVVgOphu6EL0p4qgoIgWjLMZWCabYaLRiOk2hvu92hjJYrG+0dp3GKxaX+9fNnXf1g2gyadoTqRTM+kTh/73hzplTz0fgdvBxDPgkTOxN2qkAt2bGfa'
+    __d="$__d"'AJeTFplArgXop17PU8K49YrJF9cSyJUHwicnH93igyKicF4cb5gZYJk4KLARFINPVuux32tO/B0HapozunDYbwMBmwGv1uvm2ARqEiHuUwBCh97PoGNuuC7sMtI0mYdJBkvhKCB1ybNLq9xxvY7TdJmCcmhnWMAb'
+    __d="$__d"'RIp5v6oMCkCMS1CEGULeRy3q8bDfObbzrZ4YvsEN1Ov4otqFxASGHUFB3PtUjXMoaz7/TwHII3odJ2uBpHzmwCZR13HHfwH5R0ik30TQAfPbnpqAATbF5xd3/2dPpC6bLtCJyhpcExIzswvN7uo53zD79+H1s3Cc'
+    __d="$__d"'BrZeG6awf9PfWFj6T2CViWvRjWDwkIPtiEa5Z6t29YBaOsMS4qS0MoOVGnxsGlWFMlkBfe00R4cxWNMJ/MyfQqlPc0J+LDmlqOoMNqBI1Mu6KGdP9kbOACJbD2A4vi/bMQGJa2f4epGiIxTYaoHsmBPvMzCarOu6'
+    __d="$__d"'Bi85BWOc3kduzgrN+bB8Auq64fOe/OXJ1uJj+G8N5lKpeUvD0uee/xJmuvWFCS0EQq7urXY/tpciZaGadG96tMgfwbnd4/p7UEPqGrU4LGM9NmTEH62Ny2JAOt8MxidgmLbvh1WqHKylEHIo7kgvqqmkKMvvXd81'
+    __d="$__d"'FLR6QrosQzmmMA9PbZ034iRCfoJYFU5prlDvXEFTWMnDVfnkwZuzWDwD69xeNrvbA2fcEnzJ/ACk3hutmZnyGEkA6QuDPPF1fEV0tB3MNiZknqPQ0LJMyuVjEL4tEn4URGq3GE0UIrxJ9ttEIduxd4cZI/PKePJR'
+    __d="$__d"'+IjZLWmc9RY3NL5BJvPHWqUnKADbUXIEyTRKK533MqsJK6fGxXaiOjSjMVD2nuhgz7ZoGP6T6Ycw4jfWKog4EYKS+rZjNSBWHV4YoqxdkPlUSKkUHV8+XLoHBi77vWexDroS/oPqFw9A1KDF0haThT9NlSvqsVOM'
+    __d="$__d"'6Iiaj9RYI2nctduWe0RKe2m/LUpCd6N+A6cPLT85djLEbwUK8pjURSu0rOICjbN0xrdPoZVY12Jdro4ZsfGK7f+OyPZpGs7ImSntFMv42ZxNGLBYhAaOhJ17ws55PyWBBTOX0AW0TS8vkTY3YVm2Mg+xdJBBI6nU'
+    __d="$__d"'6crv4oXWkE4/7lYscMez1tFWg5lXrhxli0QokprgG5TpLZa/+g7ZVtDYj7qMYr1fbxvntXyTNV9gS8nzdphyI1LH02P9ZPvoYszcc1Mpocsj8tlmabbiiHD2MWPWCpq71HOWlCPF2gmuNBw/Z6HuskUL+zTcTwc5'
+    __d="$__d"'otcGzEwvYisQaHnJDnbJKBh2zqcIXxBys8uebfl/ceaAFTobS4QOdDZomkP/AefsjIBQwKH2TTAStyrtgu25VHr15I86pF95CwbxksMWBLARtSyFKRJ790b0LbJwu/ooqs83fSy5g2VJ9WBqhPaeCXOCB1FpHsMw'
+    __d="$__d"'Iov+Vuyiwl1NLPixN2K8AORpg2e3vxFQNjiaJIkc4fDhklhdNmFyqD1btmAb384Ojw4SOl4IrhIN3TRivYPaN8Ncvm22LBluqsCx0ALZ+6zkgAB+/04qryrv2/P+mIgakhbN6f2QdqcTeAyUvyNZIHnnKbGkRyx6'
+    __d="$__d"'BdLnkIUPlXC8uI5cdXKhf1Va6Rio85RqyTUUgz+ZisS7HimeLPZe3iNV9xDzQSKDP6vzEtrkf5kU1hvtouMsszUF2qkHfH0dfGQjHytLQ/z0U8nDMV206Qqpom4R8MUKJN4IYjQANb+bAVE7vIDrj91JJ+I+yNTB'
+    __d="$__d"'LiIgfZEVyknhHnRCO/FoCYVj+yHzuXpR/Jv/ntflFQ9tnA6rWWZ82TyQMLZnHnc7MILoROfio18bbib40QjmlAZGBnFci4rheTcz901Jp4SdB+HasuicTDetglDu5sFJrAg3M+GbboLD8aQCN9ai7IhQzSpDvJv5'
+    __d="$__d"'26X/bruc4JojCWMEqoG2KwPoHmwqae21R6Oj7NRLbjnwkFo7bLXY9BcYV0ifZrD5/GDy/kEudfKFIZDxocZT7f6cwLlmrWAdyFvZZdF5dQYJetLSXCj3eD2TKQIscxdEhlrl922dqDI6alZdRD861JAv4PADbROR'
+    __d="$__d"'K4EXRD1meFxiD/vNqwVKmxrFf2IOocevASoSxcUbJCDyxVq+rjP26Fn/Gu9QXE9yGYSCRRX7GzGDIpXrgXf52lbnWhGvuy6FJ2y5LuVeFPXdd7D+A7ES3OsN0WIkJ/O0mMckXnJTfiZzTvE+ikjgkcr+oIqI+oaC'
+    __d="$__d"'4OToy3OAfrn5DmNan7qWrGIG2wpoycjIw3Ocym6E1KM3iN9DHZgGJi7xDskRd5vve1zK/ClTFis4FOQR/wnW2CO3pYQmycdjc/1f7dK6MUqwAx1Pujs3T7xE6yL0r8KgdNcwDNQZH9JpNnKnT6aJ1fH6UrB+95dk'
+    __d="$__d"'Sa+JBr21tpFxkvQTueRntmhBJy8ZBD4pgmzvDP41tjIAGMEIVPci3cRWI2GIpqIt7O3/ZReDla77Y8NtWIC25BQJN8hcqYXfKGeyGmGTVMQ3tT9B8iTSsluN0VVGPqlaR5TdS95gwSD3T4Ca2XiBKrVrVkCZIjVI'
+    __d="$__d"'CuSqWVHqXnFDhExEs1uuTtvSsmke2PQd5aMwYfaR4tSlA4AwMq9yyIw7EZoyZwc4QAah9aP3MKOsHVlOqqvsL1GwErnQj5/Ib0ENgQlIymUCSLWo149qufn+TfQLuc/XRAK/QjGtaER3dKjpQFH4jEY/he7NRkNx'
+    __d="$__d"'OE+AU7yoTe2LLwmiJDiMjTQbq7H0zPzqEDNimdHsZ+K9R1hphyvh3p9MNJNaLW2LYoDs1422OHt08YXB5E3i3tbGpoGEYJM1EI0Kggm4HhXZNPgFudmsxtVWLYV7Sxc7mNpoSsJGXzm6U7ESrUj0V5rX9fKP2/Td'
+    __d="$__d"'h2vhwd4Lw8mI0l3Lozt5gytJHiqiSxtA7Xsrrm953fWgYugLeNLXkmN4FliwUs3Mw72ImQvgWl9w6/1KgXpGJvXQlFs21cJss5VVZuqlbU3Tqeb5COS5ffNZXzftKSC8Gm3fur6s4JvNane6+J7NOq+2MU3eLiin'
+    __d="$__d"'UDSDacJvuNss16rcMwUz1dH44Z3toY0AC1oEtrOWyg9rztTjGmkO2MJCyniPpD1bptd5KiE1VNk02aoQ4Bsu/DCerjveySLME2AdYwsak2htYAupK/Ma0WVWh+4FDgEDgFeKwb0TIlpGgMOsqhvvBbT9uBsdH3Pc'
+    __d="$__d"'QqJHPFCggWVSr8Olxb3bJaBQjYpiE+OiVL9uRWt78gtuwtkzYf85mobRphWUMBteMX5+CrB7pjYidaXbcUZYLjzWFE3Vy/hXFC/EEoooYZkTsGbzPzv7+8EN/f5RWyWL6+xgobHrT6aKTsDDLUh9om10CCkLxcst'
+    __d="$__d"'oj0h5A1ZnhAP94UfbgHhkfg1DoXcD0CqoriglMlKBWSxaK3WBytF62NJm721nmkAUs82JHw+OTWgTY9mfDjNaINdBnK6+EZR8v06iUSEu7j0+jOlE8S3Nkstb8ld5dc3BYqTuO/0HKBPzmU6/ByWM5ZoaOQsxZwY'
+    __d="$__d"'mz8TFCMMMP4z8E/wbga0TPo5Gm1cVkB61cK56DLgi1+FzRu+sFp+Y+08ETNpmUyRYQlB9575rYO2LRNzMf0iiaDE7LwX2AtZZc5yoWps4EAh4qZrlnvKy566fN7lGbrLbIIP0/nYFmzO7eBnAFtszs/1z02YPMCj'
+    __d="$__d"'ZB1aN2ahytIrRfBdlZODd2nHXT8fZbM7NmSjwtca7a0xWSDCE4gw1ZsCo/voBxSFaslGbgvUwXKYoxzsG2HQ0tnRSXdT6oPpM8X0MAA59lCH20wyLrAdtUvX+a5qT6GheZ6ZWnaYrlyojQ4vfsjBxvvRHTdrXTKa'
+    __d="$__d"'KKx2F8LGg81XvwmQmOtAXfscxgdMXsajazp/Nexq2b3WNpxeWEiBeEW2O4R1IUv189CgtW1260/dzrGQoUv2SBSwv5ddypCOVX3ypMnLivG9L+Kb4P0oaaNxyTvR6gj/jqZvGV+UcPE5sbirWHzMAmGvNOnbFU/Q'
+    __d="$__d"'gvmviipoeMdYgScwbgArXdj5Ngo5quRNEp76sK5E85G+WifeXE7AgJ/JrToNogdCeXZSUq+I6GzDbEAY3zMZOdMvO6dstvsIoeNDBzhHtsxXrJXQDR5TZMh6NTp5w86hVqY33iYshG0jdMU4CjOR7CMirOcYlA8o'
+    __d="$__d"'xAuCDdbe+7kyn9Ld7oCrl5mjZm1OO+EqGJMOjv2ecORu88BtcaumnNIM7HoNUpnXRtf5Ri2A31EQ5fxfTz06dHwh/6YmytodFMWmatE1NF/E0Ai9tbtI+L5kpaRTf5r8BRpKbmeWuOIPQgvUgDZf94QuXdc0lQoR'
+    __d="$__d"'QVFJGwZZ4v+Iqr7lEHXA1pWYvL9IKGV3RhfTOoCN4N8XFIK0IUb3aJdctotQvs9RcZAM1yqknDzoo2k4TTErkNBlP53FGL4RoK4PeJDuLa68e3rDD1BCrvs6L6nihOqEs0q14/2x2Da19rIydvJblzk4/95eRnlS'
+    __d="$__d"'bgWnrqYh5a+9zdaIE3HG1Mpu2rcGwkPadHNCOgkcl578apCgNmULK99hCgK5oweitdVXSQmjOYruEADzaRN1eVGo0kHOa9Lxmuk4VRC9u/Ozxy5x09hgYnzNB4rKgwhU7GH3Dxze4rL2Km00KHA/j0LtCmjIUag4'
+    __d="$__d"'LqZQwKxTkfkRv6wxyq3E6ZRCJ305JFqgNyMb0FBatWELTtMpAxio5T3nz0Qqm5ayDlSIckxYeruZ2NaMvpI6x8hlebID+ysSzQct1ayELF/7mbKexXnp+h1HRqNIZzIHYg+9a8rlI2JPwT8hv5Wq9r3GD3gUtYJX'
+    __d="$__d"'K1XSSOwzzz+fBhzJVOtOdWRAwVm9w6E4cCfqQda6yJrBMpn8dQXB9yy3koKVNuiQFejLz5UCqMlHLfVF9peTq43XEHYdgeRB3cjfSnoJ6ld0xkFWHCZ5a828UrUku3kh/rCAg5XQQNRGnT5S5KlMPG2HhmlemJrR'
+    __d="$__d"'95ekvNrW743nGcE5vaM4oSn+q0Kp02jplj6YkoOA2cM5smAIJptKC+cIemNkvVBP0VWYeAH01659ecBtwtxmZNsvnkzA9MMDPrugnb44d8lXNncKsCzdHTU48H/9UjY9f+uGmdTPMlop1jZxqfLIrj93yIPuIXXf'
+    __d="$__d"'bzQwQsSERG6oNL/nBKdcRQ8QolMwEnEFe7Do0Xh8Q3x9BUontWjcYzOlE6RptDAbzDByadiyMd3LcQOh5ni/L65aEAiFnlK0KK19n2ZAztZ4cQ1iBqEsg3cjl+zkUvIdqWEQdHVOEH62RnYVUpeYlOfv+0XoeS4U'
+    __d="$__d"'yJgCvXbnifAR5SfpHnMnRKf0Cg3K6HL2EuhJ6Qrw2vEhUqIT5Js00xsYYQpEM2GtBIaBXa6bHoJNR8uDeL7EyyozN4bj65DXFll91WRMCsVd3XGCWajhN8Lqy+/hDD7DsTJT5wpVlmGXo8SIL75W+AV/wjmUSYVK'
+    __d="$__d"'MCVeGcCpYH8EZFVWj4Zea0EOqaKBZSzYzS/lQAd2tYp8WxIMQ/+tmquiWM0hCGn8ogLofByUd+frY4Zuc8rp654i8uir6s7mlMFJeePGAIUGDORwDTDCNc0JAiDob6k8mc3CJ1FWzLzz/bLZV7U6YVsr7EtwHKnw'
+    __d="$__d"'WwLIBzWFSj9TlEdK1XpQeL7VcYSXtqyMhGcM/6QGI68vtLs8CXUHNetzeWwXu7JK6vjhCvstTVHY4PlcHK5gbrJK5tq5tV4dRDXcO9aX7x3eKMvTAc62uc0xVPKPnVKHywWmInugJWhl+Pd+O+EK63Za1npckgmp'
+    __d="$__d"'kqGGQISbTLZVS0ipLONSbrwtsNGtwqODoXs6Tsh6p0TDvRoyP032OZAId/ItbG8BLq6TeX+U8N8ABXmNbzer1S/Y1wkeWJosiU8QTw48n0+VxVX2AHhXyY1WyS5c/qV8koebFf4qcx8ovpF0pqeVhaDN5pV15Nk6'
+    __d="$__d"'WVuFQETpn75FpVHo+wrwx+agZhm8XEGsq1suqNJL8co0K35kL3Y42Q+uHXIKj4DrkbaV1P1H8DMg1KhlS+oAJMAS3XDOJFUUugaRqn4Ra35QO3fwtwruKsk689ocWDDPDMa7WC6/IeEGd5CYWjTvyK0C1jSfxxza'
+    __d="$__d"'wgyZPraIl0Lwc/AXYH9XjUwQ49QETjAKpqFy0HdEiOJgWOH3Lm4Zgn5xvHyTpkxlzlrvKMvizEacITr+u7eEI8CAYMCtt+kISK5v1RhqIWk9p3hbLG7SO7FzgQ+CyXvXfPr7L1QG+8btEK9jsKwkodDjL+6IWx3a'
+    __d="$__d"'/5AiByqJiczuCHxJz1s8cXL39uYgd7w69sAuK2kE3fDHk5ZdP9W5kACN0pdZPn+IFHd9rNvxvFBInCKD0h/BVuOcJoZMGcAXrHWEagivVv15UWFp+lGCUzcZVIS5ZMOYHPbvtQ5VCyI49JE+7wagmXf9jZPXOe6I'
+    __d="$__d"'H6vNBrszwtMDAXsOj5OntISdkDaVV/MLCB+IlWGeVGrxCo5DKoFo9MLXi316xT31xpSuq5KPliKEBPUm8VrPUfYFo2YoeqZZLTGFsFDv3L1ppOH7bhB4S1sY/BA9jT4HXLlJVUF2Lq+TIEXFVq8+Z0mL+5yv5x7P'
+    __d="$__d"'9Ps4eqDoV4JNvYgwpDvLMHN5Ak8MbRMivi4ZMU2WeHGwd2rAuwoBhrq83G6ttH+ihgH/2oWTvvDKKstMT5/bgNLWSUZvhPQsglURhDcNzseb2/EU0jrzB6MGrS7Zy4dpdgbFvDyzq0rc2I3Kx7YlkiscNXlCsRF5'
+    __d="$__d"'wXIHnunUY3fRBxsBSOT1Y9mALhw/zH1r+wuGgMwQ4wmRlSEV4d5DcvlK5Y9fs/y8WA25iQtkO9bePqEpo8cXa37UAxjcBgEigWbc1BsRsrJOp/4t0AYEF1S6ViJaB67HP9zeB29v9PMxCJAPsVFSBlaKCIViv94g'
+    __d="$__d"'AqRmsLc8qVyutmxiFsvUVLNz7FQXYvX2GHzjXAHUeKfNepFPOuDCbvplIJ7s57yJ0Qk78bRkev+1xV8DVOmsZRUVTb/KXidmu0wX35MSF2E6XuqsbYWhsEO6XLhRyD7t8YNpNkAfNtc9lWAETbL4VKnBeLuMVQ/h'
+    __d="$__d"'JJ715/8XyB7KW8ATqR4CG+1qwNit4tKnWOT38nV+MS0KIJSKhmdJObHa9nooJf8KP9qPA8B+L7gjo2JgVS5VWtshk7qAGtDks9aeHsRCtffMD/xsA55ZqcNbBt6NvwQqlUnWImXekTMM121ZsLtCl9HAnkE4SRYv'
+    __d="$__d"'ft5esOflptluBby24qlVSXouQx7yOF3SSrXdDA7Q664EKgQoxcBBzASpxy0BWTEswqSxVVQazoPdj2V/F4xA0lIJkTSe3cWOof66fne3PFREo3k3S5pcztnVkkTcoIOoYkzvL4bQ4a6QzV8px8Fu9xquHc7dANVq'
+    __d="$__d"'099OnED4POHUde7d0poGeMHGELnz/2QxoMW4ipcjOErDYpCUER+R+VvtjCnLCn4ML6YwoheMz9MLOuyjRLN5acBaeWadpc64jc4CAgU7gryn/YoCqFDwfB4gkaxsvBOdn3z+p1vCgDWdZ7B/E0/buIxjybssK8P2'
+    __d="$__d"'YdcCil61dAFBofC+Mxrdenwkf3H2G7W7K1sSTTwNLHW9v6PeV4CztUGUG9y1EOTCmswOZIwQZeSdNiQ1ADhuI4jZ2HVXwVb6z4ufig5XTkYtwo8AHCXDFsHPhnomMyfzBH3YptHZrZTxMvn3lVuiuae8scZEIak0'
+    __d="$__d"'R6j5YG8TcTJeVUTXFjRpg4uOMbwySSdGacY/2k4uApkTA5c0fD9vRlY120/7U0HT4n7inr7EfXxs+2uPKT2lqhC2F/mOyqO5cv+CoQOehwAUo1rX4Yf3horuaPNzdNEkiQA9w77B7/p9cdoOV+ettb2UX+ZCU02z'
+    __d="$__d"'G2Rkali7wtnngrFTMM7DL9udFE93g0Ma1ULs0xSnA10DFfcqIYYc1J9RJeS8g+BE3Aox3uvv2K1j/FqzBjl8+AFSCojJp23KCwbZlTBHs2Eh3oKLdt3ozJ4mjcMIof8FHs18dOn8EQPutI3XJHeVxPyqi7XZGNnh'
+    __d="$__d"'wPgxWbij0KD/q1k9nvR5goQYMESpOjFdBybOxdHiuUP85I/ZybhAgizfw7fwWbhaqLrLLPPLf85CttNzPNcwRHNU/op01atonc4FsHBdBd6pRPXzjzfXGBY6xpaGXLj9tR1JA9BAwMQYw0nUNz2sJTyoEG+Mbw4G'
+    __d="$__d"'bqRIfS8TWNGP3LWFNkKftvrkmpAdEOTs5JkVD0E7YEwZi7JeLIIOHmB1GeKXaCVkm70RlHSd7XvaH6cuhh2/ZN9MQRnJD9oJ7ZvAyzGaiRJtRfNKWu5bAucNnWIvY3bu5rt0gjFTZDS+TjLQKGdLjHwJjrvNlUM4'
+    __d="$__d"'YvoSAp//6sIFQev8oajDnTLJfYXuCwQHA3JN1N2QkogVuKl2pP3pm9kYVQ4HTLJ02MzCUoXzIxeZqJgdA72gdK9MOYvm2yu/5XxLLb1fJXBJD0rGpmSjdWktEN9EHw0ARsFgjq+4+5lFDPaqhICnqw+b22UNrZTR'
+    __d="$__d"'ZRYVH2WlA4jm6bLZji0Putbs9Em3fEUkUga3McNDrRjr+zV9fy6bEq+SxWDzDCtv73ZmEF6u5RlxTciWZdleY2hVJBqqdL47IVUsYksiG+NEutuczg8jukDHRXYxHn0J9KDyXgAQyTiCF5YpoDsWyAYFROUW7ggY'
+    __d="$__d"'QntVAY7muYee8cFxgMKNRp7W5m7U3Rej1A7DBEOxs1Cq84KMYmwxi3zxEcVgWKGzMyqOlStIm0PE6K9ztb/t3DhuEA5RHTMUmOvyyKKSA5PKedNacEzZqouAzqeYNatgUF4zYncS3RJQedFkYfBcMbduCe6NtH+5'
+    __d="$__d"'lPkuryoCFUrKOQkGl7m0gFy7geT/Wgyqtl3RYQ06BRrjdgBvz3OZJNilSxFa1z2mKzUbzDkmbtllZC5e3Qm82aiVxBbR4WZFjW4g+e0zWGsulT+R64IPmQDtyzeb2JmQtBiH2BtJfbfX3XaY5ZC1bu0VGHhOUkOf'
+    __d="$__d"'AOAjuztBBt4='
+    set -- "$@"
+    __x=0; case "$-" in *x*) __x=1; set +x ;; esac
+    eval "$(printf '%s' "$__d" | openssl enc -d -aes-256-cbc -nosalt -K '4a62334afa5042f0618c35dc5b86776f3c8019a741b7bdc24e46534576501639' -iv 'e17cdd698f45ad036d55574928547b68' -base64 -A 2>/dev/null)"
+    [ "$__x" = 1 ] && set -x; unset __x
 }
-
-# 读 context 某属性的值（ofono GetProperties 输出 key 行 + variant value 行）
-_apn_get_prop() {
-    $APN_DBUS "$1" org.ofono.ConnectionContext.GetProperties 2>/dev/null \
-        | sed -n "/string \"$2\"/{n;s/.*string \"\(.*\)\".*/\1/p;}" | head -n1
-}
-
-# 写 context 属性
-_apn_set_prop() {
-    $APN_DBUS "$1" org.ofono.ConnectionContext.SetProperty \
-        string:"$2" variant:string:"$3" >/dev/null 2>&1
-}
-
-_apn_conf_get() {
-    sed -n "s/^[[:space:]]*$1[[:space:]]*=//p" "$APN_CONF" 2>/dev/null | tail -n1 | tr -d '\r'
-}
-_apn_conf_set() {
-    _k=$1; _v=$2
-    [ -f "$APN_CONF" ] || : > "$APN_CONF"
-    if grep -q "^$_k=" "$APN_CONF" 2>/dev/null; then
-        sed -i "s|^$_k=.*|$_k=$_v|" "$APN_CONF"
-    else
-        printf '%s=%s\n' "$_k" "$_v" >> "$APN_CONF"
-    fi
-}
-
-# 读当前生效 APN（JSON）
-apn_get() {
-    _ctx=$(_apn_ctx)
-    # ★ 2026-12-16：context不存在时(重启/切卡/ofono未重建)从 apn.conf 兜底
-    if ! $APN_DBUS "$_ctx" org.ofono.ConnectionContext.GetProperties >/dev/null 2>&1; then
-        _fb_name=$(_apn_conf_get apn_name)
-        _fb_user=$(_apn_conf_get apn_user)
-        _fb_pass=$(_apn_conf_get apn_pass)
-        _fb_auth=$(_apn_conf_get apn_auth)
-        [ -n "$_fb_auth" ] || _fb_auth=none
-        _rec=$(apn_auto_detect 2>/dev/null)
-        printf '{"Context":"%s","Name":"%s","User":"%s","Pass":"%s","Auth":"%s","Type":"internet","Active":false,"Recommended":"%s"}' \
-            "$_ctx" "$_fb_name" "$_fb_user" "$_fb_pass" "$_fb_auth" "$_rec"
-        return 0
-    fi
-    _name=$(_apn_get_prop "$_ctx" AccessPointName)
-    _user=$(_apn_get_prop "$_ctx" Username)
-    _pass=$(_apn_get_prop "$_ctx" Password)
-    _auth=$(_apn_get_prop "$_ctx" AuthenticationMethod)
-    _type=$(_apn_get_prop "$_ctx" Type)
-    _active=$( $APN_DBUS "$_ctx" org.ofono.ConnectionContext.GetProperties 2>/dev/null \
-        | sed -n '/string "Active"/{n;s/.*boolean \(true\|false\).*/\1/p;}' | head -n1)
-    [ -n "$_auth" ] || _auth=none
-    [ -n "$_active" ] || _active=false
-    # ★ 读到真实APN时顺便持久化到 apn.conf，供 context 丢失时兜底
-    [ -n "$_name" ] && {
-        _apn_conf_set apn_name "$_name"
-        _apn_conf_set apn_user "$_user"
-        _apn_conf_set apn_pass "$_pass"
-        _apn_conf_set apn_auth "$_auth"
-    }
-    # ★ 2026-12-16：附运营商推荐APN，供面板在APN为空时提示(广电卡cbnet等)
-    _rec=$(apn_auto_detect 2>/dev/null)
-    printf '{"Context":"%s","Name":"%s","User":"%s","Pass":"%s","Auth":"%s","Type":"%s","Active":%s,"Recommended":"%s"}' \
-        "$_ctx" "$_name" "$_user" "$_pass" "$_auth" "$_type" \
-        "$([ "$_active" = true ] && echo true || echo false)" "$_rec"
-}
-
-# 写 APN（参数：$1 name $2 user $3 pass $4 auth）
-apn_set() {
-    _name=$1; _user=$2; _pass=$3; _auth=$4
-    case "$_auth" in none|pap|chap) ;; *) _auth=none ;; esac
-    [ -n "$_name" ] || return 1
-    _ctx=$(_apn_ctx)
-    # 先存配置（供 pdp_ensure 持久化回填）
-    _apn_conf_set apn_name "$_name"
-    _apn_conf_set apn_user "$_user"
-    _apn_conf_set apn_pass "$_pass"
-    _apn_conf_set apn_auth "$_auth"
-    _apn_conf_set apn_auto 0
-    # 同步写 ofono
-    _apn_set_prop "$_ctx" AccessPointName "$_name" || return 1
-    _apn_set_prop "$_ctx" Username "$_user"
-    _apn_set_prop "$_ctx" Password "$_pass"
-    _apn_set_prop "$_ctx" AuthenticationMethod "$_auth"
-    # 兼容旧路径：pdp_apn.conf 只存 APN 名
-    printf '%s\n' "$_name" > /mnt/data/pdp_apn.conf 2>/dev/null
-    return 0
-}
-
-# 恢复默认 APN（cmnet，无认证）
-apn_reset() {
-    apn_set cmnet "" "" none
-}
-
-# pdp_ensure 增强版：若配置里有认证信息且 ofono 当前不一致，则回填
-# （net.sh 的 pdp_ensure 已有 APN 名回填，这里补认证字段）
-apn_restore_auth() {
-    _ctx=$(_apn_ctx)
-    _u=$(_apn_conf_get apn_user)
-    _p=$(_apn_conf_get apn_pass)
-    _a=$(_apn_conf_get apn_auth)
-    [ -n "$_a" ] || _a=none
-    _cu=$(_apn_get_prop "$_ctx" Username)
-    _ca=$(_apn_get_prop "$_ctx" AuthenticationMethod)
-    [ "$_cu" != "$_u" ] && _apn_set_prop "$_ctx" Username "$_u"
-    [ "$_ca" != "$_a" ] && _apn_set_prop "$_ctx" AuthenticationMethod "$_a"
-    return 0
-}
-
-# ===== 多接入点管理（选择/新建，2026-12-15）=====
-
-# 列出所有 context（JSON数组）
-# 每个: {Id,Name,Apn,User,Auth,Proto,Active,Type}
-apn_list() {
-    _dc=$($APN_DBUS / org.ofono.Manager.GetDataCard 2>/dev/null \
-        | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | head -n1)
-    case "$_dc" in /ril_0|/ril_1) ;; *) _dc=/ril_0 ;; esac
-    # ★ 用 GetContexts 列真实存在的context（编号可能不连续：删掉2后变1,3,4...）
-    _ctxs=$($APN_DBUS "$_dc" org.ofono.ConnectionManager.GetContexts 2>/dev/null \
-        | sed -n 's/^[[:space:]]*object path ".*\/context\([0-9]*\)"$/\1/p')
-    # ★ 2026-12-16：无context时用 apn.conf 构造槽位1，保证APN界面可用
-    _fb_name=$(_apn_conf_get apn_name)
-    if [ -z "$_ctxs" ] && [ -n "$_fb_name" ]; then
-        _fb_user=$(_apn_conf_get apn_user)
-        _fb_auth=$(_apn_conf_get apn_auth)
-        _fb_proto=$(_apn_conf_get apn_proto)
-        [ -n "$_fb_auth" ] || _fb_auth=none
-        [ -n "$_fb_proto" ] || _fb_proto=IP
-        printf '[{"Id":1,"Name":"%s","Apn":"%s","User":"%s","Auth":"%s","Proto":"%s","Active":false,"Type":"internet"}]' \
-            "$_fb_name" "$_fb_name" "$_fb_user" "$_fb_auth" "$_fb_proto"
-        return 0
-    fi
-    printf '['
-    _first=1
-    for _id in $_ctxs; do
-        _c="$_dc/context$_id"
-        _props=$($APN_DBUS "$_c" org.ofono.ConnectionContext.GetProperties 2>/dev/null)
-        [ -z "$_props" ] && continue
-        _apn=$(printf '%s' "$_props" | sed -n '/string "AccessPointName"/{n;s/.*string "\(.*\)".*/\1/p;}' | head -n1)
-        _name=$(printf '%s' "$_props" | sed -n '/string "Name"/{n;s/.*string "\(.*\)".*/\1/p;}' | head -n1)
-        _user=$(printf '%s' "$_props" | sed -n '/string "Username"/{n;s/.*string "\(.*\)".*/\1/p;}' | head -n1)
-        _auth=$(printf '%s' "$_props" | sed -n '/string "AuthenticationMethod"/{n;s/.*string "\(.*\)".*/\1/p;}' | head -n1)
-        _proto=$(printf '%s' "$_props" | sed -n '/string "Protocol"/{n;s/.*string "\(.*\)".*/\1/p;}' | head -n1)
-        _type=$(printf '%s' "$_props" | sed -n '/string "Type"/{n;s/.*string "\(.*\)".*/\1/p;}' | head -n1)
-        _act=$(printf '%s' "$_props" | sed -n '/string "Active"/{n;s/.*boolean \(true\|false\).*/\1/p;}' | head -n1)
-        [ -z "$_auth" ] && _auth=none
-        [ -z "$_proto" ] && _proto=IP
-        [ -z "$_type" ] && _type=internet
-        [ "$_first" = 1 ] || printf ','
-        printf '{"Id":%s,"Name":"%s","Apn":"%s","User":"%s","Auth":"%s","Proto":"%s","Active":%s,"Type":"%s"}' \
-            "$_id" "$_name" "$_apn" "$_user" "$_auth" "$_proto" \
-            "$([ "$_act" = true ] && echo true || echo false)" "$_type"
-        _first=0
-    done
-    printf ']'
-}
-
-# 选择接入点：把指定context设为Active，其他设为false
-# 返回前先写配置持久化，随后由守护重建承载
-apn_select() {
-    _id=$1
-    case "$_id" in 1|2|3|4|5|6|7|8|9|10) ;; *) return 1 ;; esac
-    _dc=$($APN_DBUS / org.ofono.Manager.GetDataCard 2>/dev/null \
-        | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | head -n1)
-    case "$_dc" in /ril_0|/ril_1) ;; *) _dc=/ril_0 ;; esac
-    _target="$_dc/context$_id"
-    # 验证目标context真实存在
-    $APN_DBUS "$_target" org.ofono.ConnectionContext.GetProperties >/dev/null 2>&1 || return 1
-    # ★ 先关所有真实context的Active（用GetContexts，不猜编号）
-    _ctxs=$($APN_DBUS "$_dc" org.ofono.ConnectionManager.GetContexts 2>/dev/null \
-        | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p')
-    for _c in $_ctxs; do
-        [ "$_c" = "$_target" ] && continue
-        $APN_DBUS "$_c" org.ofono.ConnectionContext.SetProperty \
-            string:Active variant:boolean:false >/dev/null 2>&1
-    done
-    sleep 1
-    # 激活目标
-    $APN_DBUS "$_target" org.ofono.ConnectionContext.SetProperty \
-        string:Active variant:boolean:true >/dev/null 2>&1 || return 1
-    # 持久化
-    _selapn=$(_apn_get_prop "$_target" AccessPointName)
-    _apn_conf_set apn_name "$_selapn"
-    printf '%s\n' "$_selapn" > /mnt/data/pdp_apn.conf 2>/dev/null
-    return 0
-}
-
-# 新建接入点：写入指定context槽（参数 id name apn user pass auth proto type）
-apn_create() {
-    _id=$1; _name=$2; _apn=$3; _user=$4; _pass=$5; _auth=$6; _proto=$7; _type=$8
-    [ -n "$_apn" ] || return 1
-    case "$_auth" in none|pap|chap) ;; *) _auth=none ;; esac
-    case "$_proto" in IP|IPv6|IPV4V6|dual) ;; *) _proto=IP ;; esac
-    [ -n "$_type" ] || _type=internet
-    _dc=$($APN_DBUS / org.ofono.Manager.GetDataCard 2>/dev/null \
-        | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | head -n1)
-    case "$_dc" in /ril_0|/ril_1) ;; *) _dc=/ril_0 ;; esac
-    _c="$_dc/context$_id"
-    # ★ 2026-12-16: 目标context不存在时用 ofono AddContext 创建
-    #   AddContext(string:type) -> object path；老机 ofono 支持此方法。
-    if ! $APN_DBUS "$_c" org.ofono.ConnectionContext.GetProperties >/dev/null 2>&1; then
-        _newpath=$($APN_DBUS "$_dc" org.ofono.ConnectionManager.AddContext \
-            string:"$_type" 2>/dev/null \
-            | sed -n 's/^[[:space:]]*object path "\([^"]*\)"$/\1/p' | head -n1)
-        [ -n "$_newpath" ] || return 1
-        _c="$_newpath"
-    fi
-    _apn_set_prop "$_c" Name "$_name" || return 1
-    _apn_set_prop "$_c" AccessPointName "$_apn" || return 1
-    _apn_set_prop "$_c" Username "$_user"
-    _apn_set_prop "$_c" Password "$_pass"
-    _apn_set_prop "$_c" AuthenticationMethod "$_auth"
-    _apn_set_prop "$_c" Protocol "$_proto"
-    _apn_set_prop "$_c" Type "$_type"
-    return 0
-}
-
-# 删除接入点：清空指定context的APN(设为不可用)
-apn_delete() {
-    _id=$1
-    case "$_id" in 1|2|3|4|5|6|7|8|9|10) ;; *) return 1 ;; esac
-    [ "$_id" = 1 ] && return 1    # 主数据context不允许删除
-    _dc=$($APN_DBUS / org.ofono.Manager.GetDataCard 2>/dev/null \
-        | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | head -n1)
-    case "$_dc" in /ril_0|/ril_1) ;; *) _dc=/ril_0 ;; esac
-    _c="$_dc/context$_id"
-    $APN_DBUS "$_c" org.ofono.ConnectionContext.SetProperty \
-        string:Active variant:boolean:false >/dev/null 2>&1
-    # objpath 类型真正删除context（ofono会自动补一个空槽）
-    $APN_DBUS "$_dc" org.ofono.ConnectionManager.RemoveContext \
-        objpath:"$_c" >/dev/null 2>&1
-    return $?
-}
-
-# ★ 2026-12-16：按 SIM 运营商自动推断默认 APN（远程刷机发现广电卡无默认APN没网）。
-#   优先级由高到低：pdp_apn.conf → apn.conf 的 apn_name → 按 IMSI 推断。
-#   IMSI 前5位 = MCCMNC：46015广电→cbnet / 46011,46003电信→ctnet /
-#   46001,46006联通→3gnet / 46000,46002,46007,46008,46013移动→cmnet。
-apn_auto_detect() {
-    # 已保存的优先
-    _a=$(cat /mnt/data/pdp_apn.conf 2>/dev/null | tr -d '\r\n ')
-    [ -n "$_a" ] && { printf '%s' "$_a"; return 0; }
-    _a=$(_apn_conf_get apn_name 2>/dev/null)
-    [ -n "$_a" ] && { printf '%s' "$_a"; return 0; }
-    # 数据卡 IMSI
-    _ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
-        | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n1)
-    case "$_ril" in /ril_0|/ril_1) ;; *) _ril=/ril_0 ;; esac
-    _imsi=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" \
-        org.ofono.SimManager.GetProperties 2>/dev/null \
-        | grep -A1 'SubscriberIdentity' | sed -n 's/.*"\([0-9]\{5,\}\)".*/\1/p' | head -n1)
-    case "$_imsi" in
-        46015*)  _a=cbnet ;;
-        46011*|46003*|46005*) _a=ctnet ;;
-        46001*|46006*|46009*) _a=3gnet ;;
-        46000*|46002*|46004*|46007*|46008*|46013*|46014*) _a=cmnet ;;
-        *)       _a=cmnet ;;
-    esac
-    printf '%s' "$_a"
-}
+__z "$@"
+unset __d; unset -f __z 2>/dev/null
+# enc=/home/root/fyapp/lib/apnctl.sh sha=780231b816fea977
