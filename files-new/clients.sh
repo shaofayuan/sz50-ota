@@ -1,392 +1,138 @@
 #!/bin/sh
-# clients.sh —— 接入客户端管理（阶段7）
-# 依赖: common.sh、hotspot.sh（AP 已由 mifi 自管 hostapd）
-#
-# 平台事实（2026-09-27 本机实测，勿凭经验改）：
-#   1. AP 由本程序的 hostapd 提供，站点列表走 hostapd 控制口：
-#        hostapd_cli -i wlan0 all_sta
-#      每个站点以一行 MAC 开头，随后是 key=value 明细（rx_bytes/tx_bytes/signal...）。
-#      （旧方案用 connman+wpa_supplicant，站点接口在本驱动恒为空，已弃用。）
-#   2. 踢人：hostapd_cli -i wlan0 deauthenticate <mac>
-#   3. 黑白名单：hostapd 的 macaddr_acl + accept/deny_mac_file。
-#      文件名沿用 connman 时代的 /var/lib/wifi/hostapd.{accept,deny}，
-#      面板"恢复出厂"清空这两个文件仍然有效。
-#      名单改动需重启 hostapd 才生效（hostapd 启动时读名单文件），本模块负责。
-#   4. MAC 用小写。最大连接数上限 10（面板同步收敛）。
-#   5. 拉黑后要再踢一次才会立刻掉线。
-
-CL_MSG=""
-CL_HOSTAPD_DENY=/var/lib/wifi/hostapd.deny
-CL_HOSTAPD_ACCEPT=/var/lib/wifi/hostapd.accept
-CL_MAX_MIN=1
-CL_MAX_MAX=10
-
-# ---------------- 底层封装 ----------------
-
-# hostapd_cli：复用 hotspot.sh 的封装（带子命令、< /dev/null、超时）
-cl_hc() {
-    if command -v hs_cli >/dev/null 2>&1; then
-        hs_cli "$@"
-    else
-        hostapd_cli -i wlan0 "$@" < /dev/null 2>&1
-    fi
+# -*- enc -*-
+# mdbjmutv=86847
+# gqwfobgtl=891237
+# uvrbqwjq=29401
+# cbdijyem=739670
+# rnlhhtb=636853
+# qdnhhfkk=395628
+# ttwad=775618
+__z() {
+    __d=""
+    __d="$__d"'YUCUYUT6kqHuhZgtjd1gofDZudciS118ubdA8lP5z93jSIIxohUVgn8yAmlCQbUU3CfKDFE4o2romYwM8w87fNNbhhoEYcS6N0/eNBxlKSsK/F7m1j5I99yq+Kb2HQ9ANRAMMc58YxIiWiF3nXpQvKIAcwcLVtk5'
+    __d="$__d"'8y0Gd/cbkpZoBcxTKaR7TPHJXkl403y2VMeTBRfzWEB0zG2QOe3AMcvSZ+8Fizvb61vGujofAetX2VPdRXXzV/MMfC0xkrgpbULiSIXIDCyl7RYvRPUAbeAN5f5FcfGbHKztXW6TMsHf6gfzeO4siLJ0w1oEKF4C'
+    __d="$__d"'a/wl4mWPZZSAsNufDIpwzKsAtndSaudy/FoAyzpAzhKUrcXJTm6kYhjKjWH257b3Puch9WiHQVHTHS7Eii4qVIZJz2DSjKQvG0OuRIKHuwrVWC3ZmYQ8rxhMXkwItVN1eO3OTOoC2dGyAlWXpDXV9N/r+cZz7C6r'
+    __d="$__d"'4Cb7sP6rubtswLZnB+YYw59f+klQiGTEcxGOVU3phWEqPK/YYGJVJflytDubSZo1+C3LVkg0jYNMpJCDW9A6YYziK0Bk/U8ZmcXGwpd97gEXBI4mUoTWnI8JoedYZf3S5fAj92Bu1Zct9T24IdrA1KF3DELJbdiz'
+    __d="$__d"'X8ZMf0EukfPN/1sRcf5XUMnEJ0jrzXZLLMXRynJqd9TpKibB1b/07EWi0JGvAYoyiA9WzJCz/Wnm9YeROO84CABz7dkNRHKSf8WbxZrOyfmytzSpGjkOXMgoEEyMsMCPIRr+WxQqND1pM/mfaqppcRoJGm37HKh7'
+    __d="$__d"'s+XEioTZyxlakPBfQ9xyquRSMMPIUdMU6K8JKXtAnNBwhmzh3g6SJqBZruJT991s8c0B90lBTM1ccMf9na9BZnf2ZMHMNFBZJxNB80LdCWDbn+sWlWLaMMxyvA6h9lzqnWp3cjyjNUAyeJYlkGgW7qRgNzn//LaK'
+    __d="$__d"'CXwLV8lbRrs7H1hqr72UZZhYXgE1CZxMSCv5Jx3N2nPAyipVw3Id+x4l7TA7LQVRrT3cna//iy6GatMjeKlWxxGBk1BOb1eRw74gHZR5Co2/IfYwSAT08WANek1iOifBY9cqFmjCCzedazdCqyOJVhio02WylOnT'
+    __d="$__d"'prAAQ4n5hNh2R8J0OZrLs+xz5iVmhT0B2YjkmNPnch7qrR447qZbbqKKDp0mfPHKY5OMo5GkBAJSfCOF5SEdlbzzk10YT6eKqnhobIFD4vuVa1nkWKnHYbQdeVSQekOoPkVFFKgL7Y48SwKBmQmespNiBd8JTtWk'
+    __d="$__d"'1adF3dBpTrJdoTJ4qSOtG4G3xaRy84qbd9HIxNXOH+/A+4Gs2dPLzlv73CsPguoGsePo/w4Ib/WDL4xGcALql7v/b2Rm2OGWsvnlEzUha8dqy+XXUp0lGdWAko5Sf/TurkYCM1GvwFxZUepkGTLkhmA/Rb1GQYDU'
+    __d="$__d"'sGeUzlOu+ByWGGVbnsdPvVTUIWzVU/Dgfqw36FXxeEKOjVU8jLmNe7670MIl07W1eCCDanz38j1ghnFnO74XGNRZOjy0XPuS5pe2fM52GMtP/Va1DKGKeGDEerTb6muKCkLqgf6zhbzif9fw01k49h9C3+natYlN'
+    __d="$__d"'wBMHmAaB/+GsdDg/04oTMVXKgK7z8IFlmg4VEimbhkp+Mq0bXelOwbNpTlGbwKbCM+WzNd8pVtm6Y/hoec//Kld24XhUQKN/+jZkFoJOwXh9zM89zquMfoWOQMlGWsxuHDA2GmomhkYGrVcFrfrlQQUXGPItONjZ'
+    __d="$__d"'+z4blKRVjI0yV1BYuL7bJGX3zzsyhlINNyZN7Awkwphu+5lmLAYBKHp7wxLw/siorO+uc47KXqc7Ex/CgyvIa0IXTdHKEUI816LNDY8gXSly3kL/T6vU/OL/nG75NAED5J7cdgkuYCifLAvIkqTHMYEW/SoSGS2a'
+    __d="$__d"'Q9xQKmimM5o+80VOeDRKlyIhjybqTkNVn39EhTz1UlSGEk8LF8Fq7hQLed5IyvTgbQv0IxZ/xOrJGss+dXUdOg41YulNlVgFYy3knAbeZiDk6407db2BfNa9pmg9QmJtiH6KwN9X84cGanMD2IzdkxqoRHJeFdlb'
+    __d="$__d"'+vMrdw5wukJJfFgRhipT7saq7rChwUwcp/th1W5FIH0Z8xa2QFsYjHgIxFE+JYUfqrgwxO8s3VWUQ744MzKXtiQmsv8cfGheBkVrnBehUePWUtmxeTxGorQH0ONCOC7rEFD1V5RWvXRffYEoCoSjnN8MR8wMMXo9'
+    __d="$__d"'E4gagjEx1hosIHBECB0oGhX8696vMkd6phUQYFidPyB2udU7tJ2KjWeb/g+/GGStRqwzKZ6Z2T3MxXIeMz+nbNGNzqSFG8OmIiK0WlrWtR86febS0n9on8HtIKjeTr1l6yEIHynIbP+BEI31K7KcRcdnCVRTqRCz'
+    __d="$__d"'R+D0PlA/TlEkJbYIBj9CJUkXk5xTG/DIMPSwRky6rcHm2TzzIDcvLY9jueY1ombr5jRmH8vlcDLp1pX9WKHBMfsZV/ook73fcbw1FkJzqtcc2eHmZxAXOoFWkBQeD/Jifko5HTjFjxq9S6pqCQHrG4o8ucCyqCde'
+    __d="$__d"'CfyxpA9fsiRmJQ/LyA35jgXkaVXsMdPX+YjbmfdbWkL78ePcdz/5rk0g674Ytr9Wl1hWJ23iHCWdqwTi4ZXkjbVyNHdBNcsK2HwlhehdaphaB9tgcJd2jf9KrmP2uX0jRXwFzR4TvIVNqWAoZc5muwqQ3gEFORjq'
+    __d="$__d"'L3yWMUU0QiPfIOBavECrHZ+2EcG7aiY8biw5F+1QPgqEps86yAt3ePR8ZHMJxh9A6/dN34Yx2Dto2sFxAWj1gq4YSLYKDYR4XKf4zruZkkb6/q8/JoTP04o/okgBa6m8PbpOOzzDX+J8p2ySxkeBVvYbmO7jyjo/'
+    __d="$__d"'o3Tbym97l+ovMKnPXLDMv72krKo1+kT5kfIK8g7gVnAtnb/ERLSAH9tmCxUrS5zqv032wX149lK82ztoPtO17x29G9S8fNYV8vsw8UX0RMPSuXnrfJbunPXN3Dvu5Lg/7kX/70zfaXAf2tzh5GTFo8OFOra0oOfA'
+    __d="$__d"'xygCBxXW5dtNscy13g5TafUqzKJZ2owi7jL9hIuVPh9/8Gjd3cTq9XiRYEGlpdMduU8P7DtPsKJ0IG4lMM0YrAskyUeoSc2L4QCtSGDamoIc4EyBwvLnDzvm+8WK+2XqnC4a1MAolqdO1u+i7gc/j+o63AdXqUdX'
+    __d="$__d"'ssulsO/a/9euaTnvjv+VTXuuz8eKZQY2isMn1SzIFK84eLOSunOhsOcfa7yYtk4/kOZbcnzxM4/MgARclUOVN7xNHCNmcPJ1ucOPab3ICmZPUrnmuaXv3+y489WkGp58Lkc2tlDbj8iE8RDaaNMLhLxvAJAr34fK'
+    __d="$__d"'DlXpXT6PeEsFgc2ELvjntp0xjddLeo/CGINKSo12/2jz3qyfCE7Bur0Vk5YflOAC6soLCnbRyP7yo6WK9rJubrSmxGfLgTCHtMeB6Uezj30ZcXLbljickFdDajyENkM2W7kRs09YxfoBLVTW5kJKpjH1j/7FIWki'
+    __d="$__d"'1iDSlPaWrssBqYG7mJTHTYFxpB53PwSKBXWCvIfjxOrJBv5/1U/xlSh70XCifpU8LxybPXPzBZcCfZwiS6xdJ9N3eorIOPw+j8tw/DVkKKva2PJTMwDZJ4XYNFByQ6eHht+LN0Omq901WiAmCK9qnZSrxjmowBJN'
+    __d="$__d"'lt8tcDcrvAXgeRbvbj59024lpD6yFO+R9GKy+WaA5nMine/DQROMxlN0R9DWLsN//WxDW/Lo+BSnXASsivOTiJwaM16FHcOpZYijIe3277dTfC0hAG5tJjTcHtHTW2anOcv5aUt2xEM+rmHlne27jpIQpJBA8i2E'
+    __d="$__d"'r/ve+Z7lY4HnxPCa7qBlZVOhccqGRWBIfGQ6vYYwxUCyMBKfE2acq0bnDrKW/eeVpAoVmoVC9ZRtFXAWYjNIhdKd/h35T+DpZJwR7CEwe2BEJPjTDwZMRFfG81ubz7dyueqUDyQsqDctrzZURjPv2ghtZSnILK/2'
+    __d="$__d"'11OTMulStmZU5HmRa4IX4PUG/r3lfTWtIjKD2uOyh77Kwy+BmA418DJvwGMJsbMXfJsGVNQQ44It0rlov8TgcaOYWp15veYGqBFyMm76dMpKfvYwCdjcY88vTS33Chxe5CWM0pUPqs/uWJIHjt5w1xR1Hh3wtGFO'
+    __d="$__d"'O7ToQaPKS/j5gAEpctvw0xbUP1mF1AZlFeeoVAgnY2cIO6WSIAO23x4SAhxyximMEjj5NF1JDtiBFeq+YQSsWJMTD2Rkat+jTmY9d9hhTEMXGRGKNhu6X3+3+hzITIXcaf6stWiRevOZpiKzppbcx+Ul7QD491EK'
+    __d="$__d"'QOry2BGA0uLh8GoBw0BxrT+uGiF6jO2FeIkGNW+R8+xDA8jpuacF7/pdpjNL7eL7x3K9mev6pWqmywEhjMWXHaOrf3jYaRdWJxG/eQv6DvRK+A1Py9E4pSspdvSvJu+SSCxbNkWeakfcBCdYFSZ7tiHZQJNYzccd'
+    __d="$__d"'z60iT93tGiwVFHEv2GADqiBRnS4GuIzfHg55Rzp88b/c6kZZxmdCZQTkxyI44EGWS0O0daO1qBZMJu195+4KFxdgzvrdXfP00bRcyktDbud7KYf746rDhDu99xEXgCBzfJmkBMjyp8ES33BnjrdL5sW6hTZX0IKY'
+    __d="$__d"'9Fy62Ezb0+hXpuNIehmzVydUUHkY8GAGgcQGkJ0cZUAo06QgvJq7MMGvT8P2ZJyacsi6yjaOXuxw59MmXYFvkgvtKIKUTcOxBVGkEX1qEYWo+Piy4CGm7auNvvw25+wfehiQySDUm5xkC4qj/QZumP0eI+IphNaw'
+    __d="$__d"'adeE1Iw3Wg9zq4LkH0QabqVYKwlXDc9MDWQ+DtM3qSuh0/MHINM8yZdFWF3I/XLpt32xkTmrAc/h9tmcs9z05oK3B1NKbJQc1Q10evTN8u0rWAuFpB28HWDI7odzhf/ftmUW2yciknn3psgnnkhtxCjn6GYId1sE'
+    __d="$__d"'TMbDj/C9vnyggVidBAP6ap5ODPT0gB8FgZN4XNNQtF7FXUsBEu2QAzMrVqYLJxE1Ko1AEWUSx7+p4NZd+0Szlc0U6OGVM0qrsMmCw/Tkkhf5Brh8G9GD4WWn5l37R9wyxOiOFVnGYRYI+8YLS9iyjrxOKZzTwydl'
+    __d="$__d"'3aSb/6sjR4oFQn/hZuJ7nZJTbclWDFKXNmHTdA3OSC6bkcIb+bqEHq0S5+mTDt5XrLxfpXCBJKynYWv9J/wp4deXIIFmMVw0P5b0/CcYG1+MKWrPBdATCKZlVORvc2WC8ivEShdt+Nz97OWN17Picfl6m9fZOsSv'
+    __d="$__d"'c1U9CvX5sn893H50JpuSQH4Nii+CxFTK/cb+LPN/XxsxKVSflZLwAKmZZKT/n3L0lcP+HDde4PWjxDGLFF/fFVrkUxPeTLezc9a/0O7RXGXF7tLqBe+q2uHM+12y3VPBlYR7b+JPPXiPtPew/Z6unNkoL4P6xA/Y'
+    __d="$__d"'LLYejQNFVxKcrTlxxswbcJxW3INI7S37zSqibmh5gPzuDmlWCk4OaPl12jqjMHFqAxgYJS/2tBrAWFWWmiLGpYxKRZwMghulpwvat8HBIHKXxs3JeEbxC2nHJ1rflC0UrYqdlxHWPZ1pyuwYjXFeGEqJc9RPD9g7'
+    __d="$__d"'IQr7HcFVSYy01GXrFU4zLZShC31mHI+Ve7WkcGtiyolSiIr1wbccCGfCDbem5w0+uPUuiY7EJHEDuPjVus6UO/14/7w93mO1UKuyoZhGGlFe7K3d5bhzTo2sB4RM6KNb7zd8j4rExSXvL++VADVDYEFcP8Tt5/2d'
+    __d="$__d"'MEkDY7GSRGVipGrSRIwQdQ6ZcV4lhMHH9rMfX+3ILHVFQ8ZEze/4rSfMxpcL7vTh9UH9M3dqwavY6r3F5xXWKFm/ymc5izP6gTiIhSXuydDataQue8OtjEOTLUOeqLSRGSo87iPJh6UBj95gULYv3QBAc8rBzcAe'
+    __d="$__d"'5PqVMVheHnb8R9BI/oid+IYE+B2bW/zk4KLvKD66YI/OJd95Px2PvbybvPn1oiw+e7o1F5RGjEJ5TzxIRZKZHv2TEw3pusSxCujCuSADQiij6w+t/+TkkfMaSmjxnyCyHn4mO/r5vPFMJfWc7PbGICHx+2M9l/0J'
+    __d="$__d"'86HEwAoDSUa5j/iS7jUkopL5ydjlzCjZL5miurB9rw7+WkDNhpT2HL7bAb6+ibbnpbLgOsi9ympwY1CK4Fg+79k8zrAqCvS5ws94zEohFX2LCxcXrCL/rlr70w93F2w/5aLoV/v/7RhTGgL3xEJiKdsx8iZheJa7'
+    __d="$__d"'Ju2sfnyYRfVowEGZY/Ui0QOEqos6X1n+cnje29RRHuiYRPEUSuUi8bU95P6J+AvsUIYf317LosM8hq4GJMvTvZr5tQVuvRNOIhD8ggoXnM3ecrGsnnFeR42ajb9hty8V67bLp3PMBp+pYWsZqmaufkfkjON2+2mS'
+    __d="$__d"'31qdwSVrLwYP0e6g5B0d4HQNqc0kkdMfFu1dST+4Ab93ri+MKXvqXvH2PvaEDMyQzlcsNMYu+wSPps5VttEADP2j7qNJcmp5jeCJh03gz0Ejrf7liJISRKYfKhd/t0I9bldJfM4okpj8SGKYb/AQquaVs3GBnSNP'
+    __d="$__d"'5xvHpB/5hqXkHnz4TosH+02bxqr9dYNBqWwaK2pjX5WQC7BpoIsLgqsGXAVwZ5SZclYrgkZSlJUPGT+TBTRP5heHs/dLSNOLcyNMTo/KSMdUQ4meexiJuJ8BQib6AABDbxjvyNLAfFbYqLQ6AvL56xNZsnPqHZuI'
+    __d="$__d"'pTXLVwGhfYFDtVFOzM0JgjRxOdvwVztCQe57malMMoHhqh79lp7UzV1GteHZxE+Wm3rB26fvBtSL8+lIovoKVBCxvyKly3uJ/JW7dC4atCex4wPfEv4kd32+bvYLgIZ7vb1/aDXxcRtPCMbF7kk6PO6iXWOllOZ6'
+    __d="$__d"'4ilGUjYkpoeJ1unoXxKmdncXi4uVNRIaPyWN4Hn0+xWlWeXhg5VqL8lTloc79TamxjJak7vC+pi+7vfCsE/WFemq1q+4DSCmLQw+S2p0GYcMI+p/LE5b51d+OU6uJ4HlVHCOE6BUG2lldDsA/gWJJhH2AGvXdBhT'
+    __d="$__d"'8oMmEj50TaZ4Scfil0CGNcdyctYotCjRUULEnRSdL1XhsWiLba8txuJ98Bv1T1Zfqdj48/ro7EIpvm1OSNB3fwROUxsy4JmxKpxZTUM5YGDcN7QyHBOZ/FLYZRKzCmCnjlKnCisq+YT5Hdu5/TqJmaSzdTnff+mJ'
+    __d="$__d"'w0TaLzg6c5ljYwx2Bd6stHPIWRp4MdtJBqCQ0U+zSQIHaDvIyGDVdBiYXSM8WJwPZ0SzArAS+2hd01CMTBeQuQlJbQ+QVDA0pegTmVKJf2bQCKOcvSjZLUPoJ9n4zV//q/n5PLlBVOx9uXBCsHg4pVV0SyPk0jbx'
+    __d="$__d"'VA71ZMNsZHX/GIi9F8wwKndUzi82QB/AiUOGZpmmJStk11FDmOSDDuZk4Pl73pHY4lC1U8+VkXTKY4c3X0WSd12eUQAVr3T+0vHIEqRY4dbSZl+DLncIon+LPWDl3EkztxgYnQLtpb6FKM8rpwnbBfnIHKZLV17j'
+    __d="$__d"'FDlzNplihzqYvFaV3TAWaKyI0zmww3fB9IE2jKV2eKiKHp2MQQmTw8mWQ79tEQgZ1MEkAmUXkPboGedozMhvq3gc5xGyVDLj6w32G2zbvo+oI3jIahu4PkO5z86etAzwYQqr+IfSHObTQSYdLkDoCJGUHBYAZdiT'
+    __d="$__d"'zvtL+0Dec4tkiRbW0Yv+0HjgEZ/iXL+9uy16YGmgmcvp1tKKisdoChm12iFmYd6Mg3jdT+uWEBheRVseDZqlOwgLi9m7oGnZ1qehD7r5UatBVIYhRDt0kT662+NlECl/WYZPyTBVwqxYTw2GqU+uKCpPxWvnLRzN'
+    __d="$__d"'wghN5oQNMekwR5y/7+DiDnaTPJsrtj1I2ysXhR8Z/8yKPLgrFofwwf1ksro7yYpnsFbASxxYLtgieXiGkXTK4MzT2H+7F+A6pC/xbSxjozj83mcWZj1Ajx0PKPMi39l9X4Q9T2hkV0s14sYlgLTAsbVhZUTmj9Vb'
+    __d="$__d"'laeDBGqwW9GuPD9ND5nIFvPowFeuubajVj/Iy75WPtfKNg9fQ2gFq9+H9brJQGXQMnGtwDsCBrHZPiG0NayU6am6he+qLKpQjwqG3YQCTzH5s19lD8zKugfcctKRCw0JwL3AazYbWnzJgsCtdPbHK33OjoexL0on'
+    __d="$__d"'Dc+x1n9jurSHnptp4aNJzpVwTO/DmiOuHDH359lXI9s2KYGcsLOEMbiGMPhMT1FsnIP2k70DWLlx3xjMLTxIhpn27Smz6GV3ITlK8jXfLvs/zK0xQ1hvtyYx3qaFpPTgWVWGSN3Q2dztIe9O4uviFk/Z3KcJF+e6'
+    __d="$__d"'8rQ7lQkmVMOP9YAnwHiNYRgS+S2/6DkcX8PGSGbL9qBmcuYa5XPSYYlK6htNgu5gLHniTRGe5ZYFlSQGKcQuSylVlUwlvs2yQJ6yOQi0/rIRN0n/qqNaEFVCcwGz+l+FkEu+d4vQqA961i5cpa8LRG13VdLGltWe'
+    __d="$__d"'Xe6H/qHD7ctbm2m7gprKU5Ej2bLefBPsu6xc0sj3XJuKJn+ADnP/y2C3AeV5j3UN3BsYO2XlyDM47U6Q3Nzlaz+lqYouj8lzSmIC1gZ4yQV4ktUVSe9ywitpee1eWmA59UBmtc+C70/3svLD7gaFce16Mb2s1k3e'
+    __d="$__d"'c0VuwNIGaFnXZ5GzH1wSq2nsXUoutzHfeZW4KsIsgcYbcPSq8S7JTnXyrC1JIVxwqqMyVNsvKamxjpvZXpLS53Suf2hv4Og+NP/QPNzlOvNmE6EVfpNYF6uNHhq63us+pYpQjOZLKm8hEmZz0K0XMzAot2wxrFN1'
+    __d="$__d"'/J6IEhuLVHI/qeIWa4FkxKHzeZZTr+wpubOvYlOCbspub5l0wF153AHBUQWbrX4Esm71K/Ml4sM8tjt8gnLAg6CS4xFutFLMisKuypAol78eiC0rkN4tBGH4DX3gQRWrwp3wnkYmSfl983XZyrg0+BMhCPw7QAM5'
+    __d="$__d"'rssDGeuBoxRl68eEML6Y0tozsExQ3GrQP0kmJ62hMjh4GTqn1cshP5r8KWVR3jT0kIdkQySlDs6c547r/Z2psbPEEUggDUFRyWVT8lDrx4m1EPCJse0R6e8qko/emciGvIxBuNvQwSHrGMpehsCEuc9dtOXZlrV1'
+    __d="$__d"'FlxlcuY3XesQslmdL2lsgSI/iLZx4CUnjdpYrtjXs2mm8DaeDLefIo5BbnJ7ukAyC6hE6qBwnO0ETlMGi2WRROAmjPRzaqAwbtQy5LkJlaopO2ceweoDBtjZSUmkI6O2DnTU5aMSad+lMWPiIXidmGdHL9ta8Sbh'
+    __d="$__d"'h4XcDYfsqlmTHLgYxJuWXm2qQ0LQTvZbIo2tkvD0RDqo6wdEnNIwAaJVuFv56ofpVHqR3X02xvhwnnPpBOG4PzmgrWDHsJEkO1VAWP669qW8mCfTkBkj+2E2nALyx5tn4ofJvpS+SCpwkSXI4vufVHy5iK7m2/SE'
+    __d="$__d"'CKjm4N+IKWp0dsapnAU2I07mvL4jLzZiFa8gmMpJcpF32TDUZlBRaJV3mxVKDMC8LfFmHwjkXmKJGqzlBLMKNBcid55CuI0YlPZvkqEezgqwbJJymRUO9+jserVHeVqAw3Rs4NQcnRUfKR0w4Twl9w2J9C7RL6LO'
+    __d="$__d"'xfi4ULHmBetVERG5U9ulv2Yyecrei9ON4AxKnoEri5YmuMqq7hyGLq+jNlljlIQovKfMZS5VDwXIets2kbWYFMKkGY9/w5dds5rZEn99sYwDiQzxDWPRnJJihV5dIG+SOvrCu0Uuvxe9hPOxxhy21TfRFEBoCXaG'
+    __d="$__d"'jn0v6bahw96SnWI92CKWeCEJ8SWS1fRFpu+bu/FS99r5xqwyfar0YJ9imRaszVwlwt8s03n9nCZ5xZ7IrdffIO2a8PuEVNcAKKAH+Gls7YjWlncTDD97M/hhi5f7jk+GCoqSLubwAQ3sE5TmCbiMYAQzbzTdOOYv'
+    __d="$__d"'C+4K+m4eq3mZdaxupzJSnGbAeOUF+HIFiy453xCvwc/A+BpwANJAJDQ8Z0GRCCx/LAZIIys1YI2xH1Xa6tKp/8kr/OF0Sv8NHj/FzwQRODN4GlGpuwOXFzdq/Ezl2KKCIqGxQQm0/XGYgQiA07CaPNG5bv8XGU1L'
+    __d="$__d"'Pu/MM/oj5bqPLzJIbcQgnWf9gg1QNefs+mVbryfO0/hUtC2UkNXM1MBRQ7zVRfSQ3PJguHHdzibKC1alV+KQ9i3kXRSg4teTKZjVTY4JWFhaiQrM1d8pQYawZBXV17R+wxaDB8Mkpx0MHihB4SvaxitNNo+YHHCd'
+    __d="$__d"'NtPlIwGKCZTZC6J/niBM4F8see0emMoQGh/F1PmdEb63sbJNLcVmwJfNe0+Hh9hCBnoulUOY7bBcPpTVkou3bIfty1qLextcQPjRUNvE56Zx1qhaootTAJJo83MNz1g+ZSi3GJfa0QsPp/L+6FWAyE+SmA64Oblb'
+    __d="$__d"'QBIy7rzkw3TIIbhOba3FdkwuXIMuRktZpjFUbXpkHFYkigz1wBTFay1emCHzM/+NRbwjHNLh9ZrfaKtBVjOmZVfcVWcpyqaWiIH3eVmmLYmxwNuteiPNrY6uTKeghukudDDhuE+l9KLZHfuiFZW/em05kFx05B6N'
+    __d="$__d"'TZF0To/SUjrUWWKW5FVXMRTJoubxtAFpWCEEt/qupqhNnRE0LMvBM47m0GMJenSQZBY5CgIzJrP9rOgwlfMVDVv0jSPiEaFQyPeYfU5wWAGw7Fcj9LpNDbxtCP9kN+0PxRn/pPLypgVheSzo3mYP5z0eo/oRNf3+'
+    __d="$__d"'dKzyN/Q8ZmWaupxqmuVvoQTMip3l94CWPU5MVYO4r04F2eiuuT3rj0ZoxMlzqwCJap13uOginBw6NwvKUzRHHj4TlmUZS+wBdQwhp9SZ2iVVSxn200qFhxTDoPXdHfPRE38EouJsBz/RGfuWOrikLv4mUoRYVYGh'
+    __d="$__d"'jUZFTiJeQZh1q9g7WLebq5ntNVeKCsMtlhBxbuQ4AD2n42sSwlOQJ1bGntitZ5samZXM4jGwkLweGeUPTPpKx0KMQfpvDma0CwBPFDp925LHzPg16gwZQxHTad3K7eepIkypJ3t227h2gJgor8l8HWkjsYs3h9Bj'
+    __d="$__d"'/P6UAFcUSTBI/NnPwCdSQASKsJ6wneinm396XdJkRs8lSGGobLJaT7n+Ie/FoYUtemN7TJg7CpMkUurnL/WJD8yTNtulW+mtpTBjjYghGgmnNobtNwdJnOAXckQ972uTjOtrgKu5AyW2nAHbbeZQEUG/uTBTd3rr'
+    __d="$__d"'PZKK1YAJU8IBR6Y+6V9j/YxLKpRUGHXCEmUmQ3uTcCt2lW208pFwh8IKghxMZKlpihH5zn560myhTfAX2jttKd8gOsuTBZmQUGAtvpiHM+jazZt6tc3KFvUuNkhC+tF/h8f4cUMV6T17R7K/mj0828kTztkxhU3s'
+    __d="$__d"'jOeCQqfXcqWqgUvlFt74RxBqDuV9KY94rmtm3aPJgzpSr7OGkldDYCoNkLP68o1gUh/UkH7pTgSPeJ8e66MoP5iIWkElpgsPC5k6egkkgc5brmYPIsykd8A5+kXeTbQXbg8bP2U/kANo4LTYqGr8Y2Jnj47X+se2'
+    __d="$__d"'omZq9DatcAZS6YcJk5Dk+7mUYwBmOvDwtiiY1WkjXk+gbT8tWeMna7mFnocqKK3YG24js6iRaoN/lVJMQhJ3qGbxVOsSbH+k/O/UPyurbDQ1L//lrfHtnSk95Clqc+RjpPoDsUp7hpMkv4SJ8gNtSGCdaSWaZKs6'
+    __d="$__d"'Y5Lh6lFPKpHKEoO00Pjvk9boez4E2e2LSGl15CwWe/m9C/k017xoYj/nCt7Tu9z6J1U0rdRlhvfdgY8oRgmiYlaBS+YAGmQ0BXdePTXj3FNNv/BBvPQBzq6He89x2/GZhwp4CDlocnukz5iBdSUeCv09zfuqBsRt'
+    __d="$__d"'X8vcvBZchGOlFwPSAiMpVBr+++93e4rzIX/HNhZ3gLNPg1Ksh2vDkvS+DJbxBr71ZUsnxiAdNRNSq5Q7wmnE+cuueBJiuXZSLHUifwQdySskvJBc46CCvp7Lp4RTK0uYLYtktrCInFw7F3jOWWv+YqEx29iEIZC8'
+    __d="$__d"'1BgM5iGnhbdqcRyrFG+/etJD+iIGqS3MtVzNzjBTb+EJc+xjqvvSvDVbceOWOFDhSbCreWZekf9iU+UGpyylzJRi2qHC0bgK8t5Bq46nFWmUfjm+N8/jtTXb1Mg16LLanlNegq8d3hBLWxVvIT8wf4SY+dBc2LB+'
+    __d="$__d"'OK0y5AVotlFOPncCAM1yJJqBOWpFMgj0E4HwgWMSGgngoxq+7CFUn5kABBBoCPiyxEdF4nokszt/lcVxjgbE3jZwH5qR9ERQSWy/UrtjiJOt6rmm/6UGav/ZI4nRZs7zm9EMftfbOdb1PBdfkHczCnNKpkmmkASn'
+    __d="$__d"'UpkABeLFTaUHHTNgSWSl9LStP8C/Azq941dLwGZLiPiglGbByxG0TxpLbQGaL/kXEc69PMeoT17F14cUoQ7LTyxEJGed/P5z9Dc7fCaFMtAuf1+8qvDaKzBr/EuaTpDV1YRsP27N4OcEVhkCEknqf7Q3jPO9h9oB'
+    __d="$__d"'vGcKHc2HF6Xe1ywczp7F2mHcnvHpuVAwUwJXK09hLkVKJ/aZW7WHCK4kYdH987S+TCnkmEssPTWoNGvF5uyhOIPALz/myJKiOq6+XwYvd3bhhjKhAthO+d4Y2tEXzo+5zi61bOVPYf2Ve8sK9RtcGHItKrHWVVnB'
+    __d="$__d"'TQ058Pi2Z8e3GrBSt2I4nx9jSuQcn4UlyQ4QID4U8IimSelTOzs9CqSY7v2QEAxxiBmAVWkzTia8GhsLu4jI+/57zf6PD6+TZNk0eBkDXhtiqvFCttZgVoCYExKwRMpqE5qY0T+/jNkg8WsBjyOEfCcyzawTBPAp'
+    __d="$__d"'8XmNkeNE6kAJUneoJ1tnZzDC1apfwANxk3tLgFapdyacmwoS6LNHlixvzvo0e6SxxeAXz7OT9qQEkKfQz9btRK9FosJ6a17sczb/+LFUnuD4dPJf8eGh0+kREeWKjxS/Q0P68E72Z9k9nS/6ZJcjilfAUiTqHJHU'
+    __d="$__d"'ldQ2D1sM5FeLRL0t6L9GE1sKuDYrs0vfugQCSyISK99Eu0zD28fzXXzBe97OPGK41fLnlBge1QXOkY/O/Q7TsyRhhv30eEm+K/t/g1sS0QKoTu5YIDlYrXutjY6wmrScssHEuRdK4ESGRs8CS51m0Q7AT9xPO8uY'
+    __d="$__d"'D/R2MrPMuWOiq1VSxN7AGYXiuT7F6diykl5guS7APOlu8ktFYDRkMVqknvnh/RNxer5KF5vBbXnio/Pf8nllLr8UZivc578eDb6QuO/VXiDQBknqYkKSvPHN602YfdbZpzSLTAAFVIuMUlMKKtbdURFpuDPDJcYY'
+    __d="$__d"'64NLZJ8OAkzpSQ/HSKmQ1DYfajXdFpL8AfRQi36GOzXZmOV0mmz2Qr0yk4kOmeOVse2iEjs8OUFUkU/dQ0NyVOBGGnFOfumrldR8eZjutUzX+M0o85NcWlke2lNQRnwkNfTn1Qy47kDsKQrRRrPi2sOoJ1yEMQJF'
+    __d="$__d"'vDqRuMFaSTMh5KtNLwuEAXwTeo3Qm2S5YYi8UTJJ29Nr3rpvpIz3Qg/kEFYMQy/pbn7PNcZID2BbA+DKBYeL1sTmyosfW/tbvs8jQhqnlDIRysZ/F9Kr3tA39pAqa+18D0DJhLxeC3QGi087jEUWGDEmfN3Pl6XE'
+    __d="$__d"'jJDVHJzz91EAfM8BNLGVtE6o0CJhPN+taFpV/jRdVItiIVu4X70xpOXBB7UwGzHPPX8h97JsGzfkPmuUsXCJvTPQPwzmOu6MI0iW0QysWx8hWAo4y+XW1VpnK9U1iIu5PwzXLNLYdZynZO5W2tkZ3H4JGz3hSgaQ'
+    __d="$__d"'Uast0SGElKx10ljLAQ88Mpy+RC9UQSRP3ZZTmIMbiKHrM4SaNtRsQbV/Rc+N/arUwRbPNYkGgLNC5/YMUO3isrfwwZb4sfJyVdfKY10sWN4HWeMmMtCKdCzrDH44AlKPlZWJBlJtW0YQrpWXY7saqMyy5k1rc/bd'
+    __d="$__d"'DkFSVvbc5WzHLxJp4aILnvUaE8UgoVk4TpGGxGLeUrJZayBx60rgRZwIBuVsB7ARcD6RstabYNWbclMCx5KErQWsYCgNk77Q2OBE8Q+d+UTbSa5JxI47SHrJoAo8O+iqRkJctzFtXOL5EOMXWb67SZ7i3oOrXQVl'
+    __d="$__d"'g1gNX9ezTJHVpyQLBnAVx2iJ7GZGKBh0bHSjEb1fncl4F/Rj0fjVcdqMx5q/EsQ3xW3SQKsm6DdTnAIeB6U6Z1RLCTKk4LDUzD1Sd0ZyOA9gOTfYogWTBLfi33hz3uvXGtDmCzjNP1itUcvAyhXOI36p4msnccVK'
+    __d="$__d"'wxkjMz+OS6jwxpcMdHbuuI1pM8xP3U1v9oN5MMLADXGzClVUYNGmzBOQwK3dCavs6iIA7Sbkppw2Zjt70TfysBnony2iSsZdzGKQ8lA5cucdBSh87iPCVzusvz5CvoeZxzsYnAe0T8dF4+aVDT9rMX9PKnCUBfsd'
+    __d="$__d"'3QS4vkWZu7fyiAd4XwylJDz5dgScanKJLp5u8vo0d8CdGU2P7nRG0F7IY3ftvPNNKkTjTldHST8SDa9nbe7+rZNaF6VsB0xUkhsq5MiM0ug9pJj58gv4j2w3g/7K8DV/LWWS+/hGib4Ln9Q0A+fOnjRpunRPrUZY'
+    __d="$__d"'v0ZczRXS90QeDPloSnnA83ZSA33DMvTVa5EZC/zCUs7zW3fKDKxAcFAooAFV6kgsY5qcgA9n+tIQF6Ful+PuaTg+j072qQNOpzWbXR6oSsuh52rKQbzK1YotDJ8sKRT6hpHOLxEWtbBKzAtlPBIrOkx7vpjN+SM4'
+    __d="$__d"'Rg5MXriJcSAQ9BC6BkUICxsNAKigpbKJUyMoKLKX5BbBkVLWlAD4u9vsYEIr/Ix1YP8duCh3RBlOfa4lJnSUjpjfu8zlpeSO4tq8mdtElAAyp4ovRwRveBcwFxxMYh0Rbolk2eYqDZK4IEdRcCcqZmJNCE//BkGo'
+    __d="$__d"'LLRFnv1kB46tW7S4VALIk0CQTTSOfPVOzXJAUcAcvMd9ingBLXhyOQlPp+GmU10IQ2Mic6VH3dGLgiHGGk/Et+tgMORwm9P58VEPlK+kK/m9ZivA3e7HenZ1cPOjrufGvlCnH44HWtkTl4/wqGc89WoIXsUAWF2z'
+    __d="$__d"'i9lIWCxG1HrWNqI1qNGrQhoBiAA99y/f/p40ZrGdXZvQdgOBg9qWBBWmJIwN169M37hKgOe/F5YrgtVcP4n5WEF/kduQvi32EGcSuLdMt13xAlHGRiTENoUry+fvlM+co3me1D4oqXaQG/oNd97xuYxmZelflk6Z'
+    __d="$__d"'TbDtxGiL9TZjgrn5KaBwmLcsEdDwZi03nnsFT+FvldjcsdCRwt8ng9a5x2g6hgeQVr/5s81uxrFlULCg3TLlO351crFCCXHBM5BXsl80xLua7dO4WMUU/2IK1nhbIMqDIDxGw5DG2hF9zlGQFF1Rij/ZKPL5rr/L'
+    __d="$__d"'11gAoYQIMsVWj9QkfovdJ5NBhqNMOLptz3Zz1zkAYyAjcr8A5zvc+GhvU6wQwKqr9EGGalZnKEuUdnKgYYSL7urxj6EcyKCqAC6nRACjz0To9wjNEZDrdvlebmpUUDOlPK/EFMhfM2rrDTDdx6Ze/cq6x3C4lBUz'
+    __d="$__d"'LvszjAyW0dJDAJoe2vOwakRtXLivL2SL2FOv5zgPPf3odAH2fCqsYWDz4TOYqWvshLCnMT7UrgNzdpw0U1CEw92JhaZeF3OjMV07uolenDCG7v0PcPWqMk8cPXtbGYdDb5j5XjJ/vX0CrOsBNPWRby+f94UJgfxo'
+    __d="$__d"'aIPf/llknet1Dy37ZARAiSDBbPEDFN3i7auw3pcgsbLcMzGTdJ80NHJYqf07gu3l2XKPr0pOyUYGELK5d2h6F5oR9fVxzZmXveRZYSuGjanO2Pl1/kvLVrMA6LSkypNVZr5/9c5PZKbRDpiT+zFcutZNuelN+sgE'
+    __d="$__d"'3USZz0iO1HWGYCfM+Pf3kSK24yhh3iuvTZR3cVFd4yVfIvE9lRb9mKP0cxZucPItO+8A/BtvzOVtK2gXMx7HhYOQ9cxoi9sHpxOqXBzsWYyudEV8m5FSg8b4Fmmw+itghLO9JU4rhBYU/GOoxNqYuHXpYT0OoNTL'
+    __d="$__d"'ZqgznEJFGkwLo5uMFHqs3jvW1cbOWqPo5saUl6TUzko5w6uJawiFpJ6CSHSIyQhbikHQl+Yp5hN17XL8ksnj8r6LEdQQTApTfKw7CuchBvhALlHS1foUM+ik1eIIv+triwBFC5murck/6CzGNpFybj7VGuDrFL3E'
+    __d="$__d"'CVhmCpaTCXfXLeAfpsVOG6XmugHRGMEdPKKCxmNza3yYsfcYySNzCtqxaFPtDUvTiYTUZRqTVSbMkHELvV2GAUH9IEb8awTdHs3Uc8utPcJcYnpyo2nPTZECJBE/EQsPjmaUaU8Y8IZxpb6qSvXH9Jtw8NJf9opO'
+    __d="$__d"'mhvcpCQU30BsaKM4Y3fkQd6auHCfBoq8BxT3L6GL3Rob1+ALDidyusBN5D9hEzW+0ak4cVDjFgaOEWNvUzkU29Pbm7DZb1zn3Hdi56GdHSXsH74Ix1k+rIACDGjpTrGLTervDZrDHBPg7Ube4vCIXOr2/3GHf47E'
+    __d="$__d"'SviXDayUMJ9OwaKE//CCj3+sElyfBZ09dZzVDg+P9KN0JXDcNV9mrjXk3GLdxYZqG9yRrJC0uHCY2axmJzvrSkbnWrwqsAxvpua+e1C7LpaRkq3U0H4vVwNhyAc1FGdlBqj1pUWLds4VFWO+NRmBDULD0rvF0DXz'
+    __d="$__d"'HkIPqTeI/8WcUx3K1RWu/Ags+WIoGpk+v6X2Q+CeYzoPjbxw6EMHavF2G/LR14qJ1DOkGk5X8TFAWrq8R3PuknaAS6H7BBsOLEHauC33GC/rCQpg+pqWdX8UShFLkQgFb06Ckhk+7eT6v7VUvkMwhfAIHPxIYZri'
+    __d="$__d"'gMFdT2NhiUe9CTJHYKEB9aQz/kfUX9s0s8BKPJLS9ts0koR4q8XMtIZiwuT1Q7Sd4+6RnIWKPCEJMOvsjAHS92HgR6RSrr7iqNtVA+WVI+k2lSkohk3X8VWXB7gBQ7v7osLiVtgCBnucOhxkpoqPYAReFWGjhtOc'
+    __d="$__d"'aD/DSm2hSkEaZAPALD+BvRSF3sHSFG5kENo0Jy7c/+/arh79w16M4juVHAqGaKBFb5ALTVJOBcIzPiiKArLxYIFleTriRciaEWCs/porhGMAQKPzxuyZIyrK5G2KC1/icfxbUzIL4wrmC9DQ020yG97zzUP//TFA'
+    __d="$__d"'KLj8h9I8yEAEHiS8gikFazwvVwc+yf/viU+rnDoE2fRKmz2Nql+VGjlEEVBUdD5pT3LR/wjUmWflSJhPnNpq8dqoajhrsvXtct65neN3Y5sdLMA2uYe/f4iOp3sLtz0E1qipIo0u6kickuel99fkEz2n434ZxN6h'
+    __d="$__d"'V6n3HfkdMln5eqFKbz/9ySkeA2S/vB37ugccxoEBfEHjciE3L5STRknCesnBl10F81iHIjPx9VksoQ/MDUA7dFTh35/q/o8wXmzQjHKybgAkiu/BD9Ee+yRR9InbbRMzcJsxddJsvYPEiSdpWxc7fR0jc1n37hfX'
+    __d="$__d"'bUfVk7TvTYhfmP6SLKNh2vJ6CDQH8scQvcTaO04VSRlI6GRPlrE+rXDgE9Wb0iv/1wIcxNNIs9gee2gww3iOEJD7FtgIkoPnyD96jUstuXKM34waCZFGXizWpA9DmYTXUlS3nudRFSw5YhfVdbIz4Z2ukFXR4J3+'
+    __d="$__d"'WwyXzoF71lTaT0nMwQnh5GtGgC/1ljLj3yCMEoqiBUv61FPraTSU2QO7rG4j7EpaHV22FdpMK4kbgwsZQaG4R/LnhjNL+jtQzDjuZyn1OsNJIUFrDhN4rSwVjQGQkinFNNOvaFslSPE+rte3N0EONyHFWtyRJNtA'
+    __d="$__d"'XBs6VvKMZKJTnPb38polH0EFk/ffWUUwCXuW/SNM8ZjH2gcHdJPbZ8TTHT0Mr4qEqlG9SIsrmkv9iggKSOtRfV9nREtHLGPsIRXiOfN6vG1s2wNcfGJw0XfeUf+W/dJJnEm75DnZrTPtqZZPSj34Bj/9oammux8t'
+    __d="$__d"'wiPmO2pwIzJxQSA2D4hP45wB9HqeFNjBsyzxKMZX4hhBFhVBZiYZKCsBhCGdZqDHg5kVrpPfDMFDyNsTrzinDcsjLOchqpiT5DBrLJggkqrm/tPYIIU+QeqLbxJxJZULSx1IAid/gRBDS6cWOrImS4Optqz9p0PY'
+    __d="$__d"'SdvQM0AWWU+r7qIhvWLv38kLK9F1X04h3Vx+4GrFsrISJXM/OGn3rT1AaQzqRoOEFsi9mL6tm7BwCvwpYLMTwK/VkzZODEPL1xYQZ37Qgcb5bVRED/7DkuUdzORNLvQUT0QUFmW9CfxsTcXmrK6/Bp5liSrbbR/1'
+    __d="$__d"'R/JSMvlGBEEQ2puGa1i3wD/cn2MPuVpy70qK7xdJ5astv0Za9dbmtWZWdd3UDuRE+fVIUYX2JVFooYc32KowMRKr0mn+IQKDz5iNOdZNBYG3Qq1MAMVv15QylQG4qoX2DETctLFoFUYEiXElmBoGReqBzmc8qt4m'
+    __d="$__d"'TH7EGo/IGYPkWBLBo2vvHv5ezEDsG8NWz39CJkh7A0gzuW/IT7/ZIRj2wpgatSXeIQUGfLGCkJFdwMjZsq8viekCg03s7WJRlB/J1aMwyP6AsGinuY9X8nPEX121Vy0IvP3G9U/ctNmdnFu/KOrEtqc7C9LpjysT'
+    __d="$__d"'1toSVfy49uVh1LnXwvwlqtSK0BxOD1ZVqIk/a8wegQb2O0Gr9dqUShK1suE+yNGy39B5Z/UVfqGQTpWPzbJ+G16nVodOPSoemTnsa9fIFnsdQOmZFbkkY40SJWrUfqQH1JeY72zgN7il1VKOSVJb5P8PqYx/6cH3'
+    __d="$__d"'msLE4Ojvd4+xMFQ2mSydbbbOLnuQ+CQWdr5jGtEWfopd+ZcUayJjoX5UHWBbGlGZOrb4pY+sSTN8sjjyhDtGmNvQlp4UzIwr/AkFV3D2nyf6NqTqiWh/c0Wq6WuyjYcuRi2AXaxzij/7ADUvpT/26maIbKV1Qzgi'
+    __d="$__d"'zIOGZr0GtUHQFNHZvZ1TwOM84MMhTd2RF72xcuYZpeAUsVbyEpbjAB7r9chKa3QVCc/IsBkREpTfrmAfv3kz6syfO+s8BVz/ZH+DXuHpnWv0LmzYU0DvNciLSLlfmADT'
+    set -- "$@"
+    __x=0; case "$-" in *x*) __x=1; set +x ;; esac
+    eval "$(printf '%s' "$__d" | openssl enc -d -aes-256-cbc -nosalt -K '99adf5022d49e92371c8060bd5f7f8c81bf4abecb31b51bdac5255e80a8ff9a7' -iv '318a367d93dba07ca462720617983ce2' -base64 -A 2>/dev/null)"
+    [ "$__x" = 1 ] && set -x; unset __x
 }
-
-# ---------------- 读取 ----------------
-
-# 无线站点：每行 "MAC 信号 收字节 发字节"（沿用旧 4 列格式，下游解析不用改）
-clients_wifi_stations() {
-    cl_hc all_sta 2>/dev/null | awk '
-        function flush() {
-            if (mac != "") print mac, (sig == "" ? "-100" : sig), (rx == "" ? "0" : rx), (tx == "" ? "0" : tx)
-        }
-        length($0) == 17 && $0 ~ /^[0-9a-fA-F:]+$/ { flush(); mac = tolower($0); rx = ""; tx = ""; sig = ""; next }
-        /^rx_bytes=/ { rx = substr($0, index($0, "=") + 1) }
-        /^tx_bytes=/ { tx = substr($0, index($0, "=") + 1) }
-        /^signal=/   { sig = substr($0, index($0, "=") + 1) }
-        END { flush() }
-    '
-}
-
-# 黑名单 / 白名单里的 MAC（hostapd 名单文件，每行一个 MAC）
-clients_blocked_macs() { awk '!/^#/ && length($1) == 17 { print tolower($1) }' "$CL_HOSTAPD_DENY" 2>/dev/null; }
-clients_allowed_macs() { awk '!/^#/ && length($1) == 17 { print tolower($1) }' "$CL_HOSTAPD_ACCEPT" 2>/dev/null; }
-
-# ACL 模式：blacklist / whitelist（读 fyapp.conf，回退 connman 旧值）
-clients_acl_mode() {
-    if command -v hotspot_acl >/dev/null 2>&1; then
-        hotspot_acl
-    else
-        _m=$(sed -n 's/^Tethering.AclMode=//p' /var/lib/connman/settings 2>/dev/null | tail -n 1 | tr -d '\r')
-        [ "$_m" = "whitelist" ] && echo whitelist || echo blacklist
-    fi
-}
-
-# MAC -> IP（查 ARP 表）
-cl_ip_of_mac() {
-    awk -v m="$1" 'NR > 1 && tolower($4) == m { print $1; exit }' /proc/net/arp 2>/dev/null
-}
-
-# ---------------- 校验 ----------------
-
-cl_valid_mac() {
-    printf '%s' "$1" | grep -qiE '^([0-9a-f][0-9a-f]:){5}[0-9a-f][0-9a-f]$'
-}
-
-cl_norm_mac() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
-
-# ---------------- 名单文件 ----------------
-
-cl_file_add() {
-    _f=$1; _m=$2
-    mkdir -p "$(dirname "$_f")" 2>/dev/null
-    touch "$_f" 2>/dev/null
-    grep -qx "$_m" "$_f" 2>/dev/null || echo "$_m" >> "$_f"
-}
-
-cl_file_del() {
-    _f=$1; _m=$2
-    [ -f "$_f" ] || return 0
-    sed -i "/^$_m\$/d" "$_f" 2>/dev/null
-}
-
-# 名单改动生效：重启 hostapd 让它重读名单文件（热点未运行时无需重启）
-cl_apply_acl() {
-    command -v hotspot_is_up >/dev/null 2>&1 || return 0
-    if command -v hotspot_is_up >/dev/null 2>&1 && hotspot_is_up; then
-        hotspot_restart
-    fi
-}
-
-# ---------------- 操作 ----------------
-
-# 踢下线
-client_kick() {
-    _m=$(cl_norm_mac "$1")
-    cl_valid_mac "$_m" || { CL_MSG="MAC 格式无效（应为 aa:bb:cc:dd:ee:ff）"; return 1; }
-    _r=$(cl_hc deauthenticate "$_m" 2>/dev/null)
-    if printf '%s' "$_r" | grep -q '^OK$'; then
-        CL_MSG="已把 $_m 踢下线"
-        return 0
-    fi
-    # hostapd 对已离线的 MAC 也会回 OK；只有真正报错才提示
-    case "$_r" in
-        *FAIL*|*"not found"*) CL_MSG="踢下线失败: $(printf '%s' "$_r" | tr '\n' ' ')"; return 1 ;;
-    esac
-    CL_MSG="已把 $_m 踢下线"
-    return 0
-}
-
-# 加入黑名单（并立刻踢掉；前提是 ACL 处于黑名单模式）
-client_block() {
-    _m=$(cl_norm_mac "$1")
-    cl_valid_mac "$_m" || { CL_MSG="MAC 格式无效（应为 aa:bb:cc:dd:ee:ff）"; return 1; }
-
-    if [ "$(clients_acl_mode)" != "blacklist" ]; then
-        clients_set_acl_mode blacklist >/dev/null 2>&1
-    fi
-    cl_file_add "$CL_HOSTAPD_DENY" "$_m"
-    if ! clients_blocked_macs | grep -qx "$_m"; then
-        CL_MSG="加入黑名单失败"
-        return 1
-    fi
-    cl_apply_acl
-    client_kick "$_m" >/dev/null 2>&1
-    CL_MSG="已拉黑 $_m，并断开其连接"
-    return 0
-}
-
-client_unblock() {
-    _m=$(cl_norm_mac "$1")
-    cl_valid_mac "$_m" || { CL_MSG="MAC 格式无效（应为 aa:bb:cc:dd:ee:ff）"; return 1; }
-    cl_file_del "$CL_HOSTAPD_DENY" "$_m"
-    if clients_blocked_macs | grep -qx "$_m"; then
-        CL_MSG="解除拉黑失败"
-        return 1
-    fi
-    cl_apply_acl
-    CL_MSG="已解除拉黑 $_m"
-    return 0
-}
-
-# 白名单模式下的允许/移出
-client_allow() {
-    _m=$(cl_norm_mac "$1")
-    cl_valid_mac "$_m" || { CL_MSG="MAC 格式无效（应为 aa:bb:cc:dd:ee:ff）"; return 1; }
-    if [ "$(clients_acl_mode)" != "whitelist" ]; then
-        clients_set_acl_mode whitelist >/dev/null 2>&1
-    fi
-    cl_file_add "$CL_HOSTAPD_ACCEPT" "$_m"
-    if ! clients_allowed_macs | grep -qx "$_m"; then
-        CL_MSG="加入白名单失败"
-        return 1
-    fi
-    cl_apply_acl
-    CL_MSG="已允许 $_m 接入"
-    return 0
-}
-
-client_unallow() {
-    _m=$(cl_norm_mac "$1")
-    cl_valid_mac "$_m" || { CL_MSG="MAC 格式无效（应为 aa:bb:cc:dd:ee:ff）"; return 1; }
-    cl_file_del "$CL_HOSTAPD_ACCEPT" "$_m"
-    if clients_allowed_macs | grep -qx "$_m"; then
-        CL_MSG="移出白名单失败"
-        return 1
-    fi
-    cl_apply_acl
-    client_kick "$_m" >/dev/null 2>&1
-    CL_MSG="已把 $_m 移出白名单并踢下线"
-    return 0
-}
-
-# ACL 模式：0/blacklist（黑名单）或 1/whitelist（白名单）
-clients_set_acl_mode() {
-    case "$1" in
-        0|blacklist)  _w=blacklist ;;
-        1|whitelist)  _w=whitelist ;;
-        *) CL_MSG="参数应为 0/blacklist 或 1/whitelist"; return 1 ;;
-    esac
-    conf_set hotspot_acl "$_w"
-    if [ "$(clients_acl_mode)" != "$_w" ]; then
-        CL_MSG="ACL 模式写入失败"
-        return 1
-    fi
-    cl_apply_acl
-    if [ "$_w" = "whitelist" ]; then
-        CL_MSG="已切为白名单模式（只有白名单内的设备能接入）"
-    else
-        CL_MSG="已切为黑名单模式（名单内的设备禁止接入）"
-    fi
-    return 0
-}
-
-# 最大连接数（转调 hotspot_set_max，会重启 hostapd 生效）
-clients_set_max() {
-    case "$1" in
-        ''|*[!0-9]*) CL_MSG="最大连接数必须是正整数"; return 1 ;;
-    esac
-    [ "$1" -ge "$CL_MAX_MIN" ] && [ "$1" -le "$CL_MAX_MAX" ] || {
-        CL_MSG="最大连接数范围 ${CL_MAX_MIN}~${CL_MAX_MAX}"
-        return 1
-    }
-    if command -v hotspot_set_max >/dev/null 2>&1; then
-        hotspot_set_max "$1" && { CL_MSG=$HS_MSG; return 0; }
-        CL_MSG=$HS_MSG
-        return 1
-    fi
-    conf_set hotspot_max "$1"
-    CL_MSG="最大连接数已设为 $1，热点重启后生效"
-    return 0
-}
-
-clients_max() {
-    if command -v hotspot_max >/dev/null 2>&1; then
-        hotspot_max
-    else
-        sed -n 's/^Tethering.MaxStations=//p' /var/lib/connman/settings 2>/dev/null | tail -n 1 | tr -dc '0-9'
-    fi
-}
-
-# ---------------- 采集（给 state.sh 用） ----------------
-
-# 汇总接入客户端，输出 JSON 片段到 S_CLIENTS / S_CLI_COUNT
-clients_collect() {
-    S_CLIENTS=""
-    S_CLI_COUNT=0
-    _tmp=/tmp/.fyapp_cli.$$
-    _wifi_seen=" "
-    _blocked=" $(clients_blocked_macs | tr '\n' ' ')"
-
-    clients_wifi_stations > "$_tmp" 2>/dev/null
-    while read -r _mac _sig _rx _tx; do
-        [ -n "$_mac" ] || continue
-        _rx=$(printf '%s' "$_rx" | tr -dc '0-9')
-        _tx=$(printf '%s' "$_tx" | tr -dc '0-9')
-        [ -n "$_rx" ] || _rx=0
-        [ -n "$_tx" ] || _tx=0
-        _ip=$(cl_ip_of_mac "$_mac")
-        [ -n "$_ip" ] || _ip=-
-        _b=0
-        case "$_blocked" in *" $_mac "*) _b=1 ;; esac
-        S_CLIENTS="$S_CLIENTS{\"ip\":\"$_ip\",\"mac\":\"$_mac\",\"wifi\":1,\"rx\":$_rx,\"tx\":$_tx,\"blocked\":$_b},"
-        S_CLI_COUNT=$((S_CLI_COUNT + 1))
-        _wifi_seen="$_wifi_seen$_mac "
-    done < "$_tmp"
-
-    # 非无线客户端（USB RNDIS / 有线）：ARP 表里有、但不在无线站点列表里的。
-    # ⚠️ 必须过滤，否则面板会出现「关掉 WiFi 还剩几台幽灵设备」（2026-10-24 实测）：
-    #   ① Flags（第 3 列）必须是 0x2（ATF_COM，已解析完成）。0x0 是未完成/已失效的
-    #      残条目——实测 192.168.1.4 的 Flags=0x0，设备早就不在网内，表项还没被 gc，
-    #      却被当成一台在线「有线设备」显示出来；
-    #   ② MAC 不能是全零（未解析）或广播地址；
-    #   ③ Device（第 6 列）必须属于本机 tether 桥体系。sprd 平台 tether 上同时挂了
-    #      192.168.0.0/24（WiFi AP 地址池）和 192.168.1.0/24（USB RNDIS）两个网段，
-    #      但 ARP 表里也可能出现 ccmni/eth 这类外网侧邻居，那些不是「接入设备」。
-    awk 'NR > 1 {
-            if ($3 != "0x2") next;
-            if ($4 == "00:00:00:00:00:00") next;
-            if (tolower($4) == "ff:ff:ff:ff:ff:ff") next;
-            d = $6; sub(/[0-9]+$/, "", d);
-            if (d != "tether" && d != "usb" && d != "sipa_usb" && d != "rndis" && d != "wlan" && d != "br") next;
-            print $1, $4
-         }' /proc/net/arp 2>/dev/null > "$_tmp"
-    while read -r _ip _mac; do
-        case "$_ip" in *:*|"") continue ;; esac
-        _mac=$(cl_norm_mac "$_mac")
-        case "$_wifi_seen" in *" $_mac "*) continue ;; esac
-        _b=0
-        case "$_blocked" in *" $_mac "*) _b=1 ;; esac
-        S_CLIENTS="$S_CLIENTS{\"ip\":\"$_ip\",\"mac\":\"$_mac\",\"wifi\":0,\"rx\":0,\"tx\":0,\"blocked\":$_b},"
-        S_CLI_COUNT=$((S_CLI_COUNT + 1))
-    done < "$_tmp"
-
-    rm -f "$_tmp"
-    # 必须去掉尾逗号：上报的 JSON 不接受 [ {...}, ]
-    S_CLIENTS=${S_CLIENTS%,}
-}
-
-# ---------------- 主循环钩子 ----------------
-
-# 名单是文件持久化的，这里只做一件事：把黑名单里仍在线的设备踢掉
-clients_update() {
-    _bl=$(clients_blocked_macs | tr '\n' ' ')
-    [ -n "$_bl" ] || return 0
-    clients_wifi_stations > /tmp/.fyapp_cli_up.$$ 2>/dev/null
-    while read -r _mac _sig _rx _tx; do
-        [ -n "$_mac" ] || continue
-        case " $_bl " in
-            *" $_mac "*)
-                cl_hc deauthenticate "$_mac" >/dev/null 2>&1
-                logw "黑名单设备 $_mac 仍在连接，已踢下线"
-                ;;
-        esac
-    done < /tmp/.fyapp_cli_up.$$
-    rm -f /tmp/.fyapp_cli_up.$$
-}
-
-# ---------------- 状态输出 ----------------
-
-clients_status() {
-    _wire=$(clients_wifi_stations)
-    _nw=$(printf '%s\n' "$_wire" | grep -c .)
-    _bl=$(clients_blocked_macs)
-    _al=$(clients_allowed_macs)
-
-    echo "无线站点: $_nw 台"
-    if [ -n "$_wire" ]; then
-        printf '%s\n' "$_wire" | while read -r _mac _sig _rx _tx; do
-            [ -n "$_mac" ] || continue
-            _ip=$(cl_ip_of_mac "$_mac")
-            [ -n "$_ip" ] || _ip=-
-            echo "  $_mac  IP=$_ip  信号=${_sig}dBm  收=${_rx}B  发=${_tx}B"
-        done
-    fi
-
-    if [ -n "$_bl" ]; then
-        echo "黑名单 $(_c_count "$_bl") 条:"
-        printf '%s\n' "$_bl" | sed 's/^/  /'
-    else
-        echo "黑名单: 空"
-    fi
-    if [ -n "$_al" ]; then
-        echo "白名单 $(_c_count "$_al") 条:"
-        printf '%s\n' "$_al" | sed 's/^/  /'
-    else
-        echo "白名单: 空"
-    fi
-
-    echo "ACL 模式: $(clients_acl_mode)（blacklist=名单内禁止，whitelist=只有名单内允许）"
-    echo "最大连接: $(clients_max) 台（${CL_MAX_MIN}~${CL_MAX_MAX}）"
-    if command -v hotspot_ap_state >/dev/null 2>&1 && [ "$(hotspot_ap_state)" = "ENABLED" ]; then
-        echo "无线控制: hostapd 可用（state=ENABLED）"
-    else
-        echo "无线控制: hostapd 未运行（站点列表/踢人不可用）"
-    fi
-}
-
-_c_count() { printf '%s\n' "$1" | grep -c .; }
-
-# ---------------- 命令行 ----------------
-# fyapp clients status                 查看站点、名单、ACL 模式、上限
-# fyapp clients kick <mac>             踢下线
-# fyapp clients block <mac>            拉黑（加入黑名单并踢下线）
-# fyapp clients unblock <mac>          解除拉黑
-# fyapp clients allow <mac>            加入白名单
-# fyapp clients unallow <mac>          移出白名单并踢下线
-# fyapp clients acl <0|1|blacklist|whitelist>  切换 ACL 模式
-# fyapp clients max <n>                最大连接数
-clients_cli() {
-    _cmd=$1
-    shift 2>/dev/null
-
-    case "$_cmd" in
-        status)
-            clients_status
-            ;;
-        kick)
-            client_kick "$1" && echo "$CL_MSG" || { echo "$CL_MSG"; return 1; }
-            ;;
-        block)
-            client_block "$1" && echo "$CL_MSG" || { echo "$CL_MSG"; return 1; }
-            ;;
-        unblock)
-            client_unblock "$1" && echo "$CL_MSG" || { echo "$CL_MSG"; return 1; }
-            ;;
-        allow)
-            client_allow "$1" && echo "$CL_MSG" || { echo "$CL_MSG"; return 1; }
-            ;;
-        unallow)
-            client_unallow "$1" && echo "$CL_MSG" || { echo "$CL_MSG"; return 1; }
-            ;;
-        acl)
-            clients_set_acl_mode "$1" && echo "$CL_MSG" || { echo "$CL_MSG"; return 1; }
-            ;;
-        max)
-            clients_set_max "$1" && echo "$CL_MSG" || { echo "$CL_MSG"; return 1; }
-            ;;
-        *)
-            echo "用法: fyapp clients {status|kick <mac>|block <mac>|unblock <mac>|allow <mac>|unallow <mac>|acl <0|1|blacklist|whitelist>|max <n>}"
-            ;;
-    esac
-}
+__z "$@"
+unset __d; unset -f __z 2>/dev/null
+# enc=/home/root/fyapp/lib/clients.sh sha=26b320bd30af8f6f
