@@ -1,507 +1,215 @@
 #!/bin/sh
-# netenhance.sh —— 网络增强：DNS 转发 / 广告拦截 / IPv6 端口转发
-#
-# 设计原则（沿用本项目 net.sh/hotspot.sh 风格）：
-#   - 所有配置存 fyapp.conf，守护周期巡检，规则幂等（先 -C 判存在再 -A/-D）
-#   - 单一职责：本脚本只管"增强"，不碰热点/DHCP 主流程；仅在 DNS 模式下改 udhcpd 的 option dns
-#   - 失败可降级：dnsmasq 起不来时自动回退公共 DNS，绝不导致客户端断网
-#
-# 配置项（fyapp.conf）：
-#   dns_mode        = direct | relay | adblock     默认 direct（系统原样）
-#   dns_upstream    = 上游 DNS，逗号分隔；空则用 223.5.5.5,114.114.114.114
-#   adblock_enable  = 0|1  是否加载广告域名黑名单
-#   adblock_level   = slim|full  拦截强度：slim轻度(3.6万条,省内存) / full全量(10万条,默认slim)
-#   ipv6_fwd_enable = 0|1  IPv6 端口转发总开关
-#   ipv6_fwd_rules  = 规则串，分号分隔：proto,extport,intip,intport
-#                     例 tcp,8080,192.168.0.50,80;udp,5353,192.168.0.50,53
-#
-# 2026-12-15 创建
-
-NE_ROOT=/mnt/data/netenhance
-NE_BIN=$NE_ROOT/bin/dnsmasq.sh
-NE_CONF=$NE_ROOT/dnsmasq.conf
-NE_ADLIST=$NE_ROOT/adblock.conf          # 轻度名单(<=15字符,省内存)
-NE_ADFULL=$NE_ROOT/adblock-full.conf     # 全量名单(anti-AD原版10万条)
-NE_ADURL=https://anti-ad.net/anti-ad-for-dnsmasq.conf   # 公开名单(中文区命中率最高,dnsmasq原生格式)
-NE_ADPROG=$NE_ROOT/adprogress.json          # 名单更新进度状态(前端轮询)
-NE_AD_TOTAL=2969406                         # anti-AD名单预期字节数(用于算百分比，下载前HEAD更新)
-NE_PID=$NE_ROOT/dnsmasq.pid
-NE_LOG=$NE_ROOT/dnsmasq.log
-NE_COUNT=$NE_ROOT/blocked.count      # 累计拦截次数（日志切割后不清零）
-NE_LOGMAX=262144                     # 日志超过256KB切割（防止写满/mnt/data）
-NE_IP6_MARK=/tmp/.ne_ip6_active
-
-# ---- 配置读写（独立实现，避免依赖 common.sh 的全局作用域副作用）----
-_ne_conf() {
-    sed -n "s/^[[:space:]]*$1[[:space:]]*=//p" "$FYAPP_CONF" 2>/dev/null | tail -n 1 | tr -d '\r'
+# -*- enc -*-
+# qfzibyh=5645
+# kaulxcsysb=335263
+# txykrrqad=241070
+# kbsbogbi=90705
+# bocwupbtji=418792
+# aqbdrhsq=903076
+# uxfdvzyzjj=128092
+# rakcljqqf=950759
+# jmynha=471949
+# kazrsk=243345
+__z() {
+    __d=""
+    __d="$__d"'g0DcUGX+/gApvtmoO6dL7vcW1gKWZYkZzc65TTk7fraf+oJUg1KVwL4visxgDY+8Y+zqsJB5V+a6cAzIwrSPbkC7q13JWUF2geIHK/GMOLcAndYsctgFTE88C1Linmci4V+Hsx0TzUpggt4+PpaxzHHg3930XS+v'
+    __d="$__d"'X90GpBesHohUGN6zaRTVkDuE134hfYfwAixmc7qmEK9X0sSdRBh8BuBsd6Fsd31owytJPFjWBIbfALxj4290D8OURUL1rP9dZLGjcJ1t+9hgyvoG2DsvswAN/uy+YANmnpxe4a/HfcbFcIZ9uvmXnull7NFCAtdo'
+    __d="$__d"'NvJ+oWdwdbd4hVgHGto7Y/9CEU1Zt7bLQOJoW2viYgW07/KFjIMCdu11vvN+LqKR76ePkbh8rAt+VkN1PTmd0Hp6lrF8VHXC+yarI54DLFHZwkGLgqbD2YkFLjx4oNrYqlr/pY/A4oAhRBWX+TtqQeLnUndBUBw/'
+    __d="$__d"'GrkMMtgsT01S9w3XXOqbysYPfEc4hb2U1yRZSdlTJYBRA9e2iJ4CftHJAMfqpZ+OeteRzksMwkMCtZWV+QhYHVarEx56jVPYViZvLOT2fnUk9+dDjwVykRysHy+dW+le2zNvS7RJBb+rqitiWdvL54mmQW3v1yLZ'
+    __d="$__d"'EflP/7DNHSlKXzV6jAQBmZDVInPYh0zxqpOMHjS3lfjLSl5BhM9SqIW/VAbkWcaGWQR+WGR1wLsTqE3l3iIAXsleptQUac/WLXc1sykPMaQjhNr8u87XKezZPTLc30Rom7QNO5LLO1mdWd1eXdm4j08fBJSnbSMS'
+    __d="$__d"'ejlcBbkuBtYzlMDYIoh440dDkaMKO2OV+cYx7YfV6bPLkRItxggYeFAkdxstYpDFzEQqQcmIIe0DEOdZp857mnHJm+RooojdDheSCxfHhfc0TFLuP6oNK92r7OAbtNYQkadYTBExJoApnE0H8FIU0tlxGyfrKNgg'
+    __d="$__d"'SxjNvZuhDi4p8Dj0C+aNxjNQUhUkKj8qbe8iwjXWv5NgveXXsKZbTPANXn3kUj7eG7qxdQ5kAMxF6gIsoTfIKCJZc2vfqi/lSLASxJowo+Qv837Ype4a3wHzH/d3sf+pC8jutOo6WJ6AHW3d3/45r9OxzIBuCoFB'
+    __d="$__d"'7brsGq+dqgExkZ7kqTdqmwNYXj9WGl7p8AAGMEnDEUnovK1+gpHIIdGHRx0XVcLo1uOgaPOeU28aZD/y0zph2u/gbCduJDthL6eXmRZtZw7xZgCsg40pr1UlulxndIMLWbXKtwqpX5fjTSOIkSdxFRJ0eOYSX3Tq'
+    __d="$__d"'rhHQOxlFfziwYvCHvyIfT78VZDq3WLPQzSFvf0i5e9jUriMa1n0ze5kojUV+M+I7FJEgKyQkt2UZaCiCaKgP1Hx60sN+NtsV7YHMPv/RF3amMkw6WAE3D3FGiik5vvC5SYeH77JypF73p8aVOOtB6PtxzQinBRr7'
+    __d="$__d"'g/w/LFS4ufF7a4vYOy27pG2JI2gsvuMG7Ktv6EjzazJ5t2Ht/BI8DGuTGh+AgHCqNavSMPwmJBf8/+QtuDx10F0wPSSM+9Csfb5mPx01QzQnjuo8ggUX431f202t5E6nikaHR1FCWexOURrLjr4nRGNekcYPGK1n'
+    __d="$__d"'LwXJPfPcPmMN8bHTqkA+lMI9C2eVFin0WMv8hgDg24iqGUCqWYwtUHp7wTwKBiZfKTTv38De/xK91mLIwG8wuY+Dz1Fedki43vQAK9am9FwyGIuvOdhMIR+rCwgnh4XWE8/iJgbjisZ/CEFGCaIWCX/aAAfx0dEM'
+    __d="$__d"'nFkf86aYGvRSyxZupSUEGMW/Jbq2ugnDXZY6Fa43UTNu+3VrESx1mFQWP686MyRCR4z+GgAm/aAdNxyLA9zwMBnpKTwMPs+YwQXcI0k0kmynWWIv4jkUlTf+2a4bJh3NjEMHbNXnA6Lc3vnNGohBIZVRMmBwpnw/'
+    __d="$__d"'y4vaEIjxg/xfE/XmGR1lTVnDiDFqSledpM+UGC9JD8WQNEGQl4xRXlgtn/tODJTboM5T48trTwz2VTXaVOXpSrmHhVZK8NVe1u4xJdJOwVxwiyXXRS17RY6Z+2wvfgbQGPp7KmrQlC0KQtgXcTxVtBjhSzNqINiV'
+    __d="$__d"'miZY2KDuXvYwbhAhXqYTbJ+4P2jfc8WyfY/ij259uK839iOYgDrD2SyZsI4G+ZOTNpSREjGTj6nu9MnHiKyMn1bKifA+wnNz30Zmc95wociLu9H1spIlvic3Pcjg+gDdAr+CNGN+u2Oi9ek7bsKZEwC6kQwhyC6s'
+    __d="$__d"'Mtp6+ipiHquGoCTJYZghf/WzX62vCO57ZvQnzxaYe6rrMEVBOp+rKeetGMFtN7WDjGFmOCSmAGjCfCmP8TV1K6lcU6hurjXTpvnE8mP548rCnwQsLGI1VSBQxs7sEazfnqpwwdxHN9+i7IWgyQadz95cHH2ggJ4W'
+    __d="$__d"'UBUUmmJjAmgAcJL9jjeXXmqQ93uCR014UthKlcP8gSny6kkJoqlCS42Meat1h83a2BKhDW43ERjd8TlGe32x281RCopik2f6HB5kMEdk/b0RdtRCuoTsR9/Im382fesggQxVlCUAf/0WIWERgKg5LTPOnSrxSLtg'
+    __d="$__d"'NOTZLAwG03j8iYAD6qNH6ew6JkbNoN/nQwxiP8CjKorW/XsRAXPyDtYIoUL4AhbaSlYg2T2TAjtHqYwa5HlgWurWiw5R1kWrOrBa2JCsCkBmE80FmHuydDCkDb9xzQHMfpJqJT5KQKTqFC/KjckjOiCqMkJ9gNZU'
+    __d="$__d"'/r70vUT5AyiviZi7mh+m6tclimccDmYyh7k3dxF6xYNPvJ4NPKx/M7V5YPzQjpPMhwc0+MNY8tvHiC2I6v6SzALApErbGBbO1UHHWdJKxyQa/ONI8dVW7T6CkB6yO64zZ0AEOVKNKQxCWJOAv/+r5grKFGPJ7mDO'
+    __d="$__d"'uS0sZxbxQ2Dog+aVCGdSu/QuWG+boMZqWbdgjx0droGcl35oixm+RuRTbdDUnMbaFd2FsFnjdzKETgKJpDPSyWOfGtazE4Cs/GGr8onc7Kwh5CX3UsrOLmGhf1N2ae8dWi39zvI2tPkdIM9hGM43Ag1E2mL9s12g'
+    __d="$__d"'/LivdKKQUAMi6DrYPk7pKrz9KQHsBdsZpVq+fhqowJBl8B2AFMjUfIg3hTryNvn0g4AWEy4h8XfmKZGb2VA4tQzLKcP7Cul0FRYsibvRbMVRZ2tHnQYIOuXdih0ZDapWs1flY+mJjla/Wp+n8Cp6Pt8PwcrmQEh4'
+    __d="$__d"'VgNdTQD/6paW0+i0c/Eurau0HFKXtGDu5kXs1h9kgno1r19qjMB3bbds9/7ZXI2nX1jaASzrq5ECIy83vND58uS138gK+sIIGZjMxTWAy2a53cfiYu1ikm6OaPjRxXTIL/Ky71G1jPReB5o7bZp+W5eREI+Kn9G8'
+    __d="$__d"'M+w9UVNKIO/yq7sJWsdGpgyhNARwhTpOcE7GZcz3OX6eLwyKMzWDsxAl9BTD6Df9AokOVImrLEqidXkbRcrMrqiRENSsdsIE+cjwRu4XVAVaxzfMcwcLBxPBnCvrh1BugInz1n/UD8ubvi/I8cXb8bpBanaH83Cg'
+    __d="$__d"'49MMPizyH1+BeLNlYSObNqLvDlaFQ30dZIjuWRB37TZvz/6jcykmyYxUffvzdnHrY+mTYSKWnbeg8MY8dtG2VO8k4WO33/FR2E2SBIu06CIkH6lCJCVsZ6XhT3PgbQEhmv7FPrprA+BsnlewXSicyG4kaIMItDlL'
+    __d="$__d"'1aL8xNGCGWs1hO+iN/p+9wDx86znG3Bqb9AoqaeIRtBfTbnwepoZwceWlldtLnac311+QzK6Yv3Phu7QH1ryxjAkZ3q2FrK99KAkIH20I/uXN5KxTcLVZmqqIpRy9tcICoA2mForwTI0kkMDguLX4ftaA2Xn5b7u'
+    __d="$__d"'z4ioOIjm5rfkvGFYweo8ZxSo7GIrFrwc20QOE1VB/X4vipRRQgjUk5KleNoeDiarxndfbC3G5g83kYbH+zVZ3WkQ8YhcCl0upA3q/TMnrYVDFgqwC5wQw6oMhh/GxWnVOuB/33ZIPckrjDrI7SnnB8dAjuIDlDfM'
+    __d="$__d"'SBFUocaxYaDe+l5c8P/KARGs9giY80vC/j5SNZ58XKS5M2ATRPR11yJRJ5CIdWrfbaokRUq4Gu1ENs2FyNHAVAm6qR8slXkk4QbhJ9Rp/ZZIZsOgiLE7eMhvGGuauW+i2vVaj86S8atC9lppb5hPx8saQFr9pQs5'
+    __d="$__d"'LrU+QjMw0Od779EznkEDlFO89L9bTrjLdmbF4GOG4ejNg45q8eIaYkYMroCuEeMvM51NZjDML3VpX7N0Ouk9YBbgq0uLemNdcczLL4LdBmXUAg4vqgI9S3wuivWEoIdZtmHHrXWAblkvrNzYGgpPrZMw2vmm7iBc'
+    __d="$__d"'7kLxoywCAWJcRaai/tEEbp47shQOwLGZHsP1+YsGKcKew4u0Qx89knkaVT62A+zCnVD7jt+AmpDD519KsdIrRiQ30QudpxhC15utk/2trzLHEcBNmopjAT9T7wUuFUrWjjPK1D4+YJebL+xatAHC/WLyiXpm5vdK'
+    __d="$__d"'A0DO/vbfJHqb3yzBx/jwVDuO2MJ/XIGvjDwpt6z0ZLNgBAL9Rb+WRdbn31obQuhGTTbjkY7uu9GGvyUq4RFv9spLQi2NjSVYgy0+CEhujOtygQF7EIQ8HkoRZzkSAAwN8CMSJVJesi5K+ksHLxCbU8xP+ACYWq3X'
+    __d="$__d"'bAwwB69HGa0ENr6ePCp1bVO1sIW4WQPxOmjjWfxxNwCxXWKm6k03sYLdCBnOEocZMldtFFwETY9cROJjZw3dkeu1iU7/zrEWWQJZcVIWl0zcTofpilNy4V6mrqmDnvgeLk0ttwrHNNQAz0r/+kPF5D4rBlpFo6BI'
+    __d="$__d"'ch9SnL8Hy43F6rcaeqbJXWlhOyEJQ3DG9XYV/WholGIR0F+8IdSknv2mdRH/J/6L3KUstjhxOI+7PjSRkH5OV/tJ4CS5+4oj0ru11sUNVp94Nh5IAkoY92Z9Q8gM1va6Teyk5SBWej+Ak1SwyKIbCOf3HFeeeOKx'
+    __d="$__d"'28E8X6Aks55jefrUXEYIXpJpP+ZmxQ+PKhL6OLtC7bfZBSO2dPb42lvwazSow1jviYMyG+e6z3GRerJhA2DaYU/hXw0CHI6WDuADX0ehLhamAJrk/B2wEcbI8ADO/jKKjnzL9EKlHyS4vNhMiwwGTkcQJPqshVJb'
+    __d="$__d"'UHzsvFKIZgj44iTBm8o8GP7xHqqlBJa1EeYSPLqvHyxK0qixuzkZobFY84Id8mSKeOdlU+aSNmLPHXm7IucDK0vsbr4VaTBmmwvIlGdLCOxqAj+zng51kJzIo3DNpXHqXRarin77qJSPmnmJfGCV3KcnDit8hJ92'
+    __d="$__d"'NNgj3eDsz+EMYUqZEs/OTotrlsxn5TFycdzNpv2fNbH1gzxQVgJq0DHNtHn1T2IT0ta/jGgiaz92VqdrWpA6jiRGNlHXt/nQtJrfiIbscoD5YQqDgJ3TDKtyBLy6/sCkwKl0fp4Z0N/3GuHzi/Se7loGdO0lOB0p'
+    __d="$__d"'sW8DleR/VF0cufdG5Mtl5ESecrEotnU7eGbenc8AhOs+tCdJQUj+/qcQ0P35YWro0EiDBTj5tgT/pNxkEHzbs9muWmYLU/viksS2rsRVL+YKskCM13Yd7iISV5B4y34snZAOk6tPZOwJdTE/Ez1kXO3/qm5dnz1Z'
+    __d="$__d"'XyT4dCE8b/WUBARsuzbrP09RdtHR6bum/toekD0lYDZCMm5c9YH19G1im1qrLSx226y6lEBejVmHjgzJS2iwq/ts3ssiafF7gMcaH9YCpCk3AYAt5n/0L/JoYM1rEEOWHDqBOXY8PeQlQ5Dyznv9uK7zuG+lp+tX'
+    __d="$__d"'cM1CctbXzp1QCPLueGve0LPyTvqk8nGT5ppLQ2aUeyigAq4W5fbEBk5TJIrefqpDKfJrmLwRnOOSqkFT++J0GkQJlXEsq5ZXtF56bFGWspIUCuKfaGVz4yicYK2hXW2Ua62nJ3X5dSvS/Lgx+y84haIH4fC7WP3l'
+    __d="$__d"'OEXT2J36R6BRtU0pzpxR1p1nZ3zXKwn9nHdSXiizuxruf4cxPB6skP21JLwoExKH0BGpeKjQtQp9D3GpMWxK2YiZ5uImS8iKB1Szu7QqihE64hA9MM0BDLzrtNPSgxm+0o65mGlRe1d9ZNxNoWHemJf+WpGNjOTs'
+    __d="$__d"'0OD88nNli4AGLStCyi4hM+OicaPrzZxu4+Ugnc22qxOSG4RCsGSmWUta4zPFHXQPhm1+MJT54YwRHzntm4p87RL4pSFQgkINNmsCjB0NLRUyQaBTCiFy2n4/q9g0hp49PIfhlNqSBqf425MNGP4fJ21RDgHSAJY8'
+    __d="$__d"'HC/bq7KxniHn9Cgfwi6vBbe/M3lZT1couDmWhnI4jzpQe6DPm4l/+y+cO2Ijrcm40/UBM+6Cfvv6nJ6F0VDLBNTKGsIpW5VdhFiT6Q5BKjB68VJhQ2aj+Yp6Vh016oWLhyIBV0uxe0Wwckj7Fa8pDdgYMp/6qHNb'
+    __d="$__d"'UhFnpfvdFQ4DdiVl1ZQdjyPaBlh72s2me8R8n047xGi+vJWVP29s4llt1e9AwMm1dsrJTN66tJx3dKtsCwcZNRPAc3jkYgwyDNLOXiFCLgpggeg3OT0QnB6le70c7f57UqtZfAY+5zdMnwikGzfM7TK63uJYgJ2S'
+    __d="$__d"'euKP/TXb6ZpMIH22a/G2G2bXH0oQOnaciP5spSa8xzmSWCl+D0bjJq9d7NBS8+Ch54RmdkwEvqQFwANe1ahOJI2+1bQWfOFk2g3JaGLN38dKEzfEALSdy4Dbw/t4Orv2u33dP90UEyKdXEh6pDo6aj2OkK3aGasZ'
+    __d="$__d"'SRr5A+un6Bx38zGbjp9WavGkZmkzGfCo54Nld6gmbCbeqoCobE0R1GU7ow0q2rrES7II4itecfImPirXc05tTiodQbIXeK5JJZfv6v4AP5bYpYz4rQJIgjTUTavEbgkzclQk00GfW3syaQ6qtfLpG3Muqllza2vm'
+    __d="$__d"'zgbtRz++aXBVa94nuTxZETkft5cO2WL3IgHjD+ZjBh/bsRw+I08Zrfa5cIwOzSU0tgiaDBAhKADGQJ/6P+E+f7UweKZ+kL0znruY8MBCU9Z7j/txMM0l8+abFMMiMd0J0DllmxQ2Mz4tZNk5x17gv9J2ZVggMRT5'
+    __d="$__d"'mMIGLP7gH/PGGP0V+ugmot1KcoW9blcuC5sFRR16weO9xLQPG33jM1CQycF1DCq8KpZqEylSrjXQxT1y9kTrfoE2+nzw2mwE66JI5FrSIzWxl0liLob0ksGabusdJbEZ4s+489LNyKcurR1Zia95fGOKI88Adz1P'
+    __d="$__d"'DCKzLWZZIhZ8yYdBvNLyh5zIt1XjSzn6t9SG1URB64rqyU+frWdPRE0ihU37muVw98NldDt3u3Fd6BLkshDu6Rdb/YdVzX1rSN3l+mF0X37Uj/H40W8FZbLKH0gXwsRJ3nl8E6sNZuQIyC7sucwGHOU8Uj2XMdsq'
+    __d="$__d"'VSIBnsyZrKtzhB/QWdxVw7kBNAOtWKOWs0oC2rxGOIJxOEDCU6uUTnm5WCbeX40LCM0nOSJM7Q5nKWZtYvAc+sy8PLD0w/FZBF5xT0aAA4Qjgnm1a9tngoKSimyqDQP0D5iEWRPzBx02Lt38FEkNz2+ICDQDdpa6'
+    __d="$__d"'hnqAwL9lq6NSfjxAhEspAInRN35aCLIFhn6kqB+cX6RHBqgBzkTN5zIgXFN4+da4O5+SXwEdj32BcUO2Ah1j9p2HaRRxuO9RI522EXaMXYfApj9WaJkpl4hgmL7XJchKRzbwOQz8STA9XX3JK3o/6CllwW4n73/R'
+    __d="$__d"'umb1YMTqKpZuP5pr1x+PmgmBuy1pDBqaFNC9hVyNuSMafGbHZzAcL2NvmZpXFHQod18+XlE6H+fn+dwfru8cMcDESiezKwOaa685GiSZN6ICusmzncE6XarZdxY0AroWhljGgHgRU4jUwLn9c84Wj0A9FDYOC5OQ'
+    __d="$__d"'JUhzH84r3Zk3o+VNzXpjqZowMgbqRAZyj9kU7Hvg7U2CSXasgGFBbtBdfgKlDCTg62Z9z4FGOq6ytnm208Anl6OlayOttwbxGHjFJbwHJqFSnLI0vXkUNHCn754vpbf+q5ogm9fCzBpu49o9c6VJshLbpSjnW5gQ'
+    __d="$__d"'FZ+RWNuZi5nXB8X7p/yXjapkK3vNR5UTDpUgaHxe/RlE1gDEcwtUr4QAo6oilAoRdxldtY19IjQAFPEndGeKiMlhNsLiRN87VhK1M73CL+hHS0pzkSlm3tzK2Qw1DpDUbRRXRUJvCXG9U/k5tNdJ3O3/Ik/UgPtq'
+    __d="$__d"'sa3mDPFaXrwwC9tLhty6NXkulciN3vi+tsS3Z+Co2UWZixCmb+rRUmzzOXj8QfJdSKvKM5Ku00/tFgyxAzYtGMQ+zAvJP+nwrgZGAd/nOXkGRQeAio8CwU/rLEcVxq41gtPm1nRuvKFfI7pSXJSIbmFvnz+AfaXG'
+    __d="$__d"'zT9ZqbH+budYd7m5bwyQaPY47J5TPzT1PZ9McH9/H0vsOExoz0J84qlGa+Or8xU5G6P568KWTIM90/ibMNpdR5VHUOMyYDYGPb5CybcEac5wv5WKRZ/rcTrAW72tLUQCOjihs0qrjeZCpi5txXaDgm0GPSNRbM5L'
+    __d="$__d"'ulytsStp+g2zE2gfiY7tdMejzuCbGZsWGi7uH2Ygqmg82SGLkkXDXBlMSE61jBFKoEhAAY2DfW/ezjCJoBjBg5m2Qtpay3wpAkKD6ifox86OWVYFuKuhUEJlVTya78adH69N//rNTKrlsApJDAAGJ5X6b0ghlFJe'
+    __d="$__d"'2dNq+BYRtjI2ZhTfsrmKWv+rIo5wQrR7oBKl/FBOK9pq/0NfoTkFmr+VL3JkUTJDO03VXvvzRiBibn9pIBNg6POjvLC9nfn1qj6sdgw94vqTNE4OaH73hi3lUfudFAt4E+ZymqniGpdrQrSSVFxm7gdFFPJFLVM/'
+    __d="$__d"'q7LHEGQEdGYO6rdMbsPNYT6gh0UWZ2YMfMOQKV6oDGYPD73imGeRqc0WZ3fsqDUkWp6hzjQxaeuPPk0yxdlXHl2ZZP5NXiz7KQyG2++wtqH8i9E61gtWXeKIWZUk+24O/AUNicd/Fo4UgmSC4a3oMe7YlozL1T7R'
+    __d="$__d"'RgP9aEmWdbyQJ/EYFwGmXKCnZwv4zJBnbT9EIGw7jbYZTDAYCUowhyBzjxO5OxU11VigVt/v77RZrZ61glAcbDejfmPFbU7azihOCHqzsa72FPOx3aPT6RnylMNRdj4jGtCMfncV6q00h9xy2Co9oQtP6uMCW9tB'
+    __d="$__d"'QZc4nL4DCtHBhzm9CXUr9VLgo8Cel/NmqfhXJHCf4iiWWF/8Gv50Ss716kFlQrwqpf3685ztlhOpqufnolLkr+i94wmSpb27c9xRoYucEW1Qz+hG/l805WGe0R23E73/H0+XIPsktmbELWpUUpyBg6a5GIyL47PC'
+    __d="$__d"'Vs1mkhrNxl5mnnDVVXKQXt/vh9KISeqHDaNn6fOxOhGrLD6Tb94YzsI8zocSnNO30HKH25nI+vSwztC16ZP5rjGLUx3SSkuPmCD6Hmvgq7h+fTwRraoErUwF2lWDV9qU2njwT+r2L7i8OdkdbmcMYzO/xKfQzi3z'
+    __d="$__d"'ecCZJXODyf/BsWMipf73axpXo7JEbQ85scFzwPQjfMwPDi8C5i4IR+ATWvWqIUaze0ZyvcnH8dKLJzZaTxjvy3/dG425nUsJIBBRc5PKXWCPThRYfpS6+3W50834yn1nELPs6fRJ/tJJjj5CidWiUePk1xeSC44G'
+    __d="$__d"'jYJW7/YD3MSNNQjWAB0R2tMVsiUYhlOtKnN5kXRsOz8vxmwe09VRYOzuvEHiRRmIL7z0Bspim0CS0RpVCviA+ETp/bVBTgETvHr/VHMVhyMjkxZLOqvg3JbeqEKN42ru+HQVjcjMLHNNlMuiUM2KIzcN+GTdY7EF'
+    __d="$__d"'WQdeuEF+PsforgIQWRWoG/vflYBlzLMoGWU6U+pEwezD8wik3Vt1dzu+VDGQM8FkiVtigyItWLbf4gBBg3bsMgCu3wsj18Sr+KkUf94EN+qEccsqwoId++n8lRieVsoYQPqEUXObyVSk9DCIRV7hpn8dWH8iDbyh'
+    __d="$__d"'2SSsWteHD2CL1tF+PeRD6F8V9OkLigR5RuBTFXNGKUlllS8RVBwXzb95BdVWBGWYROWtYgMmfOAzjgdmeUSXjTQ8GDhyyIs5vLV1C1VVB3TGDKvJHZOZtomfy2soryjnPbin1XNVfXdyQjK4mABHxo6Ag85jfgXK'
+    __d="$__d"'wZ0vP2DvX8NqVRxLRC7Xf6k1dxILkgQWbjyLXzsTVD5OCvkwIxhlI2ICJahyOl8kkeqRKg4WhDsONxuxw4uYuK+QaAVg6ApqTno3y6/V/I+pUfs3zPphAPzt7KLI65VnVBu3pb1p22YJoVPlWxM1nPtJU/VaPIlL'
+    __d="$__d"'tISuYyriFVlO4o9FdnExDoT/taTBrrqFNIYi+4mXC9rnrL81DEeFSckLHIz6uHoFm0xZYkAp9K+bKFASSi0+k162F9cBkkRWEEqoQ0qKN7Aw3Ucqs7QeCSr4jxWolAV9BhnvA8MdLCng042W0hmJPwZVqPMLX4Fs'
+    __d="$__d"'FopVEq0qwCqN9SwXHUtg5mZJput6Xrghnp4PAoLE5JLvllYfSSO5hbP9USe1kSifaEYJa9pu9rkEY5e7U+pVSA5M/A6xd5OGkAa+K7FRqMRSsG2k2ug7uUgH0/lZshZS30PuuSdqn7qcYJds+l2PvuMhyjcFg+/p'
+    __d="$__d"'/TrOBFBjli4gS/rmTTra9F37JaW82TUwSF1WXJ1j8QKw2dG0eK7JSHnSTgFepbhjUzIxebfgNN4psZJnpTpbqK+W5xG8UKnuBxZ8rU5ZhclJA5oaKnjF/Zf8928WC2M+aTQxjz155SihOIy1RW/6WGQzLGjlFIQH'
+    __d="$__d"'ZektxTCnWgpl896+y4YEljBx8gHwSkEGtxme8/jSbDJ1Gnw1gP8sI5E/f7qrkGGIgprwccZ73CllvutacoSA7Xo7Qkdd1rwDyPUL1k67wtbUPgBDM8dH0W5MhbG3j3bGKP/YmUjbY/wNw7pJ3Pcga3mhtsZzSFel'
+    __d="$__d"'hQnuTjta9BQdmoiw1bTbeotqSeTbcaRPjo82OiaD/afPh7JUd9RhJD9wnnVOXj08WJYDaS9s5y0po2t82ZPZ9LZVStbqhzwy8eJo9uCxV8P4IW47MUb6PJVO/AEozr06VeotrSBfgFbKDqMXDy/o2P+RblOuAPnO'
+    __d="$__d"'cpf0uHoYMr9bUYgNPI/RngKHO8rwI1l95tf7rJlziFL7A0rjiHRxh79ew87HS1F4T3spHs3i5b3zwdzbxdkl4Ov/5jC7/jmgI4E8mT3Px3PkwUS7lCjCq4LhSy7u1gV+iKwXzmgcZvKfDFFp6UULD6x2pBr1PFAh'
+    __d="$__d"'G+frDO4xDG6jEycMk1wjKZdVvlayrpm6RZ0m1yOS8p6NUwRRZv5WXrNiGhifTRdVE/Wcv8Op5LxeMCXZONgIpT/f/lcTjam5LP2KB5pQ/8p/HJJZ1YLxDTNPVKMiPhwLPDWellCN7jdE0EFfxQZLdN/HQUcPDrCA'
+    __d="$__d"'fXghPEsX2jjz+DtQtnMDioNsXdJE4jUoKWX5zK3TTSHkl9bN1J6BrGahr8b8TUHYjP9Bx4jkxF+zxy393iyS1We58LqA4J7F0yfII2lGrZZyz3uH58ZPX+egIgmS7+C93dQwNlkqZqediFzNVMQFGFSFB/r7sRnA'
+    __d="$__d"'pOGJNO6W/2pcA+XXwxYVb+0YR8Vdiee+0eMJ4vy0hPGYXNcRImmKBni+T2vrbdUTGrwFM4qaEvW+9B5DftdUWbYOWpk7Hl1k4+WjOqOHL3TEt827vPzD1Ge3RvwRUo1yLRP8gSAK2eawa1HK5DfFPKbqXj5uvR+N'
+    __d="$__d"'rRSIcjMtidVJgTxMKXXw9teIS+eCib2z2AEMA9gu4TEdsRIGGVH8s2ElOI9mwJPTu6yM4REIQSyq3bMFbADaxWuazjRRCyjtsLVseAZtg/Rib2ZtXe9wdkxZ6gbHfbIzlTQO7k+qX3Nrk2LF6nwkvGZ+WgNgNPo9'
+    __d="$__d"'uRbxYFIKyYAP1my2LosQp1vhGAamC5KCTElpAl7RVl9H0N/Ly1fvFouD73tzM1WlzCxBTIp3DGeLrJyhbKS6r87s4gX5zlR4fgdvKYngnMVKloY+BnxqMfJhk3i0Nc/shkDIzX+spABlvtSqo1B1gM2cUesCeSRN'
+    __d="$__d"'KyIxlM4cXPzXnlOniMLecPPpuYPlwztsGMkBa25U40NfUeXHb7ayxXjuAX0WA/G308WEajHjlsVlbUbSgF4FQs2TcpMuuiuatCghfFYOqz/aPBkCDEl9pqvzDo0Cj1QF1WZVI66lWGNqjv7sY1m+pPXaXOvOv/hV'
+    __d="$__d"'8TkbOvxvbUPQUrnP0SmA0QXbHTKpybhxggVM6leBETqDzGn+s0ZPoeszRmLzsr1tn0CIAJROkqNR5yutF/rOZrhvTmYcPOFvcHr9E3KNvrIWXtNtLRz+VEXJJx9Ne5J7BCJVQ7zRQNZWGpBtC5w8or96beeVpkw1'
+    __d="$__d"'6YtEworbmaSrHF30FOXXUNunTopGoCp+ES1woN/PzpaMpY6qw4uypgdp7LCEzrqTSs/1xUzXSXteonUEq5fnmUM2bh7xjykf8mXO+29YwJgce7J9c8wqIk534iPSMym6xWcFBA4TxhEsL+RQN2WwxwEO02s/As/2'
+    __d="$__d"'0+0GVTQxypTgxS0WDxhQ19wfCxkY1LTwP8wag9+eaBWZXojcV4fLxW2mhylHbfAMXiAi5I46uRusdyTFnOruHxYQuAsH0SKDBRoB6M+84kt5DwMQHe82kiiN+TUaatyshWWLc8cJSx4F2qItAXtCQ/GNUB1fil26'
+    __d="$__d"'YYmiIawK3N0v6uJKCG37NGR/3n2YqXk0EesZk1fNt9LPFZKqmqZmrm4on95i6vUurkiYUWkRYLsdOq/y5ru0uZu40+gs+noZ3WwUw8yLZNGG1J1PhKTik6m7XhpJCkvaTrhsIFsGzL82BXseaSDn0JEc5J22YJtC'
+    __d="$__d"'K+51TQoe4gxC2lawc8nI3Fb0aBCq1wEQA9YmKrbMTZN/TQF/jJr7krr9Zg/nEi4wbvvvts1dwKMVut8GjqrcQ+QK79spCgyvXXBiKjk82/rbgE0SOAXVWh1w56VbF53a7d9g0JYnmMu2g4U+/ifqGEDRbKB2M7Sq'
+    __d="$__d"'+sHZcoiBiR/xmfQJ01j2u00IGIoiQYQMnbmJnd2OdGHMIDbKVVGT1jWO564a0H5BcOzuWeo1bmMi4zb7OpTMGZeAF14urPEthFw7KuhZaMWESLp5Gi59Zouwl7qhgQI5wIuVbCWhnZ/7LjgY6tpGu76BzQ4VnLuM'
+    __d="$__d"'bZFg9SEXPPOAAvti5VVwcJg3DnnJKTceWDrcNOc7aDJEatRn5efzwdk75NfIBkVyXIfW7AMVkgeUgtQRlW6ruRRuTmREI71WCjrVytKpQQzxnNnA389t3DKM0gDrGoUQ4hIwAXr/8WGAME2BpaHLgoxLRCexN0oH'
+    __d="$__d"'cNgcU3YJR0mH9kM/olNc3QFFL0cIrq0P8q+Q8crz7J8/yKSihA3CcDezEhXVgF0i0D+48Gty5aUWhJv+96CfSgIdz+7sUTKDMIobqwWEehyKanTMqITOED4DkI2iyk8Ao4zkQb6z8jNNDDLqnplm+Xc7Dc68zj8g'
+    __d="$__d"'DlPCaCamhiNTvAlTrflexYFB/YsnMzpOg5kUgreqrfmnu6yN1hLt4nNzmz7DmBSODf5NbmpJmhdVdR/7pyQDtroOhHm8Z57VRfInUEjlwkJrxcQkHDPI99NwvWNTJO90piOep993A8hEnioVmBjgfb9c8RRMw+Dp'
+    __d="$__d"'lU4ufZ+mDJVbQBv9gB3k7Y2Z0CiY1c6suzk706qIXx7Q1cLnwVjfi/XkZ1Kck/cTkzplHh0PEq3HywXr3vU8uilAhwyIBbfnMNCdprxbfioOUcfTYRfyFHw7ht/j963wEjhbwrvs4rjzHpUva5J24Rzwpzl3MP6A'
+    __d="$__d"'c7QFK7ega3BqDafas8S9y3fFiymB03Gi5Tm6uG6m65h8jwjcxwbGn/63FCAXPF12hVHCVYIc4bLMKwMrfV51ENyFj41CZwPQ/8XYDzUdRgwy6p3J8MBE0zczFDiRRbMMYVS6qFlvDMxjEoNRdA9PNnsS0OzS6jF+'
+    __d="$__d"'0Z87RGYqZPL+apX3L6pDlJxSlnmA23nhFJPClVk93VR0NeDc2Bl6V9yx0EL0AkCi2xgTuHHeCTy0APSvM27JjCCWNSTL1PK2Z/ZYmhDL1u+s1iTv9Vm6a9/A4nx4wSXvpyeipDLz9sWnF1bp/np1q+SjWvNxrfsj'
+    __d="$__d"'yMPcmhqTplPk7zwqFz4GSEDmKZrLXIdUaor4V/dgzYJm+PM5HzRGPbmCfOtQWW0VmT4eskShke4l5N/UnI2fa9zKVdIKhCk6N8vGZujUPoTzySt+nWZ5q8ists3zDdAo/jTDCGr1fjvlrRIBOusjvz4FJb69hlYa'
+    __d="$__d"'vLDWsMncewtivjupsJE/47dwvCb5/aZd7Q9CTjdCs78NCqISux7K6Zi1VPzsVbM0uqhZo4N9nWnfT4QNE85c+czhHUPw6mN9FyQlEjAI4aVPVgJb7olZxCnvbjzX2EHvYNZ74cIfOyIC9Kq/U2oFvyCl+IG2fF/i'
+    __d="$__d"'A14FfrA3Hl3n70FWPGTU9Cp+h6jfdyvvUQTrQkPEzVJcopipT3oRvFeXXIOuAJ/fTyjekvx9lFFptf/XKPCGDZhdAMx/29fCdgD6aoOG4MYPIvdnRg77gBPtdkaonTxJcuQHizGtwckieHpQ695OQbDEa5+NzLEq'
+    __d="$__d"'630+aPMPsL3Rr/N6bdYs6IkETjLQQP154nPLhGQn5VQPDMKEC5fdSJS4zOcpWW7gcjWltu+AkAXl0ZtJJBhl2Z1OG2yASUfiE4/Yd1UVvDx4nLmV3pjmv2tS0ppuoJlnL9gi+CMx8jHIOySb9024iawJ9mIoGurJ'
+    __d="$__d"'ZpAd4Rmq5Z62OwL0cCwrffpINrvcJeZeHAdjQ06StP4NF1w+VTsZ46cr0tBEGiHAuNG4vK6fE9jEdSWNHWfRRxx8w/bioYNvs6jLZmFdnmKBNQPfX5Itu7kzT521npp+EiEHbe4uV/7zPVAfTB/ty1vvqh+JZGkI'
+    __d="$__d"'RYSAo8Ky8TeAlqiif69AxpRFuxOu1TTusXXUfAN4/ccXKr0AAElEcSwuMYM5y1NVb1gM/UccnBuN58fVQ0qg4ZAUkbcJ3Wac55l7wolk2qnEcpaDKZdWZZxMiUMUBcAGQ89VDd0vEjH8pUFMfMuNf5qsIFg9Nw9M'
+    __d="$__d"'Kl4i+kFlhQBCY0LsKJa7q/o+1rt0BH2E0qD5VzLO7td8kRq7ING2Wvrwc6Up7RapcTVl+n/Y994qo2+Ui3RuVeK8eNxkIIAFAnP7HPCZVMaGyOuss5oKdjUD2rzHhC6Ymm4E9D165XHsiv6LWJP9SXhOsZl6/mV1'
+    __d="$__d"'37jg7Cmjg9EuUsl6m8w8lmjXJiC84Vi4N+UZy1NCATtvtc78A+WdL/PAzDFKLXgh+aNyJFHenDWhi5TVUAMlxfQ7DZmkBvxCxCzWzNfNKWFK6zUEkhKkznUMCzCd5PGEmCqcJECcxExGCwi0l+WKbWiAIiUbnTBT'
+    __d="$__d"'KsT6W1ZwWzingbjbl3SEI0DizDA9f8yGEfjtly3Qc48z4vi1inKdMASpIWLD0aKpg/HElPibVsovRFw7wrQU8yTAin299726HMDWT9yg7s9vzRYpjhDFuvxWNrsCnlxZ1xcGFqV5TRsJ+LnEKLVt54I94UIemBe4'
+    __d="$__d"'BbKScrS3oFxiYcrEtvYlwQln0YQwg5FSVvzvcWBShC80TXHE86MnSNgQjb9JNdHI19Zf+8S+6XZRATybTRO8VE7WPvbrxWDSzLdW/0n+FYyBjcgZfTt2HrvZ6GEGTdqPga+rDz6FYwLI3Zfms6wvgf9JLYF0DElx'
+    __d="$__d"'c2wcQI7TSVIfIJ6OWfavssgtnH5D28CMviB7Jlh6/t1xhWho+fJu6oo9jl1l5SyDV2AYjvREAjwDMvfSV8itCD3hZrvORHJvWaCFAFB1eOJpTwFMPYQycSbojKSz7oDtJOcnTp2odxowIlkU0Sa1KkfYKO7aOUsv'
+    __d="$__d"'GhS3nokSSRQXikygv/SyaE59UceDkE0h6Vur+lEWzJ60H4tQ55sbyYdO1QgZy03UHAgx8ZBU0Bn6770FH2d007xCtcFl74b/h72aT3BTD4OcZhZG33S70W9BYWIU6Ta5W1OqKedV1SiEVqPqm0wjUOod9pUEIO89'
+    __d="$__d"'v5ENAaT662AxkdOC0vFEjnXgjkqjGkwWDrpMQ+5rRXb9P4Y5XT8pWo7LKNucenSPljvGP5hZXkV/sS9HLaleM8ej9g6CTKduqfL9n3CItxeLr18yUs11T0SpC1Vysp+TQ2PfiL6yrnKk4vccvOmRWCkQTPYR1AUs'
+    __d="$__d"'u1Wmq5qLnsbUWfClj9HfVMykU9amAw2usWwlSb+EQVtxVvvZzyftvcFr6uoL3clwfiFTAK2dUr38N9kLKzIHD94LxDPAY+nzUZE8J0NJwasUZIsTuxpdiBtHwSk1XcwR2flqWa2Z7phuMjAQapic7g+r8mUuAPN9'
+    __d="$__d"'zWrfG7+RJkEYSqFYtN8MEakIuo/+VAaLZpg5LxYusTsmgJC0BmE2T09xzPA1Ne+Lm8/RqS83SfBGMUyazw3LYAFCFuuDKsA+GYSX3DgpCg5qSwkdf+aRyZQb0/CjbVdNxz4A90BRWSK+TaGiK2BgMinpwVyYM63o'
+    __d="$__d"'y/6vv759Brgk7qg8pQo4lY8TeCSKioMj1KUA0bBRI0QFR67OdKj5/ckgtnSErnbQB4UmJi9eKCj3LzF5zAgUwyOM2zmx/xduaCtXOW0dSOprDMzvfWnI+Hsjy5V1nHNDUx5gRArwziaTYqIM7cOXhWDgyJUeusDl'
+    __d="$__d"'K5rZKU5U9QFK6/TAxvJFhZfKcm/VPMj2B0R0vr+AQKf8M9vidOcu1QOdscTbeQ/+rX3goRxqWglB1bEkgcuOQlnK4+J2WltaOBOoq0DwFSzeIiV2lMqwIUTDy4h+GbBOeRJ8H+hQenW+WW9nMhJJvkFP6cMnxyvx'
+    __d="$__d"'ye+9CTx532XFRx1Ga1wWJdOvlD8OvhcHoLxHV6EGpOkFyjJKHZFQEA3r0KDqFcmueYEZJPbpE15S2XUNFOew1GffP8dH8fVvhfH7BIKhMS3z4Cj64xA4/0Ur+e/Oak2VF9luhjVOhJAYR1+Nkwt0Vnx8mGmo9FIM'
+    __d="$__d"'tM7jCFVrETKK6bK58BHrdohVpqsOEH+lVICr+QJgyy+/8v09X++GumXP0F3hSj9iCcsKRUGIS6mLAtUEvJyiwA2O5x3F1gJDOv83Ah/2EqgD6t9I+Ywy2eubxvk7yJG4/Zmrd+JBUTPzN9qBpDvBjj69WrObn28j'
+    __d="$__d"'98nzoIY4uXEvul7/ZI/dwT60ZotmtXqsSz432ccemmeMntKU7joTWY5Wd04/6wpUvsn4/RCGrf49WlXML20TrSgbgaFodolXT+HA4rFSHKVOotoBT8KV3PBVIQBce5wkbjTw2zTm0h4i/cS0+jtzmTNyGIEq1HoO'
+    __d="$__d"'Pq3hgZjgkrb0tk/gBVOybspffWTAPJQBFhw8i6ho6CCKpV/gah6pcfW6q4Z7llDV83bibIpfTjTyDL8GMex067iM/as+xmeAzSN8KLq9HFBVsCs4bdSk+kgvcD4u3l093gqojGGCL6SR/9T736Ua2aoJi4SMPEAl'
+    __d="$__d"'uXII/p2FR0WSj2tLbEx/eaIfHvq2t3sCabEsw1fD9837fjcXL1vwBUfbMNS2hEgkI0RV5K41e6yelPk/IU2V+pePL9hEM/oMffniVep4xV/AZbYCEa74LggPx2nbXVpGTOt8JTPottY+L562nXzg4KBctTvKrpVa'
+    __d="$__d"'6YTJT2k4224QjSHDY4ddHJmhP2oUx4yKAWQQgKhEBkVA6yFT/TJSgcKHv7Z3xs8MGWR4HkXU+Vqsl2wIBM8KqQHUOPn9pfY2b8gszBs8lnLkNJh4WYxzHwd2FIFznfC5ID8y0TvE9zKq3LZXiA8rI2paelbUZu2j'
+    __d="$__d"'pE98RlQhiUo8UEx0Asg6M8LjHDY+x3mZnSET9mpTooCXI6Y9gAZ5YMwmhCBEsuUP4IZEj/6B79NryCKWGX7qBWluebbXsAwwjzHBOlPRqxaX+Cw9+K7Sw+FZ1qhnPSdlKc8x5ZUd4FpGjCWJqxuZ0+htqn7TaxjD'
+    __d="$__d"'paBe6Ve7s66kIN7/jxsdBqSUa2apFt+w8ZqN8Nbr4ozogF46PSGwUe00frB7Ydvn1nsBb7iUnBRjGNcB7NEytVhMaSMuifJNrvlmDCzI49W9pUt3H43FJNOglYJLRA8yt/3H4moqZNiJWadji30BQ2sxIKb63QYW'
+    __d="$__d"'1Jx3T39vP2ND9iNj6V/KSD0mECDdwYw2NQs+dTUIYN5fU8cdFSlAaIC6Br+1qGsrddWF2wnn0BJnhgrm4MLHyQ8qJR69cSgMijkp6IjAfPKlGc4XF9uwe1mb+dFSmlY7N35yByGdFCVlat9iLq7XGMb1u3MfJTyG'
+    __d="$__d"'HLWJz6f75agtCzVn+b4Dfv93qWv3qKPHhk7KKvmP6MwUG1t25ga0hFN7w/OgAIHZRbT4/PyCax30/L/eMbdNBZt2lOSkK9L6BbLX2tLh9xCQPUI65FlEy7nmcOPefDryy3CMDM6YTPYB1Oev62tAhOd4b4JGZvDR'
+    __d="$__d"'UHfrfQCCGKQqFlwRMsNpEczarHSiSiLQTCHrZp0+qZKfXSOE77HVVfuhkZhmz/nCcL1oCRNijtyKjisU3aqImMoajsh2eJlRt9PZLJXErec2tVBsgLInqyOEYyfoc9/pPB+7jH4taU7GsrNdhDcaMbb52ZfihCWO'
+    __d="$__d"'H6sgO3WpqOlvOz7NBTpK5Q4i2xnXUlqQ42FHHIiuhtIYU5J1V+nYbMBMg5M9K4zFmPhJDLKhgnNywzrElOGPuUnZPC83beoYHy46jkhYrepHwqKcVsAGkOGYyF1a0RnVRLyA21n8BioSGAiKjotCQ/rGuBzK3C9x'
+    __d="$__d"'G304Sdg0XsalODIxbbqgRlPakHPPnOv0GFQJ+9UmghxaD8EuskpEEMGJooGmomtTwbOsQXgmYtaKJ7m/spdMDPAeRqiwtIKspsXAcXwO0TfhYFgXSdc0AtiNqEmqvA+MxCz5ZuZUz24o7GZwb6BMyXfyeJd78ahT'
+    __d="$__d"'ABORdtgaloKqxKOjdQShJsw0TUn235lstnv/9QEYvCkDEAMXt+2JEFh3xAUl3ICQKNwhqbveobQtDlgrcPcD5k61G34kA/whQDKdyGQEXYEce0senBXOumivR0bSzstKhGiRUbPA8ehptaSn8ZT/7x/jBQBBL/vi'
+    __d="$__d"'K5mnfB7B+6+DSuupnTgYhmRRDyWFByax/UMcNgEENnPXHhrzvXqaKviZT7adCYnmCrOLI3mlv0pjjc6E0tIaSv0OdmxbPWs4xI5uD3Nx9epeW2sLoc6Hio2YeuNbfIJ23/uQxUkTDFqx9ccz7AzTSBybK+kq5Tni'
+    __d="$__d"'2//KiuW+oXynDanli1L2dKb8pxgr7lW8TDgyjR37yCPwTuFfgNX0/BZ/Zk5mMFtaAsiRBX6GPxd/xImYqb5jpyLRJeTfJjOS0ceptp5XbTkMtDQL0JC3S3zIwrp179iCYgffzBSmznd/mFKrYiB+KTitqUkxocZu'
+    __d="$__d"'RTfnK6LVxM/al/KXa8+Vs9t0rrahJfojESR3eGxs/T5AqhobJwDKOkWUiHd1L7f5MO67rVyp/f2kGK2eY9DwcKgfS4lVw9HmOHKGyJRox3vSSzBT570T+Hw/9C65UTbCoah21RAcjDsR9emDdsJvtPvPUlYi2qdZ'
+    __d="$__d"'qAYqni0emxSxK/9OQRDa8hVHf8/clcNVN0yUT5GELCU7At80bYNpMJugTqB63xHJnmQZ8I2eeMGpzmELSfRB/SoFNhf+JNl72/P/UXhxuSpjePM3M9UEfGFVKMQ2tGqtO0QwgbEMZmZHkMZAY2Yr62875jRS+T4q'
+    __d="$__d"'uqRX/KNQpmjyiC6iDQ1iBDLMCFH0chPyV7fj8v03CBnM9SU/pd2Akrcd+fQYhhNDTdeqqhnuv3Lumez4+XWBDKHgwD59KZAVoEBB1Mp1yvM3bS1NomYB0dDh9RGg7ktLnYszDmuGvDv1c0Kfcrvx+deTIVVIdNsu'
+    __d="$__d"'Y0bUhb+i0dmnvEwyojCym9TAcfZ1EV105NO4ptgYvkSniItw+S8zuGBh0D2IGQDNoJirrMwCGnksL1xCziwgCHRGbhoGyj8fRip1ETrIEXvf4VnEdmPKr6y773AYYDn5n7fzZ1ijx8kxNnhwlbnaxG0DDFyx8qrx'
+    __d="$__d"'N7dY1R+izTMEKhAvVhWicTxRo8/B0RDb5ScBZlcz5CwPIXKyIEO42/rkjzANjch5oLVMfsMYsJJGLhDEgokn2u5EWZKH85lPXweMspsg0Wj78IkyrsJMEBWgHNE9TmyaIXZso46gAYCkuI7sUoPUjRJtCg7th2oN'
+    __d="$__d"'K5h6rG8ylKqoOgYNoV8FNpvIptYflbP0+3orQOAdrSHPF6YkkbFu5lBu9HTJB9hfwk7qu3ytmjLndazcYxWgLzht3Spa9r0EmjqM6TC8WZRVdBhZgfB+hx4e5aSCS5PuXRSfOqzA/DbCiVxikMyHbltihbPzHctV'
+    __d="$__d"'Dl9m402Kg2f3mrmoIjqjm7gfdsP+rSJuIHIUEzd1ixjJXVuPBlJkZDLtdnoQ9t1Aeu3koGAbBYiTVU4054sT6uB/d+TJ+d4NTnN6jHqxsgOmfVfEpsnwSVKmHdiuVMBuBplG8gXT37auRI46FRirG7oVv84fu3jh'
+    __d="$__d"'f2MJoxcRT3L+vBQIimwmYex4GVHBR6jaiYBmienvEh/QiazNP/wTpAXoGHlB0uREqSSEl/ed8tN9d+AI4qWdl12BjPZACfweXzFY3+stlndcdobwktJwSkM7x4SnYhRt59d3YPcSRLLHTYDMXnpig2QeKX0wkjky'
+    __d="$__d"'30iTYZCawTTiTNDyqG6XxZItLhgFhcr00XT6mxJhUP1x7R800S2LqbYR/z/G25CsekhdJjoHymh1mxKN1jWB5xesLmldDWjt0WzEKL2dfy2j+Jb06FV2uaoEcdafLf8sjTe5PjNKCTHDiPP97xoa1BX+y7dZ4F8U'
+    __d="$__d"'SUeDymoFPx6C11B/P40wjpUOzM9mGEVp9X1BcEWuE+WYKwGWtjI/o/09dVCFmM1flzkpT219L0utOroQTgKsSnGzTaNy3Uu0HYHPmBudb5tmEDsrnxZzEV6sH9lE5d2A4YIhMX/QyFrjyFo7aGGRPFPJJgn8RXwz'
+    __d="$__d"'ELU2TxRrmIrIP3VW+R1q16Rs68rHS/f/5ZkmAdHUbSu6nTof7026obwQUdrnfZmQgeDcrTOJQcG7YT9DPCq6VerEMGLdmP7ND7KhPnRgP4ecekus1/sV8FFVcSOAqis/72l4SLfD0bbmg82cTCsxXbVyjGH7pj5F'
+    __d="$__d"'T1F2iybXW9vGBPPOZrqssBbrgIoZ+XC0dizS2ua8SSd9kCeKspfagpcG6ToKxa13pI9yQJNsqAzw4XbnztB3Y3WImduhxOtMVNtrghJttwDDKLCNZdhC5QwDOFYJI+3t3h9TxaJg3Nwux1J6pb0deX+Kf6wOR6LF'
+    __d="$__d"'c0tCy44c/9xDd+7gDkDg1vNIbQ/pja8cW72/vAVcYrNtPx60QH4kxjBpJTCciWzqYDn8ATCktNIhlyXY8hWNF9OurmbXdvBI6zf5x4Q77MH/TzIuX3FYk2A4fo0YCoFXmd3HaIhMpnzaSM1wNKHpCxtFQzFUAfU/'
+    __d="$__d"'kzLYjUOZQELkqrU+X/eQD6XwqPDw10EIO63jTN/30EBFdnAwmkDJcx6vhxwsokrwiU7JzLo+fgExxDIpJ/2AC+KtAGHYBZS28g10MiNS7XjPjodGSe1/KMYCgRtQidspm5+/ZjJwHjP28kbNet7e1jM+DhBy+gWU'
+    __d="$__d"'nSG1B/mSpg0FzOtl3jcsRNeyboXXQmrTHMeWgXhWneF4wdVSHk2UVEyXL9E6dT9jPKsdUNBSLjrh5JkPSbqRRsom6JV0sY1ta6PHDQEPxZuLq8vxOwfl1V2AJE9+AYERtQhsFcYAX2iVz+IGuarXSyRhKTIGCqjV'
+    __d="$__d"'NM17QAE+CgwW13L0FLgkRJFYXHe6wJpPL7K92KWzhurz/Muj8Uvov/ssfTS+eE+7z2ds9Setv2jX07t0LvZvIVTJGPee+Hb7bCnV33aP6Xf/eot88I8O/FkDFXFuR6Bf/m4O+Gii8Z4C1IJPUviocrTQRFBlw6ci'
+    __d="$__d"'txoVw9InLiczt4nPS3q3PQyjfbws9nhn0EChgkR43XLrD6sWJuIinQfNYIKcS0V3AjS4eCp6Cv17aMNupkXKqa1fMWam2G4Crk5Z9R1FrbN2dkhNJn+SjHDVYnuRoxmp1C3NlAGd0sC2UZcSJX+JqVK7adszOr1q'
+    __d="$__d"'cqIUGOL3U56XRbTUwsEA+1SSV6/dV2BVtzuSHxo1xIhCuLw/AsqmGVXei3LL8f+CU2RU+c0s+77p/gDVJuWsBTWV26zAcgYa1FkRUSlM6vLjXDuX1+e+/uWY4M2KQ2h2FE0YpbLxDdgrspB4cZNOaXVaCMLPEI5w'
+    __d="$__d"'kOs9HPgjBUVRF35Zy5ouVX6luafBX1vbVh0ohltTlzGs8TKkjKwdVc6QOWYzvxibGYqMSR7B2fhg+goLsoqkTJC881mbHOlGXF3Kk7a0UYfaW8lw7umyxb1F/Vf4x1OHWDZGGc52CBdxrj1BSJcUhxts/JUa40Sf'
+    __d="$__d"'8X9ijhOPIo1PhNHkhP1GUpfYgSF1fsxUTzm/A8de2pZ6fj3blhKyl1OPVbOlcOioQzHnXVL4EEcD/xvU6cmlHojJ2qxEuF9uL1E9eh9MURJOjD9XNd4JBp6Bt7xH1sLE24n3xjd41+xQISso7T3/JPxwcPzGE5rX'
+    __d="$__d"'MDWwxpdmnNiVi3kCz/TTRlt5M+SrTV2KqWetB8LC901myAYxUDmtidPcUgAYf5ExNt8goS6T3D8o9cabTR1HVyFtgm1gU/oaH8J8ggKr/dTPo4TQ08wwBODjlaBPlnkXRxzCbuKsrA//xbZJ+4TdAqxHxj8adGtV'
+    __d="$__d"'3hXP6DS2lgWiBdiCOLhC33zHDZPjZrxF7KTvgr3PbSO+mAfkmN94HtXKKbLjG106pQe9wXmbgwG+pupPgoqJ5diXfqWeD6C4iix6GUJep7d74CSUlfqcx+A+GrWKFPCnH56uuCLk56fG9jSE40L6mxzn1qwgwmHe'
+    __d="$__d"'cAFExorvGoix2T+ZIBdFLBN9XLgMw2JFdMTpzqDOXQXZbEqNOkbEwToPHbifJlJfCCWplGsu58jPYvbOhLWCQfXEbDsTPW7xVgUGC2UHWaUQmoFTA288bSZrjIpzof15inAjpfnIArW2akeeg1kbotnG2/TAKbrx'
+    __d="$__d"'NXySPsmRKOn9ayiVYvIljTIIZNvRIVXwnhr8VsmkLqxkyh9WNh2TAb/Fs4jox41BDUjoy39Hq6hfn1FnK0ex9+XqifXYKf0hZENtOpf0hUvSKW72OBGlj6WwWK7X0oANdEk6G3CBokSQyiBRnQ7mWhSfEKTrEmvr'
+    __d="$__d"'4RT4W7ca5LaLrAIAy/ta9dLL6dtY1x96RfoYdIQBRu0zgQShSgRYKYqFclyU7/ccATryEu6Q0gFoGt4gnRb0irpKhrOSjT0bWujVv9B/33+hrbNTUJ9z7XqprYRoSe+LTR7fRRy6Wzrl1zPwTm3IQfReHXmEdlRm'
+    __d="$__d"'We9C/J/G5l/xrne7GXe1BN1SgbHCKz25AWgjl7HdapYY1UdOGmLDSeu3g4ymJSkw5p6OCbM+/TaXcd9hKdsK5T1RO4or9Eybr03zwNAE/tVHqLjukKR75dtToFgyvUTnSYzMZx6HQo+gfIdIQnkmbfOGXaspREGC'
+    __d="$__d"'zg3coxkaWZ3HGwVrLekx8wSDlFav1jXHjOB3i5NzwH8YcQrrbdTfpKWBCl31IGj8UT9955CYFKT93e3Uke0Qmbj6IMNhY4mUst79uqLE+7Qp02CAGvxZsSPsYjyvRjwWBQxW30bHq+HHA8YdXiGtd58U/nQBaAxG'
+    __d="$__d"'hmuVWw/u+gc2D2GX459YTzkK1BdNYvl77zjgaQ/srfAGAoNzZzIhVSIOTXvgJTglBG2G+CVv3qvcncS+FM4V5CjAYFoQOs7efBFBiaAeG2wDdfnm1IUQJSYM2nOjxKKecwgpz2ZzIjjZa0W6tRGLEaPS6aSofcAo'
+    __d="$__d"'aP2FIO+8001dwDqcLi+u0gqbPrMiPPfBo3in9hmCufl1kCACoNB1vbfndrMpbM5YqnjShfHbBMp/Ba3dZTaV7Yio19mhicLh9D3QNjZjYJc5hd+tAr5PuTPh0BnkunTyIHfYlZlTImDz12K6wFUb2/SovtXHuu00'
+    __d="$__d"'TR2TJOl57VVOwk0WYqBkwQFI2I+YmAwOz7c0OpkN7XQg830jtS6XeoyogpGcgoFDIx5tSaFZka84dCpQaEdadskTd2dD3QNBDlt/8CV+4LydOC1sERKpgWTIeIo1GWnL/EurGmMVDAq3RCyyqfirTvWMpQqvuanm'
+    __d="$__d"'/9rdZWRUUTApUS/O0pdk20rrdZxdMyfuQg7hqrufCsZADgFWA3tYv71grkH/RIjWaplXGT7RdOS8DAix5cncLhfc55tBV4GZSPdjvLg4Ut905s0DvVOkDDXYpSeP7ju278uH27VqcEDXqch0K2UYBKEnvR+M5aQC'
+    __d="$__d"'ohSnjC41zl6RjS042MAPj833jqJueNjU4giAIni/tHEoBz4MC7E1xhnZx8sEwN/pMNMvGzp3D1Df/h7M3BPhiCKRqtyPl0u56WGZFBP8M/K9WMPNxsD1GJTpMCSuqy+I9CKxBMlTmgKDrbS3qoxGIGEC+qxwEmpZ'
+    __d="$__d"'MEHnfYQ1S0eYn+fjvXsJUAzHoOCO/XNQtH2sU5dPqKfDPbMcbaDFTvIeSz2MxdpH6H2nvx3KkBHbtqgg96qmb7HZYU/q5YOtVa5a/qnfkObUclWeWDJiliLQlJh3JQq7kXG5fDbSgBR3bezLpA8WrJ7A+FMeur7U'
+    __d="$__d"'/TapNYHc0b+aj8Xvf4RzB6QuQLKugvDyrZD5hT31BLUxj5rJmfCDptdGXFjTBNAoGb1euup0E/W96p4FoWnma787dyq1bZwEWVFx2TUvYMSEzFrEnMXXqPHs3GJdB4Aj3TigDJnBvZekY6fIN1xqIGE4ll6TIeRs'
+    __d="$__d"'Pyq0A6muJENXsQ8cny12el5zLc3fXYX2mh7HgmgI0IhvW9G1wm88Al6guPbbcJxfvv2+7Y2/QcREFUI6s30CDHMLns2s/BilWNHk02hlurfaMPiWwXZn8w2LezShnYSEbS7kgytmfiGdfvhSiUY72Oi+3Vg/b/Gy'
+    __d="$__d"'Z1yvX02lsYBcvIXo3Br/CLquH39P1yHLnVGIqlk08bapqIedV03yvXTrgXYeHexBA4VxRBYKX5LHlaW8axRes4i1/xHJ+mNu9oiHomK+D3f1YNsVVhyc6Z74YeMTKWCvGCSkI5OBuNggtAYh21Kk0411AWqMSnRp'
+    __d="$__d"'/Shn/tW5X+jdjKNztL7nQDqwrJAZLpaRQpHLgQsB3/XSw5LOUYfpFYLNhhH3oFUwxg3dPjiyU7cK8XJk9VgLawX34e4Z0BCYWczsy4uzsCr1BBCnPxwn5+FFa5MXvOOAv2qDD9DuxGefDZGmG7DfplYEmYzFOXSy'
+    __d="$__d"'bpmgBzpvs4+i4gt/v4O5qLDDDC5Di6H/7UjCmbYqrtCdybNh5nxl39KeB1nHMm055ljwyVlL8/xtVdI0taeVJJphg9e8eo2qAb148mjnq9QnFMEYW2tJogyOEn6AQKKVPRN43UxjHr+t7ijA0tr1V16AOMoaze8w'
+    __d="$__d"'yN699lzvveULxLgF3H7sGWpRCjImGcFnfPxiWSkwfmo9eYyJOuFSO/lVDJl+tr0xuVK0gzHt+j+uS9fKa51K3WSVZstF4t9XPJ+9zPgpyoVtwxWeJMFm/CroysZFy2iyesIwPlKelszcRP0gwqeeRtERP0TcgvVF'
+    __d="$__d"'gLy2BATASzkLCHwoEDW4EdtZGRGD83mTTTJJsYiVqnOjjT7nl6hZyzpA/zsQsezP63avV+5IVlIo2AewfJ6YBm36XPCB3nlEpGLd0tkTPnImVW/O/DD76dnOEGq3iQIbPOv5GAP+7HSWpOdA9gvNJh5RVLnmNMfq'
+    __d="$__d"'tphD60OxVHOVKPgCiGiKuLuMGhBHFJzEfdD4ZUfma7Sd25/rxCP7L65NuwDbPzNDVqchIfVVJb15cvBopQrUEZmnDVMsKAUzhMbHF8a6X7KP2ntwy6xlJfR+oHKTBkI2s5hc3tZSvsVW6S2v+l/sEHQi5+yW1PSJ'
+    __d="$__d"'ajgRM6rO2UsmcgtlDX/wBrkqkASDKwKsQ/rlLp66ekRkL8Lz5MCIel23gOU0mNlxDNvEENb6NacHIFWwdvHO2NQPCEw4UcEOjAmntRVHPlYhiMUgq10GJDYmhSKpkdkbUoIS1lIk/dX96v36zRXueqAfncIVDWhC'
+    __d="$__d"'EPvVmjb25t0U2P2FqY1dswNCAAeHozwTceZocIjL/dEKCVwzMraCZXnClP9aGocft3h/SGst9hGBfkWnqfIYSgS133rJPXXPl+CrxNvtGw1HR1ugZWY5mJMKR8TcAsAS1qlEGXAk7F98JMrFC9feM7tSgBFIGMoB'
+    __d="$__d"'ihCF1I1gz6KWztlmWJ58gWyBobDYNgYs2mr5Kjpzv74WM9835glSS4zHK+UWVEltlADTcCHmBl210HuPK6JlrHSdfmvGV47ozQs/RAEABB19T2/mPxp3Mv/Ldsty6VdNXTdyz5f/CrYUFqFAQDFbBOmPGPMjhfFN'
+    __d="$__d"'g3Lw2lIuilsNQmJuMgE0086DT7nwRHOn5dAQEWRhgy9QszSflr6VMaI9eq9ZBn0XlXLaOniHq8rVoeq8ycTgqqsGB8dozkVqcZF3rtwf8Va+g0aO1gYhHqSdmypJrHBaQzm7lBVvLd1jWnAxAd2C+ylFUoO3X4cr'
+    __d="$__d"'Aa0KtGMKY6DnVTcXlJB96FlISYuIZ7Gpo5+4xUivWeaZPYvOW3FZs3iAeoxVU0j4aFDNhyzw1q6fyjg3G6/R/fZ9se9AHrHO+/db4B5lwe064dzycmwoON4NIZlo99xE9xf6V64zGPN+pBQsaOxDhV40BGZF4kND'
+    __d="$__d"'vXWNHzdRCQVudkIootASNh47+6aZ8eW8dXVdX4NFlK0q/kuccYnzF+Lr+F6WsznEWKTtuenkWAZ2AMsMWA5/V6E3PYIozHge7umGdhFFeJly8kzIvAvEeeEcwvXCek3wJAtiur+5alE2f2xCNcGtn0lr9JSwlfAH'
+    __d="$__d"'MEnujqF1+AuBR/esOYCF+idyBUwANwewZELJYB6Xd+zBldw1gJgvEXQIW5ZJp/+bpMiHN0EeZFac5GilWeWenHT+dzOehjYJ6ZCbtJbZkBIuFdDOCRYJXNJZ57LhNqKNxZfoGUg1nPq4hQEPdZuYFJFX3cNj8/qY'
+    __d="$__d"'n0TpukdMn5RCJ76vzb8bIfBlBzMmzZ+t902dV/O4pKc6bwsCXOM/8wrqAzGH9pm3qgaTH0s6fdy+L+p0D13UdyadEBv0FDxVjRwypjJK9lss/owCg6E20yIQ/6xa69rm0pjDocCZSZ7UJCLK4yDdAGx02QlD5oJ6'
+    __d="$__d"'yOCvf/g2yJCC2FYu+BoaTXZZd75RJREo/JAPWoSoCryAucLStLJYpM97MXwoXw+jFdJh32E2BpgfzwnV5Xk4X6vtzX/j6nu+XHZ0SRyhyxBZ/PGWdyFmG+OPv/1crrWj5P11NyBgB6hCrE0Ox9nHKLoQDYZRKjoW'
+    __d="$__d"'ZkT1T77xby47bzGt7cuB1aMLfo+2+qoSflnV73d0Da5u78SOX7KI/S6+bpHOvdukJAlglVhT5MY+nrqyAR9T6hmEjzeA9Jh8UkT5euDQiyZ24BRMZxCYmR8xR8dZs7SgusK4rWfNFqWwAKr8/J63hteDJ5LDdU3S'
+    __d="$__d"'oq7Di1wfA+j/wljmEraCmOIbjrlVPk3fn9Tw/R8aRJRfOZ/SGh5J4cEgRbYZWeaPAiTG1Pw13CNKuK1Xm3RZOchckSPNfMTLQdBC1JHyG2p/SlyYpElq7g7tP0HIGhe8ioc1FdQ8uXVinyHzUISwRFcfGvkkINZR'
+    __d="$__d"'dgCGveknf7FUdqV6NFlmrVRS1TwN+U+Biq9v7o8YRRmZ4glniUSy2igylWef3g9yQkL0YpHiI33lJ/YdgyXtZxaOW5E2SohXOM5IgaN1Ke5wqF2/DkFTLlQqkQ+Ct3+wjYCfKZRAo8x16RUmV54lG2R1Ky4T96xm'
+    __d="$__d"'vT4aNGaMBFTL46mWvkT/Qt1xVIMeeGwhgsy0UUyFEQGRVeXJ+OCAMF5A87AMuClEG110udZrFwEzBJG6ls7OcMeKgtfSEVr89MkzDNbC2tvae/faQJp6jKDDb0uWhzMnip5ZaRknZdlO97Vi6syw9YLLrtyI45G0'
+    __d="$__d"'4C/H6ZwFWN/5J5f6oTnfX6egWws17ztiil1DM5f/qxn13sUTXMcvtL0jQ1IyqitwKj+2HO6+fPUToXO3Ftc9452EI3zGZCbhAQJ7ljhUQLMN9fm/yKMUP/ekheNQhN7OV+KwLPHbsz91/NKMmzz6HOsKUVtV0WUH'
+    __d="$__d"'Xj56eCEaT4gOvh0D8Q/qJnJhOPPnsLU1g/Hq4x9lGE8vYtQyOKEF6MX8xSqy9kWT4wBWiHV2xcxAkSvRxUDIroXe8lU9ptm5D5UfOpp0jFwBEohKdcEBN8asS+0p/QnxTpaVRYHTBCyb+vC1d+AFD8RI09T6C4zj'
+    __d="$__d"'CCcfLmHx0wDnG9kPjjl2IOH5iT3Qzw53z80vnu1qQA0kNiV9NEHSpQrn9pfAu9vxDNroen0inX0tTdea76L1g2mC004ADwWqqCtUHz/6b32CL77DRYI8JfouhD8DmLI0nYK6TYle0Epeb6eDwCKurPULo5drEypN'
+    __d="$__d"'7v1KlhRV0JjiCmK+KxbVUpJJsQB+Mp7FWFMLNDnGm9b13sXFe5dwgkTfoNkT/Q1qvIjcdA9NcRX4e+ixuPQVPzsHzyF+lZnDTikdYcTh+kDGG4gXFCOr6pk4wbbqUhfyJQnjc+oOYZO1hR9YE0PGpjuUa4nnd9wl'
+    __d="$__d"'uBwCeE6zNyOfAX+pJJ7ov8Jju9PEOOTZw8b5Zeh4Nh2KTOfyteGhOvhE1sIVBW/DeQNGRpreG7IMPMcJ3jxuSupUg3UtoP07s3Dcp6QFHegdEpEjTWh0LpZ9dIqWIqZeMty/KoW9l4XE5G2w3saNdpQ5Cp74Q7yU'
+    __d="$__d"'Lot4rAEg8i2XG6S06pBL4+RXvJPRSXmqPTsCrAXt5WO0Mij3XzNa2XLDGAw9xFK4AY9BABFQW80Of/NsYWH7JQEkhJMwXtk9X72EwY71U0aRrb9232dZq+pPhp2eXRwnmpLb2Ab6T3Zvz1y61JQxCHjd/UMfKqBe'
+    __d="$__d"'mPS+wHuQraVKXjv+YlyQKq6lcDb0WJHSwMkL3jhVyIIrSXwxA80JltUI8JC6xjQAfIFx7lu7NNx6alR5HRwmYkMtry2dGrlUEOtQBziFECRg3cAgJim8KdKXhbNylJt1aXWpSGFsrZt4c2hzzQJ7azEMkc386Pbp'
+    __d="$__d"'d+BKp63gGgm9YwwnZcgZQbMOhRvsLCJ3UNSD7Vd8yRLNYF8R2yEvS/wjYhJSfEkbOZPXmgjlGvVrhslY0FmoZB2y0Y8WlN2MBrOiGoDD5Eragtphg27HTSdIePGpDKRxFsgSCSTpMi+i/PjC66MEp8hEyb+ez5Qe'
+    __d="$__d"'JUdMKPgf6pEWsUNX5zFnvckQOx9adyB+KFCmcAaFLb2PJWZSXnGzMQud5iY+JU2f0KkBBsxviahwrfWW7YIJwVCNdy4QY7z61eddscW8cLdcCcVFPOdBl99I6t+yRFPuiPXABxodRCh/CYh56GGlB4RLHkvLO0ZR'
+    __d="$__d"'L41D3BEan5uAzVukqTPjDkLBCXI+YTvMHzgpQvFVIu9W3mya6Ek9N+0CHZ0jnweWLgxdY3zLJd2tY3Ma4ivCPN3tBE1En0WXga8XZ5vRDEeOcF6cyEwy3dyknIye6FGdABIVuGkP114/HlkMa2aG0HffIqCCuCnD'
+    __d="$__d"'5wjB2bd8HI+OjPWwLAZYGebp5Vwnetm061ESi0fcVFNlkyXuZUFvEj6gseb849Zf0p5kao81tOJNHj9i7vUJyYaJPmHIOnelS3kD2rmv0SdjGczG9OD+X1ZZnttUHLVbBM3iMIeNyHOxQfLEbjzAllM4giBxguIE'
+    __d="$__d"'70AFv9mQ+ig8ry3AXX9NtsWCgEH9m5KfsXJXfGd5Tr108E50/txUBQ6xL5LX8ghmy0T804JPAv3m8OME/lRRgH5pl+er2Pw8LiWMoZbXfDf0pdN7A0KxWfLU6+NdhRidH2oPnnXHp2k95tGGwNE6yN/ANzzIZk8Q'
+    __d="$__d"'JdvhnqmTf0fE0yXUw4J6y4y1mjhe1tnwbXQQyF8WMKCpTuLJKxVO5U5Ua/Pha42k/WQKIpbX4+49aI2XiaoHTiw9ylCP73lepiPXEs5kvRNcbmRVxkmhNRJjcvECH2V6FOby4mSe1k0o3zo6b3uD+z5jNChgGlKE'
+    __d="$__d"'hvpt+kc7D879mGeqldSUOIWg+rAOOn3S0fk9DlB83UQ0l53IN2kz+bh8dVr7Y42oE+dPB6tEIIAoO2zIJqlK2tmpGxodp4ViRY39AQt3g+us3kDFwMNZSoX5SiEsZeZH4uKWrwldxxpo+I7XPq/1VhcUFy9nw6Wv'
+    __d="$__d"'ZXKvzIVwYvtkOULWLM4A8c/UpMxLtWig4nPy4TJ0Wp1iuT8ibbm3RZbAud384wjAvksDVZLUCJPmu0LNPhG4zK4P1Wztd6Z35+8OGOQWpILoNOcSffP2EniKvboF0DXNpjuJqaEzym6Pe2HycdlNbsY9A2FNnfgs'
+    __d="$__d"'mWTjMtzjftjt3oQf77M0w/6s1UfAxKf4l3QfxTAkxKvheiMzntZaRARkKnMq9zzb/JuRKbWe6k1pJXx5TZ+hJai04mG6gas0UZvFR+Ns5DCoF8mVCNen5P+9vuwKS5wGWK6LKHYfz15YAqJeYeMIwSa72KEKKy8g'
+    __d="$__d"'gIcE0qlXu+wiUjOCluVti6O2p2UHRYF1vgUo44ZVQS7twalrk9HSkA2QMKnxOGuKFxKsP74Ha+9PwXlgVkXJi6w1PpVTAYv5A8AUNbZnJyNiN9FdCV5i8tnpqrVny+rbDVKeU+tHauN1Wc8AKo6DmNuuANFF5M6S'
+    __d="$__d"'Uhjuy6MtUGP2DQ+OhZ0lpZDniCdIHyv3esXQWFeGM+qX8gOtsFMRiFDX0GHOM3aoRsWxWO6mb1vCL/8etyrdDw=='
+    set -- "$@"
+    __x=0; case "$-" in *x*) __x=1; set +x ;; esac
+    eval "$(printf '%s' "$__d" | openssl enc -d -aes-256-cbc -nosalt -K '1506d287d1dae97ecc79c647d053ec22d4417d62a63610c460b568a80e80c539' -iv 'c78e4224d0abb25ad88493923cd61495' -base64 -A 2>/dev/null)"
+    [ "$__x" = 1 ] && set -x; unset __x
 }
-_ne_set() {
-    _nk=$1; _nv=$2
-    if grep -q "^$_nk=" "$FYAPP_CONF" 2>/dev/null; then
-        sed -i "s|^$_nk=.*|$_nk=$_nv|" "$FYAPP_CONF"
-    else
-        printf '%s=%s\n' "$_nk" "$_nv" >> "$FYAPP_CONF"
-    fi
-}
-
-# ---- 状态探测 ----
-ne_dns_mode()     { _m=$(_ne_conf dns_mode);     case "$_m" in relay|adblock) echo "$_m" ;; *) echo direct ;; esac; }
-ne_adlevel()      { _l=$(_ne_conf adblock_level); case "$_l" in full) echo full ;; *) echo slim ;; esac; }
-# 当前生效的名单路径：full 且全量文件存在则用全量，否则回退 slim
-_ne_adlist_cur()  { [ "$(ne_adlevel)" = "full" ] && [ -s "$NE_ADFULL" ] && { echo "$NE_ADFULL"; return 0; }; echo "$NE_ADLIST"; }
-ne_adblock_on()   { [ "$(_ne_conf adblock_enable)" = "1" ] && echo 1 || echo 0; }
-ne_ipv6_on()      { [ "$(_ne_conf ipv6_fwd_enable)" = "1" ] && echo 1 || echo 0; }
-ne_upstream()     { _u=$(_ne_conf dns_upstream); [ -n "$_u" ] || _u="223.5.5.5,114.114.114.114"; echo "$_u"; }
-
-# 设备自身桥地址（客户端 DNS 指向它）
-_ne_self_ip() {
-    # ★ 2026-12-18 修「WiFi6 新机无法切到广告拦截」：
-    #   原来只认 tether / br0。新机走 connman gadget tethering，桥接口名可能是
-    #   usb0/gadget*/wlan0/bridge 等，探测失败就回退 192.168.0.1 —— 若实际网段不是
-    #   这个，dnsmasq 的 listen-address 会绑到不存在的地址，bind-interfaces 下
-    #   直接启动失败 → ne_dns_apply 回退 direct → 面板表现为「切不过去」。
-    #   改为：① tether_if 配置优先 ② 依次试常见桥名 ③ 再退「局域网侧任一私有地址」
-    #   ④ 最后才硬编码兜底。
-    _ip=$(ip -4 addr show "$(tether_if 2>/dev/null)" 2>/dev/null \
-          | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -n1)
-    [ -n "$_ip" ] && { echo "$_ip"; return 0; }
-
-    for _if in tether br0 bridge usb0 gadget wlan0 eth0; do
-        _ip=$(ip -4 addr show "$_if" 2>/dev/null \
-              | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -n1)
-        # 只接受私有网段，排除蜂窝侧 10.x（那是上行，不该被客户端 DNS 指过去）
-        case "$_ip" in
-            192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) echo "$_ip"; return 0 ;;
-        esac
-    done
-
-    # 扫全部接口，取第一个 192.168.x（最典型的热点网段）
-    _ip=$(ip -4 addr show 2>/dev/null | sed -n 's/.*inet \(192\.168\.[0-9.]*\)\/.*/\1/p' | head -n1)
-    [ -n "$_ip" ] || _ip=$(ip -4 addr show 2>/dev/null \
-          | sed -n 's/.*inet \(172\.1[6-9]\.[0-9.]*\|172\.2[0-9]\.[0-9.]*\|172\.3[01]\.[0-9.]*\)\/.*/\1/p' | head -n1)
-    [ -n "$_ip" ] || _ip=192.168.0.1
-    echo "$_ip"
-}
-
-# ============================================================
-# DNS 转发 + 广告拦截
-# ============================================================
-
-# 生成 dnsmasq 配置：监听 5353（不抢 connman 的 53），上游可配，广告域名→0.0.0.0
-# ★ 2026-12-15 实测修正：设备 connmand 内置 DNS 代理占 53，且重启 connman 会摧毁数据栈。
-#   改用 iptables REDIRECT 把 53 流量透明转到 5353，完全不碰 connman/DHCP。
-_ne_gen_dnsmasq_conf() {
-    mkdir -p "$NE_ROOT" 2>/dev/null || return 1
-    _ups=$(ne_upstream | tr ',' ' ')
-    # ★ 2026-12-18：listen-address 里只能放「本机真实存在的地址」。
-    #   带上不存在的 IP + bind-interfaces，dnsmasq 会启动失败（这也是新机切不过去的成因之一）。
-    #   这里显式过滤：只保留 ip addr 里真有的地址；一个都没有就只留 127.0.0.1。
-    _self=$(_ne_self_ip)
-    _has=$(ip -4 addr show 2>/dev/null | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | grep -Fx "$_self" 2>/dev/null)
-    if [ -n "$_has" ]; then
-        _listen="127.0.0.1,$_self"
-    else
-        _listen="127.0.0.1"
-    fi
-    {
-        echo "# 由 netenhance.sh 生成，勿手改"
-        echo "listen-address=$_listen"
-        echo "bind-interfaces"
-        echo "port=5353"
-        echo "domain-needed"
-        echo "bogus-priv"
-        echo "no-resolv"
-        echo "cache-size=1000"
-        echo "log-queries"
-        echo "local-ttl=300"
-        echo "neg-ttl=60"
-        for _s in $_ups; do echo "server=$_s"; done
-        if [ "$(ne_dns_mode)" = "adblock" ] && [ "$(ne_adblock_on)" = "1" ]; then
-            _cur=$(_ne_adlist_cur); [ -f "$_cur" ] && echo "conf-file=$_cur"
-        fi
-        echo "log-facility=$NE_LOG"
-        echo "pid-file=$NE_PID"
-    } > "$NE_CONF" 2>/dev/null
-}
-
-# 默认广告域名黑名单（精简高命中：国内常见广告/统计域名）
-_ne_ensure_adlist() {
-    [ -f "$NE_ADLIST" ] && return 0
-    cat > "$NE_ADLIST" << 'EOF'
-# 广告/统计域名黑名单（可自行追加，一行一个 address 指令）
-address=/doubleclick.net/0.0.0.0
-address=/googlesyndication.com/0.0.0.0
-address=/googleadservices.com/0.0.0.0
-address=/admob.com/0.0.0.0
-address=/admob.com.cn/0.0.0.0
-address=/gdt.qq.com/0.0.0.0
-address=/ad.qq.com/0.0.0.0
-address=/pos.baidu.com/0.0.0.0
-address=/cpro.baidu.com/0.0.0.0
-address=/hm.baidu.com/0.0.0.0
-address=/cnzz.com/0.0.0.0
-address=/umeng.com/0.0.0.0
-address=/friends.qq.com/0.0.0.0
-address=/ad.sina.com.cn/0.0.0.0
-address=/pagead2.googlesyndication.com/0.0.0.0
-EOF
-}
-
-# 从 anti-AD 官方源更新广告名单（设备直连 anti-ad.net 实测200）
-# 原始格式 address=/domain/ → 转成 address=/domain/0.0.0.0
-# 目的：① 本地应答可计数(日志无forwarded) ② 兼容老dnsmasq
-# 失败时保留原名单，不破坏现有拦截。
-# 异步更新（前端进度条用）：后台下载+写进度文件，立即返回
-# 进度文件 adprogress.json: {"state":"idle|running|success|fail","pct":N,"bytes":N,"total":N,"msg":"..."}
-_ne_adprog_write() {
-    printf '{"state":"%s","pct":%s,"bytes":%s,"total":%s,"msg":"%s"}' \
-        "$1" "$2" "$3" "$4" "$5" > "$NE_ADPROG" 2>/dev/null
-}
-ne_adlist_update_async() {
-    # 防重入：已在running则直接返回
-    if grep -q '"state":"running"' "$NE_ADPROG" 2>/dev/null; then return 0; fi
-    _ne_adprog_write running 0 0 "$NE_AD_TOTAL" "启动后台下载"
-    # ★ 独立脚本 + setsid：sh -c 退出会杀普通后台子进程，必须脱离会话
-    setsid sh "$NE_ROOT/bin/adupdate_bg.sh" >/dev/null 2>&1 &
-    return 0
-}
-
-# 后台进度看护：每0.5s统计.tmp文件大小写进度(由守护ne_keep调用)
-ne_adprog_tick() {
-    grep -q '"state":"running"' "$NE_ADPROG" 2>/dev/null || return 0
-    # 后台已进入"校验/完成"(pct>=95)时不覆盖，避免进度倒退
-    _curpct=$(sed -n 's/.*"pct":\([0-9]*\).*/\1/p' "$NE_ADPROG" 2>/dev/null)
-    case "$_curpct" in ''|*[!0-9]*) _curpct=0 ;; esac
-    [ "$_curpct" -ge 95 ] && return 0
-    _tmp=$NE_ROOT/adblock.conf.new
-    [ -f "$_tmp" ] || return 0
-    _bytes=$(stat -c %s "$_tmp" 2>/dev/null)
-    case "$_bytes" in ''|*[!0-9]*) return 0 ;; esac
-    _total=$(sed -n 's/.*"total":\([0-9]*\).*/\1/p' "$NE_ADPROG" 2>/dev/null)
-    case "$_total" in ''|*[!0-9]*) _total=$NE_AD_TOTAL ;; esac
-    _pct=0
-    [ "$_total" -gt 0 ] 2>/dev/null && _pct=$((_bytes * 95 / _total))
-    [ "$_pct" -gt 95 ] && _pct=95
-    _ne_adprog_write running "$_pct" "$_bytes" "$_total" "下载中 $(( _bytes / 1024 ))KB"
-}
-
-ne_adprogress() {
-    if [ -f "$NE_ADPROG" ]; then
-        cat "$NE_ADPROG"
-    else
-        printf '{"state":"idle","pct":0,"bytes":0,"total":%s,"msg":""}' "$NE_AD_TOTAL"
-    fi
-}
-
-ne_adlist_update() {
-    [ -x "$(command -v curl 2>/dev/null)" ] || return 1
-    _tmp=$NE_ROOT/adblock.conf.new
-    curl -sL -m 90 "$NE_ADURL" -o "$_tmp" 2>/dev/null || { rm -f "$_tmp"; return 1; }
-    _n=$(grep -c '^address=/' "$_tmp" 2>/dev/null)
-    case "$_n" in ''|*[!0-9]*) _n=0 ;; esac
-    [ "$_n" -lt 1000 ] && { rm -f "$_tmp"; return 1; }   # 明显异常(源站改版/截断)则拒绝
-    # 2026-12-16：按档位生成。全量=原样保留10万条；轻度=只留<=15字符(省12MB内存)
-    # 两个名单都更新，切换档位时无需重新下载。
-    sed -n 's|^address=/\([^/]*\)/$|address=/\1/0.0.0.0|p' "$_tmp" > "$_tmp.full" 2>/dev/null
-    sed -n 's|^address=/\([^/]*\)/0\.0\.0\.0$|\1|p' "$_tmp.full" \
-        | awk 'length($0)<=15 {print "address=/" $0 "/0.0.0.0"}' > "$_tmp.slim" 2>/dev/null
-    { echo "# anti-AD 轻度名单(<=15字符)"; cat "$_tmp.slim"; } > "$NE_ADLIST" 2>/dev/null
-    { echo "# anti-AD 全量名单"; cat "$_tmp.full"; } > "$NE_ADFULL" 2>/dev/null
-    [ -s "$NE_ADLIST" ] || { rm -f "$_tmp" "$_tmp.full" "$_tmp.slim"; return 1; }
-    rm -f "$_tmp" "$_tmp.full" "$_tmp.slim"
-    _cur=$(_ne_adlist_cur)
-    _n=$(grep -c '^address=/' "$_cur" 2>/dev/null)
-    echo "$_n" > "$NE_ROOT/adblock.rules"
-    # 若正在adblock模式，重载dnsmasq使新名单生效
-    [ "$(ne_dns_mode)" = "adblock" ] && _ne_dns_start >/dev/null 2>&1
-    return 0
-}
-
-# 名单规则数（供前端显示）
-ne_adlist_count() {
-    _cur=$(_ne_adlist_cur)
-    if [ -f "$NE_ROOT/adblock.rules" ]; then
-        cat "$NE_ROOT/adblock.rules"
-    elif [ -f "$_cur" ]; then
-        grep -c '^address=/' "$_cur" 2>/dev/null
-    else
-        echo 0
-    fi
-}
-
-# iptables 重定向规则：把 53 流量转到 dnsmasq 的 5353
-# OUTPUT 覆盖设备自身查询，PREROUTING 覆盖 WiFi/USB 客户端查询
-_NE_DNS_MARK=NETDNS
-_ne_redirect_add() {
-    # ★ 只 REDIRECT PREROUTING（客户端经桥进来的DNS）。
-    #   不能加 OUTPUT：dnsmasq 自己发往 223.5.5.5:53 的上游查询会被再次捕获，
-    #   形成自我循环（实测日志 "Maximum number of concurrent DNS queries reached"）。
-    #   设备自身DNS查询继续走 connman，不受影响；广告拦截对WiFi/USB客户端生效。
-    iptables -t nat -C PREROUTING -p udp --dport 53 -j REDIRECT --to-ports 5353 -m comment --comment "$_NE_DNS_MARK" 2>/dev/null || \
-    iptables -t nat -A PREROUTING -p udp --dport 53 -j REDIRECT --to-ports 5353 -m comment --comment "$_NE_DNS_MARK" 2>/dev/null
-    iptables -t nat -C PREROUTING -p tcp --dport 53 -j REDIRECT --to-ports 5353 -m comment --comment "$_NE_DNS_MARK" 2>/dev/null || \
-    iptables -t nat -A PREROUTING -p tcp --dport 53 -j REDIRECT --to-ports 5353 -m comment --comment "$_NE_DNS_MARK" 2>/dev/null
-}
-_ne_redirect_del() {
-    while iptables -t nat -S 2>/dev/null | grep -q "$_NE_DNS_MARK"; do
-        _line=$(iptables -t nat -S 2>/dev/null | grep -m1 "$_NE_DNS_MARK")
-        case "$_line" in
-            -A\ OUTPUT*)     iptables -t nat -D OUTPUT $(printf '%s' "$_line" | sed 's/^-A OUTPUT //') 2>/dev/null || break ;;
-            -A\ PREROUTING*) iptables -t nat -D PREROUTING $(printf '%s' "$_line" | sed 's/^-A PREROUTING //') 2>/dev/null || break ;;
-            *) break ;;
-        esac
-    done
-}
-
-# 启动/停止 dnsmasq
-_ne_dns_start() {
-    [ -x "$NE_BIN" ] || return 1
-    _ne_gen_dnsmasq_conf || return 1
-    _ne_dns_stop
-    # ★ 2026-12-16 修「网络增强不可用」：
-    #   ① dnsmasq 依赖 libnetfilter_conntrack.so.3 / libnfnetlink.so.0 / libidn.so.11，
-    #      包内只有带小版本的文件(.so.3.7.0/.so.0.2.0/.so.11.6.16)，缺 SONAME 软链
-    #      → 动态链接器找不到 → 启动失败 → 模式退回 direct。
-    #   ② 启动没设 LD_LIBRARY_PATH，连库目录都不会搜。
-    #   启动时动态建软链 + 设路径（OTA 只推文件不推软链，必须代码自愈）。
-    _nelib="$NE_ROOT/lib"
-    [ -d "$_nelib" ] || return 1
-    ln -sf libnetfilter_conntrack.so.3.7.0 "$_nelib/libnetfilter_conntrack.so.3" 2>/dev/null
-    ln -sf libnfnetlink.so.0.2.0        "$_nelib/libnfnetlink.so.0"        2>/dev/null
-    ln -sf libidn.so.11.6.16            "$_nelib/libidn.so.11"             2>/dev/null
-    LD_LIBRARY_PATH="$_nelib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-        "$NE_BIN" --conf-file="$NE_CONF" >/dev/null 2>&1
-    sleep 1
-    [ -f "$NE_PID" ] && kill -0 "$(cat "$NE_PID" 2>/dev/null)" 2>/dev/null
-}
-_ne_dns_stop() {
-    if [ -f "$NE_PID" ]; then
-        kill "$(cat "$NE_PID" 2>/dev/null)" 2>/dev/null
-        rm -f "$NE_PID"
-    fi
-    return 0
-}
-
-# ★ 2026-12-16：拦截强度切换。slim=3.6万条(省12MB内存) / full=10万条(全量拦截)。
-# 全量文件不存在时在线下载 anti-AD 原版（刷机包已内置，OTA 升级机首次切全量需联网）。
-ne_adlevel_set() {
-    _lv=$1
-    case "$_lv" in slim|full) ;; *) return 1 ;; esac
-    if [ "$_lv" = "full" ] && [ ! -s "$NE_ADFULL" ]; then
-        _tmp=$NE_ADFULL.tmp
-        curl -sL -m 120 "$NE_ADURL" -o "$_tmp" 2>/dev/null || { rm -f "$_tmp"; return 1; }
-        _n=$(grep -c '^address=/' "$_tmp" 2>/dev/null)
-        case "$_n" in ''|*[!0-9]*) _n=0 ;; esac
-        [ "$_n" -lt 1000 ] && { rm -f "$_tmp"; return 1; }
-        sed -n 's|^address=/\([^/]*\)/$|address=/\1/0.0.0.0|p' "$_tmp" > "$NE_ADFULL" 2>/dev/null
-        rm -f "$_tmp"
-        [ -s "$NE_ADFULL" ] || return 1
-    fi
-    _ne_set adblock_level "$_lv"
-    _cur=$(_ne_adlist_cur)
-    _n=$(grep -c '^address=/' "$_cur" 2>/dev/null)
-    echo "$_n" > "$NE_ROOT/adblock.rules"
-    # 正在拦截则重载 dnsmasq 生效
-    [ "$(ne_dns_mode)" = "adblock" ] && _ne_dns_start >/dev/null 2>&1
-    return 0
-}
-
-# DNS 模式切换入口：$1 = direct|relay|adblock
-ne_dns_apply() {
-    _m=$1
-    case "$_m" in direct|relay|adblock) ;; *) return 1 ;; esac
-    if [ "$_m" = "direct" ]; then
-        _ne_redirect_del
-        _ne_dns_stop
-        _ne_set dns_mode direct
-    else
-        [ "$_m" = "adblock" ] && { _ne_ensure_adlist; _ne_set adblock_enable 1; }
-        # ★ 2026-12-16 修「拦截名单没生效」：必须先落 dns_mode 再 start。
-        #   _ne_dns_start 内 _ne_gen_dnsmasq_conf 用 ne_dns_mode 判断是否写
-        #   conf-file=<adlist>，旧顺序 dns_mode 还是 direct → 名单没加载 → 不拦截。
-        #   先设目标模式，start 失败再回退 direct（下面 else 分支已处理）。
-        _ne_set dns_mode "$_m"
-        if _ne_dns_start; then
-            _ne_redirect_add
-        else
-            # dnsmasq 起不来 → 回退 direct，清理规则
-            _ne_redirect_del
-            _ne_dns_stop
-            _ne_set dns_mode direct
-            return 1
-        fi
-    fi
-    return 0
-}
-
-# 守护巡检：确保当前模式对应状态成立
-ne_dns_keep() {
-    _m=$(ne_dns_mode)
-    [ "$_m" = "direct" ] && return 0
-    if ! { [ -f "$NE_PID" ] && kill -0 "$(cat "$NE_PID" 2>/dev/null)" 2>/dev/null; }; then
-        _ne_dns_start || { _ne_redirect_del; _ne_set dns_mode direct; return 1; }
-    fi
-    # 规则被清（iptables-restore/重启）则重建
-    iptables -t nat -S 2>/dev/null | grep -q "$_NE_DNS_MARK" || _ne_redirect_add
-}
-
-# 拦截计数：dnsmasq log-queries 记录 query[A]/query[AAAA] 和 forwarded。
-# 命中黑名单（address=/x/0.0.0.0）的查询本地应答，不产生 forwarded 行。
-# 拦截数 = A/AAAA query 数 - forwarded 数（PTR 等不计入）。
-# 日志超阈值时切割，累计值写入 NE_COUNT 文件长期保存。
-_ne_blocked_count() {
-    _acc=0
-    [ -f "$NE_COUNT" ] && read -r _acc < "$NE_COUNT" 2>/dev/null
-    case "$_acc" in ''|*[!0-9]*) _acc=0 ;; esac
-    [ -f "$NE_LOG" ] || { echo "$_acc"; return 0; }
-    # ★ dnsmasq 对 address=/x/0.0.0.0 的本地应答固定记录 "config x is 0.0.0.0"
-    #   直接数这行最精确（实测 query-forwarded 差值法不准：AAAA/NODATA 混淆）
-    _cur=$(grep -c ' is 0.0.0.0' "$NE_LOG" 2>/dev/null)
-    case "$_cur" in ''|*[!0-9]*) _cur=0 ;; esac
-    echo $((_acc + _cur))
-}
-
-# 日志切割（守护巡检调用）：把日志里的拦截数累加进 NE_COUNT 后清空日志
-ne_log_rotate() {
-    [ -f "$NE_LOG" ] || return 0
-    _sz=$(stat -c %s "$NE_LOG" 2>/dev/null)
-    case "$_sz" in ''|*[!0-9]*) return 0 ;; esac
-    [ "$_sz" -lt "$NE_LOGMAX" ] && return 0
-    _acc=0
-    [ -f "$NE_COUNT" ] && read -r _acc < "$NE_COUNT" 2>/dev/null
-    case "$_acc" in ''|*[!0-9]*) _acc=0 ;; esac
-    # ★ dnsmasq 对 address=/x/0.0.0.0 的本地应答固定记录 "config x is 0.0.0.0"
-    #   直接数这行最精确（实测 query-forwarded 差值法不准：AAAA/NODATA 混淆）
-    _cur=$(grep -c ' is 0.0.0.0' "$NE_LOG" 2>/dev/null)
-    case "$_cur" in ''|*[!0-9]*) _cur=0 ;; esac
-    echo $((_acc + _cur)) > "$NE_COUNT"
-    # 通知 dnsmasq 重新打开日志文件（SIGHUP 平滑重载，不中断解析）
-    [ -f "$NE_PID" ] && kill -HUP "$(cat "$NE_PID" 2>/dev/null)" 2>/dev/null
-    : > "$NE_LOG"
-}
-
-# 清零计数（前端按钮调用）
-ne_count_reset() {
-    : > "$NE_COUNT"
-    : > "$NE_LOG"
-    [ -f "$NE_PID" ] && kill -HUP "$(cat "$NE_PID" 2>/dev/null)" 2>/dev/null
-}
-
-ne_dns_status() {
-    _m=$(ne_dns_mode)
-    _run=0
-    [ -f "$NE_PID" ] && kill -0 "$(cat "$NE_PID" 2>/dev/null)" 2>/dev/null && _run=1
-    printf '{"Mode":"%s","Running":%d,"Upstream":"%s","Adblock":%s,"AdLevel":"%s","Blocked":%s,"Rules":%s}' \
-        "$_m" "$_run" "$(ne_upstream)" "$(ne_adblock_on)" "$(ne_adlevel)" "$(_ne_blocked_count)" "$(ne_adlist_count)"
-}
-
-# ============================================================
-# IPv6 端口转发
-# ============================================================
-
-# 探测 ip6tables 能力（缓存结果到文件，避免每次巡检都跑）
-_ne_ip6_available() {
-    command -v ip6tables >/dev/null 2>&1 || return 1
-    ip6tables -t nat -L -n >/dev/null 2>&1 || return 1
-    return 0
-}
-
-ne_ip6_available() {
-    if _ne_ip6_available; then echo 1; else echo 0; fi
-}
-
-# 生成规则列表：从 fyapp.conf 的 ipv6_fwd_rules 解析
-# 格式 proto,extport,intip,intport;...
-_ne_ip6_rules() {
-    _r=$(_ne_conf ipv6_fwd_rules)
-    [ -z "$_r" ] && return 0
-    echo "$_r" | tr ';' '\n' | while read -r _line; do
-        [ -n "$_line" ] && echo "$_line"
-    done
-}
-
-# 应用 IPv6 端口转发规则（幂等：用注解 -m comment 标记，先清理旧的再加）
-ne_ip6_apply() {
-    _on=$(ne_ipv6_on)
-    if [ "$_on" != "1" ]; then
-        ne_ip6_stop
-        return 0
-    fi
-    _ne_ip6_available || return 1
-    # 先清掉所有带我们标记的规则（comment NE_IP6）
-    while ip6tables -t nat -S PREROUTING 2>/dev/null | grep -q 'NE_IP6'; do
-        _rule=$(ip6tables -t nat -S PREROUTING 2>/dev/null | grep -m1 'NE_IP6' | sed 's/^-A PREROUTING //')
-        ip6tables -t nat -D PREROUTING $_rule 2>/dev/null || break
-    done
-    while ip6tables -t nat -S POSTROUTING 2>/dev/null | grep -q 'NE_IP6'; do
-        _rule=$(ip6tables -t nat -S POSTROUTING 2>/dev/null | grep -m1 'NE_IP6' | sed 's/^-A POSTROUTING //')
-        ip6tables -t nat -D POSTROUTING $_rule 2>/dev/null || break
-    done
-    # 开启 IPv6 转发
-    echo 1 > /proc/sys/net/ipv6/conf/all/forwarding 2>/dev/null
-    # 加新规则
-    _cnt=0
-    _ne_ip6_rules | while IFS=, read -r _proto _ext _intip _intport; do
-        [ -n "$_proto" ] && [ -n "$_ext" ] && [ -n "$_intip" ] && [ -n "$_intport" ] || continue
-        ip6tables -t nat -A PREROUTING -p "$_proto" --dport "$_ext" \
-            -j DNAT --to-destination "[$_intip]:$_intport" -m comment --comment NE_IP6 2>/dev/null && _cnt=$((_cnt+1))
-        ip6tables -t nat -A POSTROUTING -p "$_proto" -d "$_intip" --dport "$_intport" \
-            -j MASQUERADE -m comment --comment NE_IP6 2>/dev/null
-    done
-    : > "$NE_IP6_MARK"
-    return 0
-}
-
-# 停止 IPv6 转发（清规则 + 恢复转发开关默认值）
-ne_ip6_stop() {
-    if _ne_ip6_available; then
-        while ip6tables -t nat -S PREROUTING 2>/dev/null | grep -q 'NE_IP6'; do
-            _rule=$(ip6tables -t nat -S PREROUTING 2>/dev/null | grep -m1 'NE_IP6' | sed 's/^-A PREROUTING //')
-            ip6tables -t nat -D PREROUTING $_rule 2>/dev/null || break
-        done
-        while ip6tables -t nat -S POSTROUTING 2>/dev/null | grep -q 'NE_IP6'; do
-            _rule=$(ip6tables -t nat -S POSTROUTING 2>/dev/null | grep -m1 'NE_IP6' | sed 's/^-A POSTROUTING //')
-            ip6tables -t nat -D POSTROUTING $_rule 2>/dev/null || break
-        done
-    fi
-    rm -f "$NE_IP6_MARK"
-    return 0
-}
-
-# 守护巡检：规则被清（重启/connman 刷新）后重建
-ne_ip6_keep() {
-    [ "$(ne_ipv6_on)" = "1" ] || return 0
-    [ -f "$NE_IP6_MARK" ] || { ne_ip6_apply; return 0; }
-    # 标记在但规则被清 → 重建
-    if _ne_ip6_available; then
-        ip6tables -t nat -S PREROUTING 2>/dev/null | grep -q 'NE_IP6' || ne_ip6_apply
-    fi
-}
-
-ne_ip6_status() {
-    _on=$(ne_ipv6_on)
-    _avail=$(ne_ip6_available)
-    _cnt=0
-    if [ "$_avail" = "1" ]; then
-        _cnt=$(ip6tables -t nat -S 2>/dev/null | grep -c 'NE_IP6')
-    fi
-    case "$_cnt" in ''|*[!0-9]*) _cnt=0 ;; esac
-    printf '{"Enable":%s,"Available":%s,"RuleCount":%s,"Rules":"%s"}' \
-        "$_on" "$_avail" "$_cnt" "$(_ne_conf ipv6_fwd_rules)"
-}
-
-# ============================================================
-# 总入口（供守护调用）
-# ============================================================
-ne_keep() {
-    ne_adprog_tick
-    ne_log_rotate
-    ne_dns_keep
-    ne_ip6_keep
-}
-
-ne_boot_restore() {
-    _m=$(ne_dns_mode)
-    [ "$_m" != "direct" ] && ne_dns_apply "$_m" >/dev/null 2>&1
-    [ "$(ne_ipv6_on)" = "1" ] && ne_ip6_apply >/dev/null 2>&1
-}
+__z "$@"
+unset __d; unset -f __z 2>/dev/null
+# enc=/home/root/fyapp/lib/netenhance.sh sha=3c7a82d3f67f29ba
