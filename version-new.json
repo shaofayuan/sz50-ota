@@ -1,23 +1,23 @@
 {
-  "version": "1.5.118",
+  "version": "1.5.119",
   "platform": "new",
   "released": "2026-12-19",
-  "note": "修恢复出厂设置的返回值：_did 变量拼接缺花括号（$_didXXX 被当成变量名），导致返回信息只显示空/热点配置，用户看不到复位了什么；两台各修8处",
+  "note": "修升级弹窗文字看不清：otaLoadingText 硬编码 #c8d0dc 在白卡片上对比度仅1.5:1→改 var(--txt) 14.7:1；弹窗容器 fallback #e8eef8 浅色→#1f2937；--muted #8a94a6→#6b7688 达 WCAG AA(4.59:1)；两台各修33处硬编码颜色",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "99d280772cdb9fee6ab3574e3c7ba62f6c807872ecfae9e78af6ec386d788fb3"
+      "sha256": "021f0b993fc4cd4ddc01603106f15c61c2c6c3e6590ee87ae16353da903bab52"
     },
     {
       "path": "/srv/www/app.css",
       "url": "files-new/app.css",
-      "sha256": "a211e657f10f932367d3cf55c3bcd3f0b6ff8521789f4b6c99997acb2c0c43ad"
+      "sha256": "c03b9a5489baa43bdc20058ce28cf1f94277ae20bd41f8a5e5066c414df69bec"
     },
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "621f064420382a85f933ca2b6f5f7ee94ea634f65dd5a8f05875a3e3c52852b4"
+      "sha256": "2c53081e34dd3d0fc798746d5e5e386889f0e3f19110a89b94867f50901da6f2"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
