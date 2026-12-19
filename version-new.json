@@ -1,13 +1,13 @@
 {
-  "version": "1.5.114",
+  "version": "1.5.115",
   "platform": "new",
   "released": "2026-12-19",
-  "note": "修复切卡/切档稳定性、LED零fork优化、SIM空槽复位风暴、射频看护限速失效、档位0误判；新增CESQ/CSCON快照采集",
+  "note": "Web前端优化：固有数据(IMEI/型号/设备ID)与实时数据(信号/电量/网络)分层缓存；切卡改为渐进密集轮询(0s/1.5s/3s...40s)，两卡信号与注册态同拍刷新；切档后台补拉state；soft操作重绘点6→3",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "bf925ba2980536949258393df474584b8c225059bc72ad966c514b52a38a5e48"
+      "sha256": "99d280772cdb9fee6ab3574e3c7ba62f6c807872ecfae9e78af6ec386d788fb3"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "0a0f8f9be2aa0ba010492b3c89afc70a70b22b417b60cd31c7e28e2240115454"
+      "sha256": "fbce37b9dd31b99adb8366f096a58e1e0787a5dbeb108d17506371060bf78574"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
