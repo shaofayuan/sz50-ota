@@ -1152,7 +1152,7 @@
                 '<div class="row"><span>缓存占用</span><span class="v">' + fmtMB(mc) + '</span></div>' +
                 '</div></div>' +
                 '<div style="margin-top:10px">' +
-                '<div class="field" style="padding-bottom:6px"><label style="width:auto;font-weight:600;color:#46536a">⚡ CPU 占用率（实时）</label>' +
+                '<div class="field" style="padding-bottom:6px"><label style="width:auto;font-weight:600;color:var(--txt,#1f2937)">⚡ CPU 占用率（实时）</label>' +
                 '<div class="ctl" style="justify-content:flex-end"><b class="t-orange" id="cpuNow">' + cpu + '%</b></div></div>' +
                 '<div id="cpuChart">' + cpuSvg() + '</div>' +
                 '<div class="cpu-legend"><span>40 秒前</span><span>现在</span></div>' +
@@ -1321,7 +1321,7 @@
                         ['模式代码', esc(String(cur)), 'mono'],
                         ['模式描述', esc(NM_DESC[String(cur)] || curName)]
                     ]) + '<div class="bands" style="margin-top:12px">' + modeBtns + '</div>'
-                    : '<div style="padding:28px 0;text-align:center;color:#8a94a6">未检测到 SIM 卡，插卡后可设置网络模式</div>'
+                    : '<div style="padding:28px 0;text-align:center;color:var(--muted,#6b7688)">未检测到 SIM 卡，插卡后可设置网络模式</div>'
             }) +
             '</div>';
     }
@@ -1402,7 +1402,7 @@
                     field('转发到', '<label style="display:inline-flex;align-items:center;gap:4px;margin-right:10px"><input type="radio" name="smsfwdTt" value="sms"' + (fwtt === 'sms' ? ' checked' : '') + '> 手机号</label>' +
                         '<label style="display:inline-flex;align-items:center;gap:4px"><input type="radio" name="smsfwdTt" value="http"' + (fwtt === 'http' ? ' checked' : '') + '> HTTP 接口</label>') +
                     field('目标', '<input type="text" id="smsfwdTarget" style="flex:1 1 200px" placeholder="手机号 或 http(s)://..." value="' + esc(fwtg) + '">') +
-                    '<div style="font-size:12px;color:#8a94a6;margin:-2px 0 8px">原短信保留，每条只转发一次。</div>' +
+                    '<div style="font-size:12px;color:var(--muted,#6b7688);margin:-2px 0 8px">原短信保留，每条只转发一次。</div>' +
                     '<div style="text-align:right"><button class="btn primary" data-act="smsfwdSave">保存</button></div>'
             });
     }
@@ -1491,9 +1491,9 @@
             card({
                 title: '锁频段', icon: 'signal', color: 'c-blue',
                 body:
-                    '<div class="field" style="padding-top:0"><label style="width:auto;font-weight:600;color:#46536a">4G LTE 频段</label></div>' +
+                    '<div class="field" style="padding-top:0"><label style="width:auto;font-weight:600;color:var(--txt,#1f2937)">4G LTE 频段</label></div>' +
                     '<div class="bands">' + bandBtns(lteKeys, LTE_LABEL, lteFree) + '</div>' +
-                    '<div class="field" style="margin-top:12px"><label style="width:auto;font-weight:600;color:#46536a">5G NR 频段</label></div>' +
+                    '<div class="field" style="margin-top:12px"><label style="width:auto;font-weight:600;color:var(--txt,#1f2937)">5G NR 频段</label></div>' +
                     '<div class="bands">' + bandBtns(nrKeys, NR_LABEL, nrFree) + '</div>' +
                     '<div style="margin-top:14px;display:flex;gap:8px">' +
                     '<button class="btn ok" data-act="bandLock">✓ 锁定频段</button>' +
@@ -1809,7 +1809,7 @@
             card({
                 title: 'WiFi 开关', sub: '热点总开关', icon: 'wifi', color: 'c-green', grad: 'g-green',
                 right: sw('hs', up),
-                body: '<div style="font-size:var(--fs-md);color:#8a94a6">关闭会断开所有客户端；设置即时生效。</div>'
+                body: '<div style="font-size:var(--fs-md);color:var(--muted,#6b7688)">关闭会断开所有客户端；设置即时生效。</div>'
             }) +
             '<div class="grid g2" style="margin-top:14px">' +
             card({
@@ -1831,7 +1831,7 @@
                 right: '<button class="btn primary sm" data-act="wifiSaveAll">全部保存</button>',
                 body:
                     field('频段', w.Only5G
-                        ? '<b style="min-width:52px">5G</b><span style="color:#8a94a6;font-size:var(--fs-sm)">本机硬件仅支持 5GHz</span>'
+                        ? '<b style="min-width:52px">5G</b><span style="color:var(--muted,#6b7688);font-size:var(--fs-sm)">本机硬件仅支持 5GHz</span>'
                         : ('<b style="min-width:52px">' + (is5g ? '5G' : '2.4G') + '</b>' +
                            '<button class="btn primary sm" data-act="wifiMode" data-mode="' + (is5g ? '2.4' : '5') + '">切到 ' +
                            (is5g ? '2.4G' : '5G') + '</button>')) +
@@ -1876,7 +1876,7 @@
         }
 
         var quick = clients.length
-            ? '<div style="font-size:var(--fs-md);color:#8a94a6;margin-bottom:6px">点选在线设备快速加入：</div>' +
+            ? '<div style="font-size:var(--fs-md);color:var(--muted,#6b7688);margin-bottom:6px">点选在线设备快速加入：</div>' +
             clients.map(function (c) {
                 return '<button class="btn sm" style="margin:0 6px 6px 0" data-act="' +
                     (mode === 'whitelist' ? 'allow' : 'block') + '" data-mac="' + esc(c.mac) + '">' +
@@ -1978,7 +1978,7 @@
                         usedPct >= 100 ? 'err' : '') +
                     field('限制值 (GB)', '<input type="number" id="tfLimit" min="0" step="0.1" value="' + limit + '">' +
                         '<button class="btn primary sm" data-act="trafficSet">保存设置</button>') +
-                    '<div style="font-size:var(--fs-md);color:#8a94a6">0 为不限量；达上限只切断客户端转发，' +
+                    '<div style="font-size:var(--fs-md);color:var(--muted,#6b7688)">0 为不限量；达上限只切断客户端转发，' +
                     '本后台仍可访问，方便你调大限额自救。</div>' +
                     (ng ? '<div style="margin-top:10px"><button class="btn ok" data-act="trafficUnblock">恢复连接</button></div>' : '')
             }) +
@@ -2000,7 +2000,7 @@
                     (cl.Configured ? tag('已配置', 'green') + ' <span class="mono" style="font-size:12px">' + esc(cl.Url || '') + '</span>' : tag('未配置', 'gray')) +
                     field('云控地址', '<input type="text" id="cloudUrl" style="flex:1 1 200px" placeholder="http://host:port" value="' + esc(cl.Url || '') + '">') +
                     field('设备令牌', '<input type="text" id="cloudToken" style="flex:1 1 200px" placeholder="' + (cl.HasToken ? '（已设置，留空不改）' : '设备令牌') + '">') +
-                    '<div style="font-size:12px;color:#8a94a6;margin:-2px 0 8px">再到「定时任务」加 report 任务即可定时上报。</div>' +
+                    '<div style="font-size:12px;color:var(--muted,#6b7688);margin:-2px 0 8px">再到「定时任务」加 report 任务即可定时上报。</div>' +
                     '<div style="text-align:right"><button class="btn primary" data-act="cloudSave">保存</button></div>'
             }) +
             '</div>';
@@ -2044,10 +2044,10 @@
                     field('任务类型', '<select id="tkType">' + typeOpts + '</select>') +
                     field('执行时间', '<input type="text" id="tkTime" placeholder="HH:MM，例如 03:30" maxlength="5">') +
                     field('重复星期', dayPicker() +
-                        '<span style="font-size:var(--fs-md);color:#8a94a6;margin-left:2px">勾选要执行的星期（默认每天）</span>') +
+                        '<span style="font-size:var(--fs-md);color:var(--muted,#6b7688);margin-left:2px">勾选要执行的星期（默认每天）</span>') +
                     field('负载内容', '<textarea id="tkPay" rows="3" placeholder="自定义指令：AT+XXX 或 shell 命令；其他类型可留空"></textarea>') +
                     '<div style="text-align:right"><button class="btn primary" data-act="taskAdd">添加任务</button></div>' +
-                    '<div style="margin-top:10px;font-size:var(--fs-md);color:#8a94a6">' +
+                    '<div style="margin-top:10px;font-size:var(--fs-md);color:var(--muted,#6b7688)">' +
                     '本机没有 crond，调度由 fyapp 守护进程每分钟比对一次；同一天同一分钟只执行一次。' +
                     '「自定义指令」以 AT/at 开头会走 AT 通道，否则交给 sh 执行。</div>'
             }) +
@@ -2100,19 +2100,19 @@
         /* ---- 卡片1：选择接入点 ---- */
         var rowsHtml = '';
         if (!list.length) {
-            rowsHtml = '<div style="color:#8a94a6;font-size:12px">暂无接入点</div>';
+            rowsHtml = '<div style="color:var(--muted,#6b7688);font-size:12px">暂无接入点</div>';
         } else {
             rowsHtml = list.map(function (x) {
                 var on = x.Active || (activeId === 0 && x.Id === 1);
                 var empty = !x.Apn;
-                var label = empty ? '<span style="color:#8a94a6">空闲槽位</span>' : esc(x.Apn);
-                var name = x.Name && x.Name !== 'Internet' ? ' <span style="color:#8a94a6;font-size:11px">(' + esc(x.Name) + ')</span>' : '';
+                var label = empty ? '<span style="color:var(--muted,#6b7688)">空闲槽位</span>' : esc(x.Apn);
+                var name = x.Name && x.Name !== 'Internet' ? ' <span style="color:var(--muted,#6b7688);font-size:11px">(' + esc(x.Name) + ')</span>' : '';
                 var btn = empty ? '' :
                     (on ? '<span class="tag green">使用中</span>' :
                      '<button class="btn sm" data-act="apnSelect" data-id="' + x.Id + '">选用</button>');
                 return '<div style="display:flex;align-items:center;gap:10px;padding:9px 10px;border:1px solid var(--color-border-tertiary);border-radius:8px;margin-bottom:6px' +
                     (on ? ';border-color:#16a34a;background:rgba(22,163,74,.05)' : '') + '">' +
-                    '<span class="mono" style="min-width:22px;color:#8a94a6;font-size:12px">' + x.Id + '</span>' +
+                    '<span class="mono" style="min-width:22px;color:var(--muted,#6b7688);font-size:12px">' + x.Id + '</span>' +
                     '<span style="flex:1">' + label + name + '</span>' + btn +
                     (!empty && !on ? '<button class="btn sm warn" data-act="apnDelete" data-id="' + x.Id + '" title="删除此接入点">删</button>' : '') +
                     '</div>';
@@ -2126,7 +2126,7 @@
         var currentLine = field('当前接入的默认 APN',
             '<b class="mono t-green" style="font-size:15px">' + esc(_nameShow) + '</b>' + _recTag + ' ' +
             (cur.Active ? '<span class="tag green">已接入</span>' : '<span class="tag">未激活</span>') +
-            '<span style="color:#8a94a6;font-size:12px;margin-left:8px">认证 ' + esc(cur.Auth || 'none') + '</span>');
+            '<span style="color:var(--muted,#6b7688);font-size:12px;margin-left:8px">认证 ' + esc(cur.Auth || 'none') + '</span>');
         var _phApn = _rec ? _rec : 'cmnet';
         var _phName = _rec ? '运营商推荐' : '中国移动';
 
@@ -2174,13 +2174,13 @@
                     (av ? tag('已安装', 'green') : tag('未安装', 'red')) + ' ' +
                     (en ? tag('已开启', 'green') : tag('已关闭', 'gray')) + ' ' +
                     (run ? tag('运行中', 'green') : tag('未运行', 'gray')) +
-                    '<span style="color:#8a94a6;font-size:12px;margin-left:8px">端口 7681</span>');
+                    '<span style="color:var(--muted,#6b7688);font-size:12px;margin-left:8px">端口 7681</span>');
                 var ctrlLine = field('开关', toggles);
                 var iframeHtml = en && av
                     ? '<iframe src="' + esc(location.protocol + '//' + location.hostname + ':7681/') +
                       '" style="width:100%;height:520px;border:1px solid var(--line);border-radius:10px;background:#000" ' +
                       'allow="clipboard-read; clipboard-write" loading="lazy"></iframe>'
-                    : '<div class="empty" style="padding:40px 10px;color:#8a94a6">' +
+                    : '<div class="empty" style="padding:40px 10px;color:var(--muted,#6b7688)">' +
                       (av ? 'Web 终端已关闭，点击上方「开启」后在此显示终端。' : 'ttyd 未安装，请先刷入含 Web 终端的固件。') + '</div>';
                 $('#view').innerHTML =
                     card({
@@ -2227,7 +2227,7 @@
                 title: 'DNS 转发与广告拦截', sub: '自定义上游 DNS，拦截广告域名', icon: 'globe', color: 'c-blue', grad: 'g-blue',
                 body:
                     '<div style="display:flex;gap:8px;flex-wrap:wrap">' + MODE_BTN + '</div>' +
-                    '<div style="color:#8a94a6;font-size:12px;margin:8px 0;line-height:1.6">' +
+                    '<div style="color:var(--muted,#6b7688);font-size:12px;margin:8px 0;line-height:1.6">' +
                     '当前：' + esc(mode === 'adblock' ? '广告拦截' : mode === 'relay' ? 'DNS转发' : '系统直连') +
                     ' · dnsmasq ' + (dns.Running ? '<span class="t-green">运行中</span>' : '<span class="t-muted">未运行</span>') +
                     '<br>已拦截 <b class="t-red">' + (dns.Blocked || 0) + '</b> 次 · 规则库 <b>' + (dns.Rules || 0) + '</b> 条' +
@@ -2240,7 +2240,7 @@
                         '<button class="band' + ((dns.AdLevel || 'slim') === 'full' ? ' on' : '') +
                         '" data-act="neAdLevel" data-level="full" title="anti-AD全量10万条，拦截更全但多占约12MB内存">全量拦截</button>' +
                         '</span>' +
-                        '<div style="color:#8a94a6;font-size:12px;margin-top:4px">轻度≈3.6万条（省内存）/ 全量≈10万条（拦截更全）；首次切全量需联网下载名单。</div>') : '') +
+                        '<div style="color:var(--muted,#6b7688);font-size:12px;margin-top:4px">轻度≈3.6万条（省内存）/ 全量≈10万条（拦截更全）；首次切全量需联网下载名单。</div>') : '') +
                     field('上游 DNS', '<input type="text" id="neUpstream" value="' + esc(dns.Upstream || '') +
                         '" placeholder="223.5.5.5,114.114.114.114" style="flex:1">') +
                     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">' +
@@ -2253,14 +2253,14 @@
             card({
                 title: 'IPv6 端口转发', sub: '将外网 IPv6 端口映射到内网设备', icon: 'router', color: 'c-purple', grad: 'g-purple',
                 body:
-                    '<div style="color:#8a94a6;font-size:12px;margin-bottom:8px;line-height:1.6">' +
+                    '<div style="color:var(--muted,#6b7688);font-size:12px;margin-bottom:8px;line-height:1.6">' +
                     'ip6tables：' + (v6.Available === 1 ? '<span class="t-green">可用</span>' : '<span class="t-red">不可用</span>') +
                     ' · 当前规则数：' + (v6.RuleCount || 0) +
                     '</div>' +
                     field('总开关', v6btn) +
                     field('转发规则', '<textarea id="neV6Rules" rows="4" style="flex:1;font-family:monospace;font-size:12px" placeholder="tcp,8080,192.168.0.50,80">' +
                         esc(v6.Rules || '') + '</textarea>') +
-                    '<div style="color:#8a94a6;font-size:12px;margin:4px 0;line-height:1.6">' +
+                    '<div style="color:var(--muted,#6b7688);font-size:12px;margin:4px 0;line-height:1.6">' +
                     '格式：协议,外网端口,内网IP,内网端口；多条用分号分隔。<br>' +
                     '例：tcp,8080,192.168.0.50,80;udp,5353,192.168.0.50,53</div>' +
                     '<div style="text-align:right;margin-top:6px"><button class="btn primary sm" data-act="neV6Save">保存并应用</button></div>' +
@@ -2382,7 +2382,7 @@
                 body: preview +
                     secTitle(ICON_IMG, '背景图片', '点击应用') +
                     '<div class="walls">' + walls + '</div>' +
-                    '<div style="margin-top:10px;font-size:var(--fs-md);color:#8a94a6">支持 jpg/png/gif/webp，≤3MB。预置壁纸不可删。</div>' +
+                    '<div style="margin-top:10px;font-size:var(--fs-md);color:var(--muted,#6b7688)">支持 jpg/png/gif/webp，≤3MB。预置壁纸不可删。</div>' +
                     secTitle(ICON_PAL, '界面配色', '作用于整个界面的主色') + themes +
                     secTitle(ICON_ALPHA, '内容卡透明度', '数值越小越透，壁纸越明显') +
                     '<div class="alpha-row">' +
@@ -2478,7 +2478,7 @@
             field('充电上限 (%)', '<input type="number" id="battMax" min="20" max="100" step="1" placeholder="100" style="flex:1 1 80px" title="充到该电量即停止充电、由 USB 直供电；跌到上限-5%恢复充电。100=不限制" value="' +
                 (Number(bt.ChgStop) || 100) + '">' +
                 '<button class="btn primary sm" data-act="battRange">保存</button>') +
-            '<div style="font-size:var(--fs-md);color:#8a94a6;margin-top:6px">默认 100（充满为止）；设为 80 则充到 80% 停充直供。</div>' 
+            '<div style="font-size:var(--fs-md);color:var(--muted,#6b7688);margin-top:6px">默认 100（充满为止）；设为 80 则充到 80% 停充直供。</div>' 
         }) + '</div>';
     }
 
@@ -2491,10 +2491,10 @@
             m.style.cssText = 'position:fixed;inset:0;z-index:9999;display:none;' +
                 'align-items:center;justify-content:center;background:rgba(6,12,26,.72);padding:20px';
             m.innerHTML = '<div style="background:var(--card,#fff);border-radius:16px;' +
-                'padding:26px 24px;max-width:420px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.4);color:var(--txt,#e8eef8)">' +
+                'padding:26px 24px;max-width:420px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.4);color:var(--txt,#1f2937)">' +
                 '<div style="font-size:var(--fs-xl,20px);font-weight:700;margin-bottom:6px" id="otaModalTitle">检查更新</div>' +
                 '<div id="otaModalBody" style="font-size:var(--fs-md,14px);line-height:1.7;margin:14px 0;word-break:break-all"></div>' +
-                '<div id="otaModalProgress" style="display:none;font-size:12px;color:#8a94a6;' +
+                '<div id="otaModalProgress" style="display:none;font-size:12px;color:var(--muted,#6b7688);' +
                 'white-space:pre-wrap;max-height:160px;overflow:auto;margin:10px 0"></div>' +
                 '<div id="otaModalBtns" style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px"></div>' +
                 '</div>';
@@ -2526,7 +2526,7 @@
             '<div style="display:flex;align-items:center;gap:14px;min-height:90px">' +
             '<div class="ota-spin" style="width:30px;height:30px;border:3px solid rgba(128,140,160,.3);' +
             'border-top-color:var(--accent,#3b82f6);border-radius:50%;animation:ota-spin .8s linear infinite;flex:none"></div>' +
-            '<div style="font-size:var(--fs-md,14px);color:#c8d0dc" id="otaLoadingText">' + otaEsc(text || '正在检查更新，请稍候…') + '</div></div>' +
+            '<div style="font-size:var(--fs-md,14px);color:var(--txt,#1f2937)" id="otaLoadingText">' + otaEsc(text || '正在检查更新，请稍候…') + '</div></div>' +
             '<style>@keyframes ota-spin{to{transform:rotate(360deg)}}</style>';
         document.getElementById('otaModalBtns').innerHTML = '';
         var pg = document.getElementById('otaModalProgress'); pg.style.display = 'none'; pg.textContent = '';
@@ -2605,11 +2605,11 @@
                         if (d.state !== 'success') throw new Error(d.msg || '检查失败');
                         var cur = otaVerCur() || (d.local && d.local !== '(未记录)' ? d.local : '--');
                         var hasNew = !!d.hasUpdate && otaVerNewer(d.remote, cur);
-                        var body = '<div style="color:#8a94a6;margin-bottom:6px">下载源</div>' +
+                        var body = '<div style="color:var(--muted,#6b7688);margin-bottom:6px">下载源</div>' +
                             '<div style="font-weight:600;margin-bottom:10px">' + otaEsc(name) + '</div>' +
-                            '<div style="color:#8a94a6;margin-bottom:6px">当前版本</div>' +
+                            '<div style="color:var(--muted,#6b7688);margin-bottom:6px">当前版本</div>' +
                             '<div style="font-size:var(--fs-lg,16px);font-weight:600;margin-bottom:12px">' + otaEsc(cur) + '</div>' +
-                            '<div style="color:#8a94a6;margin-bottom:6px">服务器版本</div>' +
+                            '<div style="color:var(--muted,#6b7688);margin-bottom:6px">服务器版本</div>' +
                             '<div style="font-size:var(--fs-lg,16px);font-weight:700;color:var(--accent,#3b82f6);margin-bottom:6px">' + otaEsc(d.remote || '--') + '</div>' +
                             '<div>' + otaEsc(d.note || '无说明') + '</div>';
                         var btns = [];
@@ -2683,7 +2683,7 @@
                 '<div style="height:8px;background:rgba(128,140,160,.25);border-radius:4px;overflow:hidden">' +
                 '<div id="otaPctBar" style="height:100%;width:0%;background:linear-gradient(90deg,var(--accent-2,#06b6d4),var(--accent,#3b82f6));' +
                 'border-radius:4px;transition:width .35s ease"></div></div>' +
-                '<div style="font-size:11px;color:#8a94a6;margin-top:6px">来源：anti-AD 公开名单</div>';
+                '<div style="font-size:11px;color:var(--muted,#6b7688);margin-top:6px">来源：anti-AD 公开名单</div>';
         }
         var bar2 = document.getElementById('otaPctBar'), txt2 = document.getElementById('otaPctText');
         if (bar2) bar2.style.width = pct + '%';
@@ -2745,7 +2745,7 @@
         var otaCardHTML = card({
             title: '云端更新', sub: '双通道 · 在线升级固件', icon: 'cloud', color: 'c-teal', grad: 'g-teal',
             body: '<div style="display:flex;gap:8px;flex-wrap:wrap">' + giteeBtn + githubBtn + '</div>' +
-                '<div style="color:#8a94a6;font-size:12px;margin-top:6px">Gitee 国内快（主）/ GitHub 备用，各查各源。</div>'
+                '<div style="color:var(--muted,#6b7688);font-size:12px;margin-top:6px">Gitee 国内快（主）/ GitHub 备用，各查各源。</div>'
         });
         var battCardHTML = battCard(sys.Battery);
         $('#view').innerHTML =
@@ -3564,7 +3564,7 @@
                    同版本不显示升级按钮，杜绝重复升级。 */
                 run(function () { return get('api/update/sources'); }).then(function (src) {
                     src = src || {};
-                    var body = '<div style="color:#8a94a6;font-size:12px;line-height:1.7">' +
+                    var body = '<div style="color:var(--muted,#6b7688);font-size:12px;line-height:1.7">' +
                         '选择下载源分别检查（各查各的，不交叉校验）。<br>' +
                         'Gitee 国内快 · GitHub 备用；仅服务器版本高于本机时才可升级。</div>';
                     var chBtns = [];
