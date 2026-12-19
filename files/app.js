@@ -2837,22 +2837,25 @@
         for (var i = 0; i < AFTER_TIMERS.length; i++) clearTimeout(AFTER_TIMERS[i]);
         AFTER_TIMERS = [];
     }
-    function afterAction(reload) {
+    function afterAction(reload, soft) {
         return function () {
             if (!reload) return;
             var _pg = current;
             clearAfterTimers();
             PAGE_DIRTY[_pg] = false;
-            /* 写操作完成后按逐渐拉长的间隔多补画几次（覆盖设备端即时补采 ~1.5s
-               与守护 5s/10s 快照节拍），避免 3s 时快照还没更新、之后又不重绘，
-               用户不得不手动刷新页面才看到真实数据。 */
+            /* 2026-12-18 xiuzheng: qiekai hou bu jishi shuaxin / shoudong shuaxin yao jiazai hen jiu
+               yuanyin: mei ci dou HARD_RENDER = true -> patchInto dui #view zhijie innerHTML
+               chongjian = zheng ye DOM tuidao zhonghua (baiping shubai haomiao~shumiao,
+               shuru/huidong zhuangtai quandiu), zai diejia 6 ge chonghui dian.
+               soft=true (zhi gai shuzhi de caozuo) -> zou zengliang gengxin, bu ying chonghui. */
+            var hard = !soft;
             var delays = [0, 1200, 2800, 5000, 8000, 12000];
             for (var i = 0; i < delays.length; i++) {
                 (function (ms) {
                     AFTER_TIMERS.push(setTimeout(function () {
-                        if (current !== _pg) return;   // 已经切到别的页就别再画了
+                        if (current !== _pg) return;
+                        if (current === _pg && hard && !pageEditing()) HARD_RENDER = true;
                         dropCache();
-                        HARD_RENDER = true;
                         reload();
                     }, ms));
                 })(delays[i]);
@@ -2925,7 +2928,7 @@
                 pageWifi();
                 run(function () {
                     return act('api/wifi/onoff', { on: on })
-                        .then(afterAction(pageWifi), function (e) {
+                        .then(afterAction(pageWifi, true), function (e) {
                             /* 失败就不要继续显示乐观值，交给下一次快照说真话 */
                             hsHoldClear();
                             pageWifi();
@@ -2936,12 +2939,12 @@
                 var slot = Number(swId.replace('fly', ''));
                 var fly = !t.classList.contains('on');
                 run(function () {
-                    return act('api/set/sim/flight', { slot: slot, fly: fly }).then(afterAction(pageSim));
+                    return act('api/set/sim/flight', { slot: slot, fly: fly }).then(afterAction(pageSim, true));
                 });
             } else if (swId === 'hidden') {
                 var h = !t.classList.contains('on');
                 run(function () {
-                    return act('api/wifi/hidden', { on: h }).then(afterAction(pageWifi));
+                    return act('api/wifi/hidden', { on: h }).then(afterAction(pageWifi, true));
                 });
             }
             return;
@@ -2986,7 +2989,21 @@
             case 'simSwitch':
                 run(function () {
                     return act('api/set/sim/switch', { slot: Number(t.getAttribute('data-slot')) })
-                        .then(afterAction(pageSim));
+                        .then(function (d) {
+                            /* 2026-12-18: qiekai shice 8~30s cai zhen qie guoqu.
+                               soft zengliang + chonghui dian la dao 40s, baozheng zuizhong duiqi. */
+                            afterAction(pageSim, true)();
+                            var tries = [15000, 22000, 30000, 40000];
+                            for (var i = 0; i < tries.length; i++) {
+                                (function (ms) {
+                                    AFTER_TIMERS.push(setTimeout(function () {
+                                        if (current !== 'sim') return;
+                                        dropCache();
+                                        pageSim();
+                                    }, ms));
+                                })(tries[i]);
+                            }
+                        });
                 });
                 break;
             case 'netmode':
@@ -3128,12 +3145,12 @@
                 break;
             case 'wifiMode':
                 run(function () {
-                    return act('api/wifi/mode', { mode: t.getAttribute('data-mode') }).then(afterAction(pageWifi));
+                    return act('api/wifi/mode', { mode: t.getAttribute('data-mode') }).then(afterAction(pageWifi, true));
                 });
                 break;
             case 'wifiChannel':
                 run(function () {
-                    return act('api/wifi/channel', { channel: Number($('#wifiCh').value) }).then(afterAction(pageWifi));
+                    return act('api/wifi/channel', { channel: Number($('#wifiCh').value) }).then(afterAction(pageWifi, true));
                 });
                 break;
             case 'wifiSaveAll':
@@ -3171,7 +3188,7 @@
                 run(pageDhcp);
                 break;
             case 'kick':
-                run(function () { return act('api/clients/kick', { mac: mac }).then(afterAction(current === 'mac' ? pageMac : pageWifi)); });
+                run(function () { return act('api/clients/kick', { mac: mac }).then(afterAction(current === 'mac' ? pageMac : pageWifi, true)); });
                 break;
             case 'block':
                 run(function () {
@@ -3219,12 +3236,12 @@
                 run(function () {
                     var v3 = $('#tfLimit').value;
                     if (v3 === '' || isNaN(Number(v3)) || Number(v3) < 0) throw new Error('限额必须是非负数字');
-                    return act('api/traffic/set', { limit_gb: v3 }).then(afterAction(pageFlow));
+                    return act('api/traffic/set', { limit_gb: v3 }).then(afterAction(pageFlow, true));
                 });
                 break;
             case 'trafficReset':
                 if (!confirm('确定清空 vnstat 流量统计吗？')) break;
-                run(function () { return act('api/traffic/reset', {}).then(afterAction(pageFlow)); });
+                run(function () { return act('api/traffic/reset', {}).then(afterAction(pageFlow, true)); });
                 break;
             case 'trafficUnblock':
                 run(function () {
@@ -3424,7 +3441,7 @@
             case 'wallDel':
                 if (!confirm('删除这张壁纸？')) break;
                 run(function () {
-                    return act('api/wall/del', { id: t.getAttribute('data-id') }).then(afterAction(pageWall));
+                    return act('api/wall/del', { id: t.getAttribute('data-id') }).then(afterAction(pageWall, true));
                 });
                 break;
             /* ★ 2026-12-16：两通道独立入口——点哪个现场取该源URL，单独检查 */
