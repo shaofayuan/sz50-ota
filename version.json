@@ -1,8 +1,8 @@
 {
-  "version": "1.5.119",
+  "version": "1.5.120",
   "platform": "",
   "released": "2026-12-19",
-  "note": "修升级弹窗文字看不清：otaLoadingText 硬编码 #c8d0dc 在白卡片上对比度仅1.5:1→改 var(--txt) 14.7:1；弹窗容器 fallback #e8eef8 浅色→#1f2937；--muted #8a94a6→#6b7688 达 WCAG AA(4.59:1)；两台各修33处硬编码颜色",
+  "note": "修 ota.sh 升级后重启逻辑：老机被误启 sz50d 与 fyapp 双守护抢资源（实测 AP 反复重启）→ 按 _local_platform() 严格分支，老机只重启 fyapp 绝不启动 sz50d；新机只重启 sz50d",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -77,7 +77,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "2c53081e34dd3d0fc798746d5e5e386889f0e3f19110a89b94867f50901da6f2"
+      "sha256": "7e7681c3ce3ca78f5737ca938c159b3a9b6b6b718b3544763debcf6f960a18c7"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
@@ -182,7 +182,7 @@
     {
       "path": "/home/root/fyapp/ota.sh",
       "url": "files/ota.sh",
-      "sha256": "858871715e5418521a91abe7059fd6818b7a8469dde60ded2636798be73eea52"
+      "sha256": "841df5d9f3d50d3c8ec241ad868465d732260d1802368c21ffed8e4f52bba843"
     }
   ]
 }
