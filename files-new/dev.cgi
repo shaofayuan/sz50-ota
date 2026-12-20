@@ -2498,6 +2498,26 @@ _api_netmode_at() {
     _tril=$(_ril_of "$_aslot")
     _need_nr=0
     case "$_amode" in 128|131|134|900) _need_nr=1 ;; esac
+    # ★★★ 2026-12-20 二次优化：目标槽**已经是数据卡**时不做 CFUN。
+    #   实测目标槽持数据卡时，仅写档位（如 1,128）9s 内就自然拿到 SA NR
+    #   (CEREG 1,11)，数据卡全程稳定；而 CFUN 复位会让 RIL 把数据卡短暂翻到
+    #   另一槽（4s 跳走、6s 才被纠正回来），面板能感知到"卡跳了一下"。
+    #   只有目标槽**不是**数据卡（典型：卡1抢NR，数据卡在卡2）才需要 CFUN
+    #   触发 RIL 重新分配 NR。此时仍需下方回读纠正防止数据卡被改判。
+    _pre_dc_probe=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
+                    | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | sed -n '1p')
+    if [ "$_pre_dc_probe" = "$_tril" ]; then
+        _need_nr=0
+    fi
+    # ★★ 2026-12-20 修「切网络模式后卡自动在卡一卡二跳」：
+    #   实测写 1,128（给卡2设仅5G）后，CFUN=0/1 复位会让 RIL 把数据卡从 /ril_1
+    #   改判到 /ril_0 —— 档位仍是卡2持NR，但数据卡跑到卡1 → 面板两只卡状态互换/跳变。
+    #   根因：CFUN 复位触发 RIL 重枚举，数据卡的归属被重新决定。
+    #   修法：记下切档**前**的数据卡，CFUN 完成后回读，若被改判就纠正回来。
+    #   切网络模式只应改档位，不应改变数据卡归属。
+    _pre_dc=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
+              | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | sed -n '1p')
+    case "$_pre_dc" in /ril_0|/ril_1) ;; *) _pre_dc="" ;; esac
     # 切档前抓当前已注册 PLMN（auto/LTE 态），供仅5G复位后强制注册 NR
     _plmn128=$(_get_reg_plmn "$_tril")
     echo "$(date '+%F %T') PLMN_CAPTURE ril=$_tril val=[$_plmn128]" >> /home/root/fyapp/log/api_write.log 2>/dev/null
@@ -2524,6 +2544,28 @@ _api_netmode_at() {
                 [ "\$_cv" = '1' ] && break
                 _cf=\$((_cf + 1))
             done
+            # ★★ 2026-12-20 数据卡回读纠正：CFUN 复位后 RIL 可能把数据卡改判到另一槽
+            #   （实测 1,128 给卡2设5G → 数据卡从 /ril_1 跳到 /ril_0）。
+            #   切档不该改变数据卡，偏离切档前的值就纠正回来（最多 3 轮，每轮回读确认）。
+            if [ -n '$_pre_dc' ]; then
+                _cd=0
+                while [ \$_cd -lt 3 ]; do
+                    _dcn=\$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
+                        | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | sed -n '1p')
+                    [ "\$_dcn" = '$_pre_dc' ] && break
+                    dbus-send --system --print-reply --reply-timeout=8000 --dest=org.ofono / \
+                        org.ofono.Manager.SetDataCard objpath:$_pre_dc >/dev/null 2>&1
+                    _di=0
+                    while [ \$_di -lt 8 ]; do
+                        sleep 1
+                        _dcn=\$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
+                            | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | sed -n '1p')
+                        [ "\$_dcn" = '$_pre_dc' ] && break
+                        _di=\$((_di + 1))
+                    done
+                    _cd=\$((_cd + 1))
+                done
+            fi
         fi
         _i=0
         while [ \$_i -lt 4 ]; do
