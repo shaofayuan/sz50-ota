@@ -1,8 +1,8 @@
 {
-  "version": "1.5.123",
+  "version": "1.5.124",
   "platform": "new",
   "released": "2026-12-20",
-  "note": "修WiFi6切网络模式后数据卡自动在卡一卡二跳：根因CFUN复位让RIL改判数据卡(实测给卡2设5G→数据卡4s跳到卡1)。修法=目标槽已是数据卡时跳过CFUN(仅写档位9s自然拿NR)+CFUN后回读纠正数据卡。三场景实测数据卡零跳变",
+  "note": "修切网络模式后数据卡自动在卡一卡二跳：CFUN复位让RIL改判数据卡(实测给卡2设5G→数据卡4s跳卡1)。修法=目标槽已是数据卡时跳过CFUN+CFUN后回读纠正数据卡。另修46011(移动SA正常TDD标识)被误纠回46000打断注册。仅5G实测稳定90s全程NR在线",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "9571b121a88bc7b911dedee73a8783b62ed4dc5f315e529e8722076830c1f823"
+      "sha256": "c4669f5d1568e90627b011bbb8f644657911dcf4058e0fa23e8ea2aea09c5869"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -87,7 +87,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "d20a5ac4a5f40b0b72ead2675b31e586e7c2ff37cdd9c5d3f38e0e7263bd8dad"
+      "sha256": "6a54b9d8eb7782e7d7f5bf1a8892da87806ac0d0da27954306c9c5c7580a4247"
     },
     {
       "path": "/home/root/bin/ttyd",
