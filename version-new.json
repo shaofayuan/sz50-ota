@@ -1,8 +1,8 @@
 {
-  "version": "1.5.125",
+  "version": "1.5.126",
   "platform": "new",
   "released": "2026-12-20",
-  "note": "修三问题：①联网状态显示错误(新机sz50d只调全量采集从不调fast→_conn_fast不执行→connected卡陈旧值0，实测ping通却显示未联网)→全量路径补调_conn_fast；②指示灯灭后按电源键没反应(设备pwrkeyd.sh是旧版缺空闲唤醒逻辑，且新机OTA清单漏了pwrkeyd.sh)→部署新版+补进新机OTA清单；③云端更新残留状态导致误判成功并莫名重启(用户反馈现已恢复，未改)",
+  "note": "修切卡1模式数据卡跳到卡2：根因dbus路径卡1抢NR后台sleep8后写131,1+CFUN让RIL把数据卡推到卡2。实测让位逻辑写的131,3下卡1自动档就能正常拿NR，抢NR多余且是跳卡根源→彻底禁用该后台，走_netmode_settle正常落定。三轮实测零跳卡",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "d3d065f258881686798a42f343d478b8e2e035cbb6062246d06c6c7d781e8e49"
+      "sha256": "62473821c29eac0acb97d21de689ecb35014dcd07cc3b02f41e6ee07e7b98788"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "6eb6fc5f203618eaa22e2c5f2ecc5fea164c95e677e7f0d8d5dbf164aa81c0e5"
+      "sha256": "0a278bbfb548828c48a81ae684ab057fa1727b49032881e76ce050f4fa66dcbf"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
