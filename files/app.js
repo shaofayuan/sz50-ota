@@ -750,7 +750,10 @@
         else if (tech === 'gsm')    { modeTxt = '2G'; modeCls = 'lte'; }
         else                        { modeTxt = '未连接'; modeCls = 'gray'; }
 
-        var nrBand = sc ? (NR_BAND_CODE[String(sc.Band)] || ('N' + sc.Band)) : '';
+        /* ★ 2026-12-20 修「莫名的 n98 频段」：modem 服务小区偶尔上报非法 Band 值
+           （实测远程刷机后出现 98），原兜底 'N'+sc.Band 会把它当成真频段显示成 N98。
+           只认已知频段表；未知值一律显示 '--'，不编造频段。 */
+        var nrBand = sc ? (NR_BAND_CODE[String(sc.Band)] || '--') : '';
         var lteBand = (anchor && anchor.Band) ? anchor.Band : '';
         var nrArfcn = sc ? sc.Arfcn : '';
         var lteArfcn = (anchor && anchor.Arfcn) ? anchor.Arfcn : '';
