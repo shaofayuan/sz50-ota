@@ -2941,15 +2941,9 @@ _nr_cells_json() {
     #   与 14,2 首项的 PCI 不同（例：14,1 PCI=553 而 14,2 首项 PCI=131）——
     #   多小区环境下 modem 的邻区返回顺序不保证服务小区在首位，
     #   于是面板把某个弱邻区(如 -140dB 的 n1)标成服务小区，看起来就是"网络乱跳"。
-    #   修法：读 14,1 拿真实服务小区 ARFCN/PCI，传给 awk 精确匹配标记 Serving。
-    _sv=$(_at_slot "$_slot_x" 'AT+SPENGMD=0,14,1' 2>/dev/null | tr -d '\r' | grep -E '^[0-9]+-[0-9]+-[0-9]+' | head -n 1)
-    # 首段格式 band-arfcn-pci（逗号前），如 78-627264-553
-    _sv1=$(printf '%s' "$_sv" | cut -d, -f1)
-    SV_ARFCN=$(printf '%s' "$_sv1" | cut -d- -f2 | tr -dc '0-9')
-    SV_PCI=$(printf '%s' "$_sv1" | cut -d- -f3 | tr -dc '0-9')
-    case "$SV_ARFCN" in ''|0) SV_ARFCN="" ;; esac
-    case "$SV_PCI" in ''|0) SV_PCI="" ;; esac
-    export SV_ARFCN SV_PCI
+    #   ★ 修法：用「RSRP 最强的邻区」当服务小区，不额外发 AT。
+    #   实测额外发 14,1 会让 atgate 全局 AT 槽堆积(35 个进程卡死→SIM 枚举失败→断网)，
+    #   而真服务小区信号通常最强，用 RSRP 判据零成本且更稳。
     if [ "$_hasbig" -eq 0 ] 2>/dev/null; then
         # 4次全0（多为锁小区/无覆盖）才用 14,1 服务详情兜底出1个服务小区
         _r=$(_at_slot "$_slot_x" 'AT+SPENGMD=0,14,2')
@@ -2982,7 +2976,7 @@ _nr_cells_json() {
     function digits(s) { gsub(/[^0-9]/, "", s); return s }
     function signed(s) { gsub(/[^0-9-]/, "", s); return s }
     function fmt(s) { return (s == "" ? "null" : sprintf("%.2f", s / 100)) }
-    sv_arfcn = ENVIRON["SV_ARFCN"]; sv_pci = ENVIRON["SV_PCI"]
+    sv_arfcn = ""; sv_pci = ""
     # ★2026-12-17 跨频段兜底：回显Band为空/0时用NR-ARFCN反推(3GPP TS38.104)
     #   N1:422000-434000 N3:361000-376000 N8:185000-192000 N28:151600-160600
     #   N41:499200-537999 N77/N78:620000-680000 N79:693334-733333
@@ -3012,6 +3006,13 @@ _nr_cells_json() {
         nb = split(G[1], B, ",")
         split(G[2], A, ","); split(G[3], P, ",")
         split(G[4], R, ","); split(G[5], Q, ","); split(G[6], S, ",")
+        # ★ 找 RSRP 最强的项当服务小区（值为负数，数值越大信号越好）
+        best_rsrp = -9999
+        for (z = 1; z <= nb; z++) {
+            vaz = digits(A[z]); vpz = digits(P[z]); vrz = signed(R[z])
+            if (vaz == "" || vaz + 0 <= 0) continue
+            if (vrz != "" && (vrz + 0) > best_rsrp) { best_rsrp = vrz + 0; sv_arfcn = vaz; sv_pci = vpz }
+        }
         o = ""
         for (i = 1; i <= nb; i++) {
             vb = digits(B[i]); va = digits(A[i]); vp = digits(P[i])
@@ -3036,12 +3037,6 @@ _nr_cells_json() {
             s = "false"
             if (sv_arfcn != "" && sv_pci != "" && va == sv_arfcn && vp == sv_pci) { s = "true"; got_serving = 1 }
             o = o "{\"Network\":\"" net "\",\"Band\":\"" vb "\",\"Arfcn\":\"" va "\",\"Pci\":\"" vp "\",\"Rsrp\":" fmt(vr) ",\"Rsrq\":" fmt(vq) ",\"Sinr\":" fmt(vs) ",\"Serving\":" s "},"
-        }
-        # ★ 真服务小区(14,1)不在邻区表里时补一项，避免面板显示"无服务小区"
-        if (sv_arfcn != "" && sv_pci != "" && got_serving != 1) {
-            vb2 = nrband(sv_arfcn)
-            if (vb2 == "") vb2 = digits(B[1])
-            o = "{\"Network\":\"5G\",\"Band\":\"" vb2 "\",\"Arfcn\":\"" sv_arfcn "\",\"Pci\":\"" sv_pci "\",\"Rsrp\":null,\"Rsrq\":null,\"Sinr\":null,\"Serving\":true}," o
         }
         sub(/,$/, "", o)
         printf "[%s]", o
