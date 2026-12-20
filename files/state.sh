@@ -933,6 +933,15 @@ state_collect() {
     if [ -z "$_sig_json" ]; then
         state_signal
         _sig_json=$(_state_signal_json)
+        # ★★ 2026-12-20 修「联网状态显示错误」：
+        #   state_signal 里的 connected 读 /tmp/.fy_wan_conn，而那个文件**只由
+        #   _conn_fast 的 ping 探测写入**。新机 sz50d 架构只调 state_collect（全量），
+        #   **从不调 fast 拍** → _conn_fast 永不执行 → /tmp/.fy_wan_conn 卡在陈旧值
+        #   （实测 fail=2 残留导致 connected=0，而实际 ping 通、路由正常）。
+        #   ★ 全量路径也跑一次 _conn_fast 刷新联网态（有 3s 限速，10s 全量拍真 ping）。
+        #   老机 fyapp 主循环 fast/全量交替，这里重复调也只会被 3s 限速跳过，无副作用。
+        _fresh=$(_conn_fast "$_sig_json")
+        [ -n "$_fresh" ] && _sig_json="$_fresh"
     else
         # fast 拍：联网态从 connman 实时重查，避免顶部显示10s前的历史状态
         _fresh=$(_conn_fast "$_sig_json")
