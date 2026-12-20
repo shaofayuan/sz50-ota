@@ -3019,6 +3019,14 @@ _nr_cells_json() {
         o = ""
         for (i = 1; i <= nb; i++) {
             vb = digits(B[i]); va = digits(A[i]); vp = digits(P[i])
+            # ★ 2026-12-20 修「莫名的 n98 频段」：modem 偶尔上报非法 Band（实测 98），
+            #   原样透传给前端会显示成 N98。只认本机支持的 NR 频段白名单，
+            #   非法值清空 → 下面 nrband(va) 用 ARFCN 反推真实频段。
+            switch (vb) {
+                case "1": case "3": case "5": case "8": case "28":
+                case "41": case "77": case "78": case "79": break
+                default: vb = ""
+            }
             vr = signed(R[i]); vq = signed(Q[i]); vs = signed(S[i])
             # 没有 NR 时 14,2 回一列全 0 的占位（Band/ARFCN/PCI 都是 0），
             # 那不是真小区，丢掉；否则纯 LTE 下邻区表会多出一行假的 4G 小区
