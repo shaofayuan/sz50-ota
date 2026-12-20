@@ -1,8 +1,8 @@
 {
-  "version": "1.5.127",
+  "version": "1.5.128",
   "platform": "new",
   "released": "2026-12-20",
-  "note": "修莫名的n98频段：modem服务小区偶尔上报非法Band(实测98)，前端兜底'N'+数字显示成N98，后端原样透传。修法=后端加NR频段白名单(1/3/5/8/28/41/77/78/79)，非法值清空后用ARFCN反推真实频段；前端未知Band不再编造显示'--'。两台同步",
+  "note": "修多邻小区环境下服务小区乱跳：原逻辑把14,2邻区列表首项当服务小区，但实测14,1(真服务小区)与14,2首项PCI不同(553 vs 131)，多小区时modem返回顺序不保证服务小区在首位→面板把弱邻区(-140dB的n1)显示成服务小区。修法=读14,1真实服务小区(ARFCN,PCI)精确匹配标Serving + 合并时Serving项排首 + 真服务不在邻区表时补项",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "eba6d5307df9b5359c618c6d6f3ed42b6aafa0d7f98ef91ea552a795aea0711d"
+      "sha256": "7c454efcfd9d80101e05882362c62d27b28baadd9d05286ec7e6d06bbcb23331"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "710c990655a19e4f8e572527a04f0ee977e1fa312f87edfbd1f4ddd37218a37e"
+      "sha256": "8a6552541e45a3621e441c25c7e0546bb9ac08f675b9c5a3306d7bfe5f8fb8bb"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
