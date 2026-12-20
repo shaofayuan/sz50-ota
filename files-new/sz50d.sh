@@ -530,7 +530,20 @@ _check_plmn() {
             rm -f /tmp/.emergency_retry_n /tmp/.plmn_correct_ts /tmp/.plmn_manual_ts 2>/dev/null
             return 0
         fi
-        # 同 MCC 但不在主网（例如移动卡跑到了电信）：限速纠正回主网
+        # ★★★ 2026-12-20 修「仅5G反复掉网死循环」：
+        #   46011 是移动 SA 驻留时常见的 TDD 网络标识（与 46000 同 MCC=460，
+        #   都是中国移动）。原逻辑见「同 MCC 但 MNC 不同」就 RegisterManually
+        #   纠回 46000，会把**已经注册成功的 SA**强行打断 → CEREG 掉 2,0/8
+        #   → 触发 NR 重抢 + manual 救援 → 又纠回 → 死循环（实测仅5G 90s 内
+        #   反复 manual 无网、ping 不通）。
+        #   ★ 判据：同 MCC 且**当前已 registered** → 这是正常注册，绝不干预。
+        #   全国的物联卡/移动卡 SA 驻留 46011 都属此类。只有 emergency/lost
+        #   （未真正注册）时才需要纠正回主网。
+        if [ "$_cp_status" = "registered" ]; then
+            rm -f /tmp/.plmn_manual_ts 2>/dev/null
+            return 0
+        fi
+        # 同 MCC 但不在主网且未注册（emergency/lost）：限速纠正回主网
         if [ "$_cp_pref" = "NR 5G only" ]; then
             _cp_tech=NR
         else
