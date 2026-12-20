@@ -2,7 +2,7 @@
   "version": "1.5.129",
   "platform": "",
   "released": "2026-12-20",
-  "note": "紧急回退v1.5.128的服务小区修复：额外发AT+SPENGMD=0,14,1导致atgate全局AT槽堆积(实测35进程卡死→SIM枚举失败→整机断网)。改用零成本RSRP判据：邻区列表里RSRP最强项即服务小区，不发额外AT。实测atgate全程0、ping0%、web200稳定",
+  "note": "紧急回退:14,1额外AT导致atgate死锁,改用RSRP判据",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
