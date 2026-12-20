@@ -1,8 +1,8 @@
 {
-  "version": "1.5.128",
+  "version": "1.5.129",
   "platform": "new",
   "released": "2026-12-20",
-  "note": "修多邻小区环境下服务小区乱跳：原逻辑把14,2邻区列表首项当服务小区，但实测14,1(真服务小区)与14,2首项PCI不同(553 vs 131)，多小区时modem返回顺序不保证服务小区在首位→面板把弱邻区(-140dB的n1)显示成服务小区。修法=读14,1真实服务小区(ARFCN,PCI)精确匹配标Serving + 合并时Serving项排首 + 真服务不在邻区表时补项",
+  "note": "紧急回退:14,1额外AT导致atgate死锁,改用RSRP判据",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "7c454efcfd9d80101e05882362c62d27b28baadd9d05286ec7e6d06bbcb23331"
+      "sha256": "3f610793ab5d1e932c9b011d339569ef5cd269a4ef9ecdb7b3407b7d4ee7f62a"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "8a6552541e45a3621e441c25c7e0546bb9ac08f675b9c5a3306d7bfe5f8fb8bb"
+      "sha256": "abea5ea2b283b38a1c554b1c1518d7ee1bc22999cbb0fa1ad7ffbd3056de0382"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
