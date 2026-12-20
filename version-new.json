@@ -1,8 +1,8 @@
 {
-  "version": "1.5.124",
+  "version": "1.5.125",
   "platform": "new",
   "released": "2026-12-20",
-  "note": "修切网络模式后数据卡自动在卡一卡二跳：CFUN复位让RIL改判数据卡(实测给卡2设5G→数据卡4s跳卡1)。修法=目标槽已是数据卡时跳过CFUN+CFUN后回读纠正数据卡。另修46011(移动SA正常TDD标识)被误纠回46000打断注册。仅5G实测稳定90s全程NR在线",
+  "note": "修三问题：①联网状态显示错误(新机sz50d只调全量采集从不调fast→_conn_fast不执行→connected卡陈旧值0，实测ping通却显示未联网)→全量路径补调_conn_fast；②指示灯灭后按电源键没反应(设备pwrkeyd.sh是旧版缺空闲唤醒逻辑，且新机OTA清单漏了pwrkeyd.sh)→部署新版+补进新机OTA清单；③云端更新残留状态导致误判成功并莫名重启(用户反馈现已恢复，未改)",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "c4669f5d1568e90627b011bbb8f644657911dcf4058e0fa23e8ea2aea09c5869"
+      "sha256": "d3d065f258881686798a42f343d478b8e2e035cbb6062246d06c6c7d781e8e49"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -27,7 +27,7 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files-new/state.sh",
-      "sha256": "949030702b59b8c711aac93313cd028387409b2ceff38f0a60b87d6e5a6e7fab"
+      "sha256": "eeeaf90cc84d16080ddb8227c0c85125ee9d09470482afb73659fcbb5c06498e"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -88,6 +88,11 @@
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
       "sha256": "6a54b9d8eb7782e7d7f5bf1a8892da87806ac0d0da27954306c9c5c7580a4247"
+    },
+    {
+      "path": "/usr/bin/pwrkeyd.sh",
+      "url": "files-new/pwrkeyd.sh",
+      "sha256": "d17957880fc524d7e81b3bcb71a4729c35b8f9eb451bcacdbc4a7b211ac91bdc"
     },
     {
       "path": "/home/root/bin/ttyd",
