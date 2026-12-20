@@ -2765,35 +2765,12 @@ api_set_netmode() {
     # ★ 2026-12-18 卡1抢 NR：dbus 路径原本不写 AT 档位，卡1长期停在 131,3/LTE。
     #   实测「显式写 131,1 + 只复位目标槽」能让卡1拿到 n41 SA NR，且不碰数据卡、
     #   不对对面槽做 CFUN、不借卡，避免卡一卡二跳。仅卡1 + 带 NR 的档位执行。
+    # ★★★ 2026-12-20 彻底禁用「卡1抢NR」后台序列：
+    #   实测这段 sleep 8 后写 `AT+SPTESTMODE=<mode>,1` + CFUN=0/1，会让 RIL 把数据卡
+    #   从卡1推到卡2（用户报障「切卡1模式数据卡跳卡2」）。而让位逻辑写的 `131,3`
+    #   下卡1本就是自动档、能正常拿 SA NR（多次实测 CEREG 1,11），这段抢NR完全多余。
+    #   禁用后走 _netmode_settle 正常落定，档位保持 131,3，数据卡不跳。
     _do_nr_grab=0
-    if [ "$_islot" = "1" ]; then
-        case "$_mode" in
-            131|134|900)
-                _do_nr_grab=1
-                _tril1=$(_ril_of "$_islot")
-                # 等 ofono SetProperty 完全落定后再写 AT 档位并只复位目标槽；
-                # 与 _netmode_settle 并发会被 RIL 把档位冲回去（实测 131,1 变回 LTE）。
-                setsid sh -c "
-                    sleep 8
-                    /sbin/atcmd 'AT+SPTESTMODE=$_mode,1' >/dev/null 2>&1
-                    ATCMD_NODE=$_tril1 /sbin/atcmd 'AT+CFUN=0' >/dev/null 2>&1
-                    sleep 2
-                    # ★ 2026-12-18 同上一处：CFUN=1 校验+重试，避免射频停在 0 导致卡消失
-                    _cf2=0
-                    while [ \$_cf2 -lt 3 ]; do
-                        ATCMD_NODE=$_tril1 /sbin/atcmd 'AT+CFUN=1' >/dev/null 2>&1
-                        sleep 2
-                        _cv2=\$(ATCMD_NODE=$_tril1 /sbin/atcmd 'AT+CFUN?' 2>/dev/null | sed -n 's/^+CFUN: *//p' | tr -dc '0-9')
-                        [ "\$_cv2" = '1' ] && break
-                        _cf2=\$((_cf2 + 1))
-                    done
-                    # 退出「仅5G」时恢复自动选网（清掉手动 PLMN 注册）
-                    dbus-send --system --print-reply --dest=org.ofono '$_tril1' \
-                        org.ofono.NetworkRegistration.Register >/dev/null 2>&1
-                " >/dev/null 2>&1 &
-                ;;
-        esac
-    fi
     # 原厂那套「读→比→重设，5 次 × 5s」的落定循环丢后台，接口不阻塞 25s（见 _netmode_settle）。
     # 卡1抢 NR 已由上面的显式 AT+CFUN 序列接管，跳过 settle 避免并发打架。
     [ "$_do_nr_grab" = "1" ] || _netmode_settle "$_islot" "$_name"
