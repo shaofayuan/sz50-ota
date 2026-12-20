@@ -1,13 +1,13 @@
 {
-  "version": "1.5.126",
+  "version": "1.5.127",
   "platform": "new",
   "released": "2026-12-20",
-  "note": "修切卡1模式数据卡跳到卡2：根因dbus路径卡1抢NR后台sleep8后写131,1+CFUN让RIL把数据卡推到卡2。实测让位逻辑写的131,3下卡1自动档就能正常拿NR，抢NR多余且是跳卡根源→彻底禁用该后台，走_netmode_settle正常落定。三轮实测零跳卡",
+  "note": "修莫名的n98频段：modem服务小区偶尔上报非法Band(实测98)，前端兜底'N'+数字显示成N98，后端原样透传。修法=后端加NR频段白名单(1/3/5/8/28/41/77/78/79)，非法值清空后用ARFCN反推真实频段；前端未知Band不再编造显示'--'。两台同步",
   "files": [
     {
       "path": "/srv/www/app.js",
       "url": "files-new/app.js",
-      "sha256": "021f0b993fc4cd4ddc01603106f15c61c2c6c3e6590ee87ae16353da903bab52"
+      "sha256": "e3ea390cca79dc3743a27adbc53bf47719f71e26464887dffb6913da5000149e"
     },
     {
       "path": "/srv/www/app.css",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "62473821c29eac0acb97d21de689ecb35014dcd07cc3b02f41e6ee07e7b98788"
+      "sha256": "eba6d5307df9b5359c618c6d6f3ed42b6aafa0d7f98ef91ea552a795aea0711d"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "0a278bbfb548828c48a81ae684ab057fa1727b49032881e76ce050f4fa66dcbf"
+      "sha256": "710c990655a19e4f8e572527a04f0ee977e1fa312f87edfbd1f4ddd37218a37e"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
