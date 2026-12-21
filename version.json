@@ -1,8 +1,8 @@
 {
-  "version": "1.5.133",
+  "version": "1.5.135",
   "platform": "",
-  "released": "2026-12-21",
-  "note": "关机充电灯:拔线后全灭(原逻辑不充电会点亮绿灯常亮,关机态拔线绿灯一直亮误以为开机)。改为不充电时全部灯灭,等再插电亮起或按电源键开机。另加固_led_solid:任何非none trigger都先切none再写亮度(否则battery-charging-*等trigger会覆盖导致关不掉)",
+  "released": "2026-12-22",
+  "note": "Web慢根因:busybox sleep不支持小数(0.1实为1秒),改内建wait;sz50d去重;atgate剥壳改内建",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -37,7 +37,7 @@
     {
       "path": "/sbin/atgate",
       "url": "files/atgate",
-      "sha256": "c933fdc0577dc2b80c9904a149a65d83ec6dffd6f4681e0cc27bc34f93287288"
+      "sha256": "261feeda6722f8ab6b21b1fa758ed5249c819518d2b35b83bef1655bd394c516"
     },
     {
       "path": "/home/root/bin/atsnap",
@@ -67,7 +67,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "bb925a535f26d22bc4d4fda7196844e101db5adef6291c80697acef53765ce60"
+      "sha256": "01f7a21b39a0f36a9910dc76c49d2e179c495648c9aed68c4d7660029d71d0dc"
     },
     {
       "path": "/home/root/fyapp/fyapp",
@@ -82,7 +82,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "a83d283ac5d2eeff35735c9261dcb4743f2eacdb2804fe928acc68ec71228dfd"
+      "sha256": "b1e93abcbb2b37fb6036ae218e67b33a4d6cdfe1449e1830f765eb1edaaa3c70"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
@@ -137,7 +137,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files/net.sh",
-      "sha256": "b30cf6c60c5d904bdbcf9ee5e7395446cdd3173f19471b46195f0667ef8501db"
+      "sha256": "584c18aea09718a15a2979f79b8611750e1ff2ebc8b91d12bc90e4fae0d2d10e"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
@@ -152,7 +152,7 @@
     {
       "path": "/webui/sms_pdu.py",
       "url": "files/sms_pdu.py",
-      "sha256": "33a1c0e1712e676132189c2db9194e04b896ad0c7eb5f13fd2b69897dc23b02a"
+      "sha256": "8bc96886bcb396ea19f7db34d3bf248520448f6b7e52286cb2ac3508f3b43497"
     },
     {
       "path": "/home/root/fyapp/smsfwd.sh",
@@ -172,7 +172,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files/sz50d.sh",
-      "sha256": "c31c15f0cbffed08d1b8be7df078fdd67fd60b03ad9443ec1814f9f8f8c47557"
+      "sha256": "62aaa48321573b2a3c4fdb40ce26e019bb9e996fd2f946ac0e6cbe1ff5f76033"
     },
     {
       "path": "/home/root/fyapp/lib/task.sh",
