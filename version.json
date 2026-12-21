@@ -2,7 +2,7 @@
   "version": "1.5.135",
   "platform": "",
   "released": "2026-12-22",
-  "note": "Web慢根因:busybox sleep不支持小数,改内建wait;sz50d去重;atgate剥壳改内建",
+  "note": "Web慢根因:busybox sleep不支持小数,改内建wait;sz50d去重;atgate剥壳",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
