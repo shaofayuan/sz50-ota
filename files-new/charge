@@ -28,9 +28,11 @@ _rd() { _v=""; [ -e "$1" ] && read -r _v < "$1" 2>/dev/null; printf '%s' "$_v"; 
 _led_solid() {
     _n=$1; _v=$2
     [ -e "$LED/$_n/brightness" ] || return 0
-    # 关掉 timer（若在闪），再写亮度
+    # ★ 加固：任何非 none 的 trigger（timer / battery-charging-* / pattern…）
+    #   都先切回 none 再写亮度，否则亮度会被 trigger 状态机覆盖（关不掉灯）。
     case "$(_rd "$LED/$_n/trigger")" in
-        *"[timer]"*) printf 'none' > "$LED/$_n/trigger" 2>/dev/null ;;
+        *"[none]"*) ;;
+        *) printf 'none' > "$LED/$_n/trigger" 2>/dev/null ;;
     esac
     printf '%s' "$_v" > "$LED/$_n/brightness" 2>/dev/null
 }
@@ -55,6 +57,14 @@ _led_blink() {
     printf 'timer' > "$LED/$_n/trigger" 2>/dev/null
     printf '%s' "$_on"  > "$LED/$_n/delay_on"  2>/dev/null
     printf '%s' "$_off" > "$LED/$_n/delay_off" 2>/dev/null
+}
+
+# 全部灯灭（关机充电拔线后，设备应完全无灯）
+_led_all_off() {
+    for _n in lte_green lte_red nr_green nr_red vbat_green vbat_red wifi_green wifi_red \
+              sc27xx:green sc27xx:blue sc27xx:red; do
+        _led_solid "$_n" 0
+    done
 }
 
 _apply() {
@@ -89,12 +99,11 @@ _apply() {
             fi
             ;;
         *)
-            # 不充电：一律常亮（低电红、正常绿），不闪
-            if [ "$_cap" -lt 20 ] 2>/dev/null; then
-                _led_solid vbat_green 0; _led_solid vbat_red 1
-            else
-                _led_solid vbat_red 0;   _led_solid vbat_green 1
-            fi
+            # ★★ 2026-12-21 修「关机状态下拔掉充电线灯还常亮」：
+            #   关机充电模式下拔线 = 没有插电，设备只是"待机充电态"，
+            #   此时不应点任何灯（绿常亮会让人误以为已开机）。
+            #   全部灯灭，等用户再插电（重新亮起）或按电源键开机。
+            _led_all_off
             ;;
     esac
 }
