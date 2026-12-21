@@ -1,8 +1,8 @@
 {
-  "version": "1.5.130",
+  "version": "1.5.131",
   "platform": "",
   "released": "2026-12-21",
-  "note": "修无信号仍显示QCI/签约速率:_cgeqosrdp无条件回显缓存旧值,设备CEREG=2,0无注册仍显示陈旧QCI/AMBR。修法=函数开头判注册态,仅stat=1/5才读QoS,否则返回空显示--",
+  "note": "充电指示灯:低电红灯闪烁(仅充电时)。本机LED无delay_on/off节点,内核timer不可用→改软件闪烁(ledw 0.3s拍按相位写brightness)。充电<20%红闪600ms/<10%红闪300ms/≥20%绿闪;不充电一律常亮(低电红常亮)。实测swb登记+亮度交替正常",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -77,17 +77,17 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "0d3c4604ec278b21b5ed79a5f0933d3b6743df492f4e2f737a530748c978a862"
+      "sha256": "ae870c014a8aa670290e5967e3b0d811d5f91fd8c80870c4503c8b3a2a3446af"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
       "url": "files/led.sh",
-      "sha256": "3617817deeec3b097014caef4197a6c1e111f73134fcbd837d33b9c6502e7c91"
+      "sha256": "866c3f63a14f87a324afca312066747087b74999e52dce6ee2668df1845b04c1"
     },
     {
       "path": "/home/root/fyapp/lib/ledw.sh",
       "url": "files/ledw.sh",
-      "sha256": "0bf95652012565a6bed7acc940012e789461a78ca9fe126f533358c55ae72dee"
+      "sha256": "43965c0c378d0b04e4e94e632c8d89a18781bd277b4c1cd7e5552d145776b131"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
