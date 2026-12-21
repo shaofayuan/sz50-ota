@@ -194,10 +194,17 @@ _waitpid() {
         kill -0 "$1" 2>/dev/null || return 0
         _i=$((_i + 1))
     done
+    # ★ 2026-12-22：兜底不能再 sleep 0.02（busybox 实际 1 秒！），改空转 + 少量大睡。
+    #   空转 5000 圈约几十毫秒；仍未结束才按 1 秒粒度等，最多 4 轮（≈4s 硬超时不变）。
     _i=0
-    while [ "$_i" -lt 200 ]; do
+    while [ "$_i" -lt 5000 ]; do
         kill -0 "$1" 2>/dev/null || return 0
-        sleep 0.02
+        _i=$((_i + 1))
+    done
+    _i=0
+    while [ "$_i" -lt 4 ]; do
+        kill -0 "$1" 2>/dev/null || return 0
+        sleep 1
         _i=$((_i + 1))
     done
     return 1
@@ -1334,20 +1341,17 @@ _mifi_cli() {
     _o=/tmp/.devcg_mifi.$$
     /home/root/fyapp/fyapp "$@" > "$_o" 2>&1 &
     _p=$!
-    _i=0
-    while [ "$_i" -lt 900 ]; do
-        kill -0 "$_p" 2>/dev/null || break
-        sleep 0.1
-        _i=$((_i + 1))
-    done
+    # ★ 2026-12-22：原用 kill -0 + sleep 0.1 轮询（busybox sleep 0.1 实际 1 秒！，
+    #   900 轮上限形同 900 秒）。改用 wait 精确等待，并在同一次 wait 里取返回码
+    #   （子进程只能被回收一次，不能再 wait 第二次）。
+    wait "$_p" 2>/dev/null
+    _rc=$?
     if kill -0 "$_p" 2>/dev/null; then
         kill "$_p" 2>/dev/null
         MIFI_OUT="操作超时（热点重启较慢时请稍后在设备信息页确认结果）"
         rm -f "$_o"
         return 124
     fi
-    wait "$_p" 2>/dev/null
-    _rc=$?
     MIFI_OUT=$(cat "$_o" 2>/dev/null)
     rm -f "$_o"
     return $_rc
@@ -1375,12 +1379,15 @@ _save_body() {
 # ---------------- ofono / 双卡 ----------------
 
 # dbus-send 封装（带 4s 硬超时，ofono 正常几十毫秒返回）
-# 等待方式见 _waitpid：先内建空转、再 sleep 兜底，避免每次调用白等一个 sleep fork。
+# ★ 2026-12-22：改用 shell 内建 wait 精确等待。原 _waitpid 靠 kill -0 空转 + sleep 兜底，
+#   busybox 的 sleep 不支持小数（sleep 0.02 实测 1 秒）→ 一旦进兜底就白等 1 秒。
+#   dbus-send 自带 --reply-timeout=4000，最坏也会自行退出，无需轮询。
 _dbus() {
     _o=/tmp/.devcg_db.$$
     dbus-send --system --print-reply --reply-timeout=4000 --dest=org.ofono "$@" >"$_o" 2>&1 &
     _p=$!
-    _waitpid "$_p" || kill "$_p" 2>/dev/null
+    wait "$_p" 2>/dev/null
+    kill -0 "$_p" 2>/dev/null && kill "$_p" 2>/dev/null
     cat "$_o" 2>/dev/null
     rm -f "$_o"
 }
@@ -1393,13 +1400,17 @@ _dbus_t() {
     _o=/tmp/.devcg_db.$$
     dbus-send --system --print-reply --reply-timeout="$_t" --dest=org.ofono "$@" >"$_o" 2>&1 &
     _p=$!
-    _i=0
-    _lim=$((_t / 100 + 20))
-    while [ "$_i" -lt "$_lim" ]; do
-        kill -0 "$_p" 2>/dev/null || break
-        sleep 0.1
-        _i=$((_i + 1))
-    done
+    # ★★ 2026-12-22 修「Web 偶发慢 2 秒」—— 这是 Web 加载慢的**根本原因**。
+    #   原实现用 `kill -0` + `sleep 0.1` 轮询等后台 dbus-send 结束：
+    #       while ...; do kill -0 $_p || break; sleep 0.1; i=$((i+1)); done
+    #   但 **busybox 的 sleep 不支持小数**：实测 `sleep 0.1` 实际耗时 **1 秒**
+    #   （循环跑 1 轮就花 1s）。于是每次走到这个循环就白等 ≥1 秒；
+    #   api_network 里 _active_slot + _cells_json 各一次 → 偶发 2.2 秒。
+    #
+    #   正解：用 shell 内建 `wait`。它精确返回子进程结束，零轮询、零 sleep。
+    #   超时保护：dbus-send 自己带 --reply-timeout，最坏也会自行退出；
+    #   为防极端挂死，wait 后再对残留进程补一次 kill。
+    wait "$_p" 2>/dev/null
     kill -0 "$_p" 2>/dev/null && kill "$_p" 2>/dev/null
     cat "$_o" 2>/dev/null
     rm -f "$_o"
@@ -3868,10 +3879,10 @@ api_traffic_reset() {
     # 本机 busybox 无 pgrep，用 ps + grep（模式 [v]nstatd 避免匹配到 grep 自己）
     if ps 2>/dev/null | grep -q '[v]nstatd'; then
         killall vnstatd 2>/dev/null
+        # ★ 2026-12-22：sleep 0.1 在 busybox 实为 1 秒（30 轮=30s），改空转轮询。
         _i=0
-        while [ "$_i" -lt 30 ]; do
+        while [ "$_i" -lt 3000 ]; do
             ps 2>/dev/null | grep -q '[v]nstatd' || break
-            sleep 0.1
             _i=$((_i + 1))
         done
         ps 2>/dev/null | grep -q '[v]nstatd' && killall -9 vnstatd 2>/dev/null
