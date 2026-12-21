@@ -1,8 +1,8 @@
 {
-  "version": "1.5.129",
+  "version": "1.5.130",
   "platform": "",
-  "released": "2026-12-20",
-  "note": "紧急回退:14,1额外AT导致atgate死锁,改用RSRP判据",
+  "released": "2026-12-21",
+  "note": "修无信号仍显示QCI/签约速率:_cgeqosrdp无条件回显缓存旧值,设备CEREG=2,0无注册仍显示陈旧QCI/AMBR。修法=函数开头判注册态,仅stat=1/5才读QoS,否则返回空显示--",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -62,7 +62,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "c3dd3cd9683b52953f7fda3dac219d3814a2131de7cb313d7869131e72510906"
+      "sha256": "bb925a535f26d22bc4d4fda7196844e101db5adef6291c80697acef53765ce60"
     },
     {
       "path": "/home/root/fyapp/fyapp",
@@ -77,7 +77,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "3f610793ab5d1e932c9b011d339569ef5cd269a4ef9ecdb7b3407b7d4ee7f62a"
+      "sha256": "0d3c4604ec278b21b5ed79a5f0933d3b6743df492f4e2f737a530748c978a862"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
