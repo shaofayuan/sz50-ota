@@ -2,7 +2,7 @@
   "version": "1.5.132",
   "platform": "",
   "released": "2026-12-21",
-  "note": "关机充电指示灯:原厂固件缺/usr/bin/charge(charge-init引用但文件不存在),关机插电无人点灯。补上自写脚本(轮询电量用内核timer trigger驱动vbat_red/green)。另修led_batch_apply顺序bug:delay_on/off是timer激活后动态创建,原代码先检查节点不存在就跳过→所有闪烁失效。改先写timer再写delay",
+  "note": "关机充电指示灯:原厂缺/usr/bin/charge,补自写脚本轮询电量驱动vbat灯。另修led_batch_apply顺序bug(delay节点是timer激活后动态创建,原代码先检查就跳过导致闪烁全失效)",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -43,6 +43,11 @@
       "path": "/home/root/bin/atsnap",
       "url": "files/atsnap",
       "sha256": "11182ca81f76d76b36b472bb6a30416cdeed5d00b8abc0dcb75af6dea4a3cbbf"
+    },
+    {
+      "path": "/usr/bin/charge",
+      "url": "files/charge",
+      "sha256": "6953ac3b75a7e7ef230209f7167a00521cf3412a8fe1d22ba0b343d08e260993"
     },
     {
       "path": "/home/root/fyapp/lib/clients.sh",
