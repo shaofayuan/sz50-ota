@@ -415,6 +415,12 @@ _QOS_CACHE=/mnt/data/netenhance/qos.cache
 _cgeqosrdp() {
     # $1=内部槽号（默认当前活动槽）：签约信息只对活动数据卡有意义
     _slot=${1:-$(_active_slot)}
+    # ★★ 2026-12-21 修「无信号仍显示 QCI/签约速率」：
+    #   设备没注册(stat=2/0)时，AT+CGEQOSRDP 读不到且会回显缓存旧值，
+    #   或 modem 残留上次读数 → 面板显示陈旧 QCI/签约速率，误导以为还连着网。
+    #   ★ 开头就判注册态：只有已注册(stat=1/5)才继续读 QoS；否则返回空显示 '--'。
+    _qs=$(printf '%s' "$(_atval_slot "$_slot" 'AT+CEREG?' '+CEREG')" | cut -d, -f2 | tr -dc '0-9')
+    case "$_qs" in 1|5) ;; *) echo '{}'; return 0 ;; esac
     _l=$(printf '%s' "$(_at_slot "$_slot" 'AT+CGEQOSRDP')" | grep -m1 '+CGEQOSRDP:' | sed 's/.*+CGEQOSRDP:[[:space:]]*//' | tr -d '\r" ')
     _q=''; _dl=''; _ul=''
     if [ -n "$_l" ]; then
