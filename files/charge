@@ -1,0 +1,113 @@
+#!/bin/sh
+# charge —— 关机充电指示灯控制（2026-12-21）
+#
+# 背景：rcS 在 `linuxboot.mode=charge`（关机插电）时只启动最小服务集，
+#   会执行 /etc/init.d/charge-init → `/usr/bin/charge &`。
+#   但**原厂固件根本没带这个 /usr/bin/charge**（构建树/manifest 里都没有），
+#   于是关机充电时没有任何程序驱动指示灯 → 灯不亮（用户报障）。
+#
+# 本脚本补上这个缺口：在关机充电模式下轮询电量，用内核 timer trigger 驱动
+#   vbat_red / vbat_green 指示充电状态。只在关机充电模式运行（由 charge-init 拉起）。
+#
+# 灯语义（与开机态 led.sh 保持一致）：
+#   充电中  <10%  vbat_red 闪 300ms（急促）
+#   充电中  <20%  vbat_red 闪 600ms
+#   充电中  >=20% vbat_green 闪 1000ms（充电指示）
+#   满电          vbat_green 常亮
+#   不充电  <20%  vbat_red 常亮
+#   不充电  >=20% vbat_green 常亮
+
+LED=/sys/class/leds
+FG=/sys/class/power_supply/sc27xx-fgu
+BAT=/sys/class/power_supply/battery
+INTERVAL=2
+
+_rd() { _v=""; [ -e "$1" ] && read -r _v < "$1" 2>/dev/null; printf '%s' "$_v"; }
+
+# 某灯常亮/常灭（先激活 timer 才有 delay 节点，这里用 none+brightness）
+_led_solid() {
+    _n=$1; _v=$2
+    [ -e "$LED/$_n/brightness" ] || return 0
+    # 关掉 timer（若在闪），再写亮度
+    case "$(_rd "$LED/$_n/trigger")" in
+        *"[timer]"*) printf 'none' > "$LED/$_n/trigger" 2>/dev/null ;;
+    esac
+    printf '%s' "$_v" > "$LED/$_n/brightness" 2>/dev/null
+}
+
+# 某灯闪烁 @on:off（内核 timer trigger）
+_led_blink() {
+    _n=$1; _on=$2; _off=$3
+    [ -e "$LED/$_n/trigger" ] || return 0
+    # 支持性：trigger 列表里必须有 timer（否则 delay 节点不会存在）
+    case "$(_rd "$LED/$_n/trigger")" in
+        *timer*) ;;
+        *) return 0 ;;
+    esac
+    # 已在同节奏闪烁则跳过（保住相位，避免闪到一半被重置）
+    case "$(_rd "$LED/$_n/trigger")" in
+        *"[timer]"*)
+            if [ "$(_rd "$LED/$_n/delay_on")" = "$_on" ] && [ "$(_rd "$LED/$_n/delay_off")" = "$_off" ]; then
+                return 0
+            fi
+            ;;
+    esac
+    printf 'timer' > "$LED/$_n/trigger" 2>/dev/null
+    printf '%s' "$_on"  > "$LED/$_n/delay_on"  2>/dev/null
+    printf '%s' "$_off" > "$LED/$_n/delay_off" 2>/dev/null
+}
+
+_apply() {
+    _cap=$(_rd "$FG/capacity"); case "$_cap" in ''|*[!0-9]*) _cap=$(_rd "$BAT/capacity") ;; esac
+    case "$_cap" in ''|*[!0-9]*) _cap=0 ;; esac
+    # 充电状态多源：sc27xx-fgu 优先（实测 battery 节点会误报 Not charging）
+    _st=$(_rd "$FG/status"); [ -n "$_st" ] || _st=$(_rd "$BAT/status")
+    _usb=$(_rd /sys/class/power_supply/usb/online)
+
+    case "$_st" in
+        Charging|Full) ;;
+        *)  # status 说没充但 USB 在线且电流非 0 → 视为在充（本机 status 节点不可靠）
+            _amp=$(_rd "$BAT/current_now"); case "$_amp" in ''|*[!0-9-]*) _amp=0 ;; esac
+            [ "$_usb" = "1" ] && [ "$_amp" != "0" ] && _st=Charging
+            ;;
+    esac
+
+    if [ "$_st" = "Full" ]; then
+        _led_solid vbat_red 0
+        _led_solid vbat_green 1
+        return 0
+    fi
+
+    case "$_st" in
+        Charging)
+            if   [ "$_cap" -lt 10 ] 2>/dev/null; then
+                _led_solid vbat_green 0; _led_blink vbat_red 300 300
+            elif [ "$_cap" -lt 20 ] 2>/dev/null; then
+                _led_solid vbat_green 0; _led_blink vbat_red 600 600
+            else
+                _led_solid vbat_red 0;   _led_blink vbat_green 1000 1000
+            fi
+            ;;
+        *)
+            # 不充电：一律常亮（低电红、正常绿），不闪
+            if [ "$_cap" -lt 20 ] 2>/dev/null; then
+                _led_solid vbat_green 0; _led_solid vbat_red 1
+            else
+                _led_solid vbat_red 0;   _led_solid vbat_green 1
+            fi
+            ;;
+    esac
+}
+
+# 单实例守卫
+LOCK=/tmp/.charge_led.pid
+if [ -f "$LOCK" ]; then
+    _op=$(_rd "$LOCK")
+    case "$_op" in ''|*[!0-9]*) : ;; *) [ -d "/proc/$_op" ] && exit 0 ;; esac
+fi
+echo $$ > "$LOCK" 2>/dev/null
+
+while true; do
+    _apply
+    sleep "$INTERVAL"
+done
