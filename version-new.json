@@ -2,7 +2,7 @@
   "version": "1.5.132",
   "platform": "new",
   "released": "2026-12-21",
-  "note": "关机充电指示灯:原厂固件缺/usr/bin/charge(charge-init引用但文件不存在),关机插电无人点灯。补上自写脚本(轮询电量用内核timer trigger驱动vbat_red/green)。另修led_batch_apply顺序bug:delay_on/off是timer激活后动态创建,原代码先检查节点不存在就跳过→所有闪烁失效。改先写timer再写delay",
+  "note": "关机充电指示灯:原厂缺/usr/bin/charge,补自写脚本轮询电量驱动vbat灯。另修led_batch_apply顺序bug(delay节点是timer激活后动态创建,原代码先检查就跳过导致闪烁全失效)",
   "files": [
     {
       "path": "/srv/www/app.js",
