@@ -1,8 +1,8 @@
 {
-  "version": "1.5.131",
+  "version": "1.5.132",
   "platform": "new",
   "released": "2026-12-21",
-  "note": "充电指示灯:低电红灯闪烁(仅充电时)。本机LED无delay_on/off节点,内核timer不可用→改软件闪烁(ledw 0.3s拍按相位写brightness)。充电<20%红闪600ms/<10%红闪300ms/≥20%绿闪;不充电一律常亮(低电红常亮)。实测swb登记+亮度交替正常",
+  "note": "关机充电指示灯:原厂固件缺/usr/bin/charge(charge-init引用但文件不存在),关机插电无人点灯。补上自写脚本(轮询电量用内核timer trigger驱动vbat_red/green)。另修led_batch_apply顺序bug:delay_on/off是timer激活后动态创建,原代码先检查节点不存在就跳过→所有闪烁失效。改先写timer再写delay",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "ae870c014a8aa670290e5967e3b0d811d5f91fd8c80870c4503c8b3a2a3446af"
+      "sha256": "239212fc150745b8ecb68be44c5e7651713720977f52ba04995d54623254df70"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -52,12 +52,12 @@
     {
       "path": "/home/root/fyapp/lib/led.sh",
       "url": "files-new/led.sh",
-      "sha256": "866c3f63a14f87a324afca312066747087b74999e52dce6ee2668df1845b04c1"
+      "sha256": "6a0c85b2ee3ca08a34c95e973ab96c2eebf928be1eac25fab05e7787d98e6bc1"
     },
     {
       "path": "/home/root/fyapp/lib/ledw.sh",
       "url": "files-new/ledw.sh",
-      "sha256": "43965c0c378d0b04e4e94e632c8d89a18781bd277b4c1cd7e5552d145776b131"
+      "sha256": "0bf95652012565a6bed7acc940012e789461a78ca9fe126f533358c55ae72dee"
     },
     {
       "path": "/home/root/fyapp/lib/storage_fix.sh",
@@ -93,6 +93,11 @@
       "path": "/usr/bin/pwrkeyd.sh",
       "url": "files-new/pwrkeyd.sh",
       "sha256": "d17957880fc524d7e81b3bcb71a4729c35b8f9eb451bcacdbc4a7b211ac91bdc"
+    },
+    {
+      "path": "/usr/bin/charge",
+      "url": "files-new/charge",
+      "sha256": "6953ac3b75a7e7ef230209f7167a00521cf3412a8fe1d22ba0b343d08e260993"
     },
     {
       "path": "/home/root/bin/ttyd",
