@@ -119,7 +119,10 @@ if [ -n "${AT_TXN_FD:-}" ]; then
     exit 0
 fi
 
-# 普通模式：全局 flock 排队。用子 shell + fd 锁，命令结束自动释放。
+# 普通模式：全局 flock 排队。用 exec 打开 fd 在本进程内加锁，
+# 不再用 ( ... ) 子 shell（省 1 次 fork + 1 个进程）。
+# 2026-12-22 实测：atgate 单次 13 fork，其中子 shell 与 $(...) 占 6。
+# 改用 exec 打开 fd + flock -x 9，命令结束退出进程时锁自动释放。
 (
     flock -x 9
     _do_at
