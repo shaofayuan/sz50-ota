@@ -1,8 +1,8 @@
 {
-  "version": "1.5.141",
+  "version": "1.5.142",
   "platform": "new",
   "released": "2026-12-22",
-  "note": "修NSA不能显示5G频段:真根因dev.cgi的_nr_cells_json用了awk的switch语句,而设备busybox 1.27.2的awk不支持(报Unexpected token导致整段解析崩溃返回[],5G小区全丢)。改用if链后ServingCell恢复显示5G Band41,邻区表3个5G+4G,连续6次稳定。同时fast模式_maxtry 1->2(异步测量重试)。两平台同步修",
+  "note": "性能优化:_jesc与_tonum改纯shell参数展开(0 fork),state_collect单次fork 536->430(-20%),实测_jesc x10 从55 fork降到2 fork。注:atgate优化尝试后实测fork反而13->26且残留临时文件,已完整回滚。干净基线整体fork约150/秒(此前175)",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "6a7683861d40e2866cd794959800d78fca049ded54293e92897f13b75dfc5262"
+      "sha256": "bdbff7950822c691fc2009ae9cf13ffda78c7166ae1a8096f59574698e310626"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -27,7 +27,7 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files-new/state.sh",
-      "sha256": "5a3cd3017eaa681a7f67fa408689f827bafb5147d3930c563841ef6f46265cb7"
+      "sha256": "7560c10f693564ed62990a5a014d9df461b1b300dbb0f561463fa298a26b5d43"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -117,7 +117,7 @@
     {
       "path": "/sbin/atgate",
       "url": "files-new/atgate",
-      "sha256": "261feeda6722f8ab6b21b1fa758ed5249c819518d2b35b83bef1655bd394c516"
+      "sha256": "f9eb246e0053338dde133a10724bec91530cf31b7be0cf691795ee4e2574127b"
     },
     {
       "path": "/sbin/atcmd",
