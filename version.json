@@ -1,8 +1,8 @@
 {
-  "version": "1.5.143",
+  "version": "1.5.144",
   "platform": "",
   "released": "2026-12-22",
-  "note": "修两个我引入的回归:1)DNS:v1.5.138把DHCP首选DNS改成192.168.0.1,但connmand只在127.0.0.1/::1监听53,该地址无人应答→客户端DNS全失败→Android显示当前网络不可用。已回退为223.5.5.5/114.114.114.114。2)USB共享:hs_free_dhcp_port无条件关gadget tethering→usb0/sipa_usb0 down并掉出桥→USB网络共享不可用。已移除该函数(67端口冲突并非根因,设备2同冲突却正常)。重启验证:桥含sipa_usb0+usb0+wlan0,tether双IP,FORWARD/NAT双网段,DNS正常",
+  "note": "修 WiFi/USB 共享不可用+DNS+流量锚点:1)DNAT 192.168.1.1:53->192.168.0.1:53(connman dnsproxy 只监听0.1:53,1.x客户端DNS无人应答);2)流量锚点被写0致rx_today=rx_month=开机至今,加计数无效保护;3)_jesc/_tonum纯shell优化。fsync",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -77,12 +77,12 @@
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
       "url": "files/hotspot.sh",
-      "sha256": "0a463c51ac2d3c9cfa79f41af7f38ed382ae1e5e30df7e7775f40f45b46731ee"
+      "sha256": "b3a64dad9167355ca06a6833593c57f152283d8d088065a0f733f787c094ccf6"
     },
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "bb02f42dfa99b0b0ce2ce902a781ae358438582e37b417db60d2eb584e350dd1"
+      "sha256": "c92f1945a95496192dd179bc32d5881dd058f234722d3757ea58f0e1e8a687eb"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
@@ -172,7 +172,7 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files/state.sh",
-      "sha256": "1533b783476c9d35084a38387d93f0c853b78092cfed91e33fc2dbd9bb3873d6"
+      "sha256": "5c642269cc2bcac1f6b98260a0b4924e9e14e8f9f7118b3381f83eb14db91f89"
     },
     {
       "path": "/home/root/fyapp/lib/storage_fix.sh",
