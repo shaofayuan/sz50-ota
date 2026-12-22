@@ -1,8 +1,8 @@
 {
-  "version": "1.5.142",
+  "version": "1.5.143",
   "platform": "",
   "released": "2026-12-22",
-  "note": "性能优化:_jesc与_tonum改纯shell参数展开,state_collect单次fork 536->430,实测_jesc x10 从55 fork降到2 fork。注:atgate优化尝试后实测fork反而13->26且残留临时文件,已完整回滚。干净基线整体fork约150/秒",
+  "note": "修两个我引入的回归:1)DNS:v1.5.138把DHCP首选DNS改成192.168.0.1,但connmand只在127.0.0.1/::1监听53,该地址无人应答→客户端DNS全失败→Android显示当前网络不可用。已回退为223.5.5.5/114.114.114.114。2)USB共享:hs_free_dhcp_port无条件关gadget tethering→usb0/sipa_usb0 down并掉出桥→USB网络共享不可用。已移除该函数(67端口冲突并非根因,设备2同冲突却正常)。重启验证:桥含sipa_usb0+usb0+wlan0,tether双IP,FORWARD/NAT双网段,DNS正常",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -77,12 +77,12 @@
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
       "url": "files/hotspot.sh",
-      "sha256": "08abcdd2740ac68a11b9b71109ab9d7d3da5a6b4bc5d655d5d0d6dd79b8bf18e"
+      "sha256": "0a463c51ac2d3c9cfa79f41af7f38ed382ae1e5e30df7e7775f40f45b46731ee"
     },
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "bdbff7950822c691fc2009ae9cf13ffda78c7166ae1a8096f59574698e310626"
+      "sha256": "bb02f42dfa99b0b0ce2ce902a781ae358438582e37b417db60d2eb584e350dd1"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
