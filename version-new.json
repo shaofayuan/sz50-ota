@@ -1,8 +1,8 @@
 {
-  "version": "1.5.136",
+  "version": "1.5.138",
   "platform": "new",
   "released": "2026-12-22",
-  "note": "联网状态误报修复:移动网络对ICMP(ping)策略性丢包(实测周期93s断32s),但TCP完全正常(同时刻HTTP 200)。原用ping判联网必然误报,改TCP连接探测(/dev/tcp连DNS53)为主+ICMP兜底,失败阈值2->3。另:Web慢根因busybox sleep不支持小数,改内建wait;sz50d去重fork-53%;atgate剥壳改内建;短信UDH乱码修复",
+  "note": "修手机连WiFi用不了: hs_connman_tethering误命中gadget(USB)的Tethering=True导致DHCP配置永不更新(DNS一直发外网114/223),改为只判wifi段; DHCP首选DNS改本机网关(connmand本地代理); udhcpd改setsid防回收+新增hs_udhcpd_alive看护(实测杀掉能自愈); tether所有192.168.*网段幂等补FORWARD/NAT. 另含:短信链路补齐OTA白名单,sms_read解码器路径自适应,新机dev.cgi路径/webui->/srv/www,联网改TCP探测,Web慢busybox sleep修复,sz50d去重,短信UDH乱码修复",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,12 +17,12 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "25a6f8901ad5826852e11f2ba392320de2b75a1c5a72a2c7c3df7cf8a401670e"
+      "sha256": "fc705fb1859e819c490689422c0bef38068ea51a4068d03ac704060dbe1da881"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "c2faf2ebe12b5a4bd9dd0d19a7503482932b6538a92871fcbd35fcdcc712f1d9"
+      "sha256": "0ca7c87ba4a3813ca33da49f1c9a8a3aed35e3aabff72e986471a22585732c9f"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
@@ -32,7 +32,7 @@
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
       "url": "files-new/hotspot.sh",
-      "sha256": "44b13c53de7b5a76534c87fd672585821fd8eef1e40afed0b073042b586dce22"
+      "sha256": "93be9f88a185325cdc1d1ff09e85a66e4959cf4f983df42150e1835f9e0a5703"
     },
     {
       "path": "/home/root/fyapp/lib/net.sh",
@@ -168,6 +168,26 @@
       "path": "/mnt/data/netenhance/lib/libnfnetlink.so.0.2.0",
       "url": "files-new/libnfnetlink.so.0.2.0",
       "sha256": "872eaa3a864f0148a9074c4cf9000a4911ae99938e2dd8d621fc54d69f8a4b4e"
+    },
+    {
+      "path": "/srv/www/sms_read.sh",
+      "url": "files-new/sms_read.sh",
+      "sha256": "06701cc5b53e21154a563a906db00099638049f627de853f8476b8edcdea1733"
+    },
+    {
+      "path": "/srv/www/sms_pdu.py",
+      "url": "files-new/sms_pdu.py",
+      "sha256": "8bc96886bcb396ea19f7db34d3bf248520448f6b7e52286cb2ac3508f3b43497"
+    },
+    {
+      "path": "/srv/www/sms_cnmi_boot.sh",
+      "url": "files-new/sms_cnmi_boot.sh",
+      "sha256": "4f3cabec813e3a3266efa5b5471019a4cf07758f164b83678f11dc3d2ed436d8"
+    },
+    {
+      "path": "/home/root/fyapp/smsfwd.sh",
+      "url": "files-new/smsfwd.sh",
+      "sha256": "1a28ccceebb4fb8398ed87145f18036c934a8aa97c32355dc14af6358e4a34c3"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
