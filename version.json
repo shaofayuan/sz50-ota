@@ -2,7 +2,7 @@
   "version": "1.5.145",
   "platform": "",
   "released": "2026-12-22",
-  "note": "修老机sz50d._ap_alive:老机实际hostapd由fyapp起(pidfile=D:/LenovoSoftstore/Install/WorkBuddy/resources/vendor/PortableGit/var/run/fyapp_hostapd.pid),sz50d的AP_PID指向/var/run/sz50_host.pid不存在→_ap_alive恒false→每10s调_ap_start→读/mnt/data/hostapd_compat.conf(不存在)报错,fyapp.log一天5232次。加fyapp_hostapd.pid兜底(只认活进程)。实测重启sz50d后AP配置报错从每12s一次降到0。netmode_pref回放保留不动",
+  "note": "体检后发布:sz50d._ap_alive加fyapp_hostapd.pid兜底(修AP配置报错5232次);DNAT 192.168.1.1:53->192.168.0.1:53;流量锚点写0保护;网模档位回放保留;修正version.json note路径",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
