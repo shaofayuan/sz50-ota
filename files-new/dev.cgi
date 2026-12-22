@@ -184,10 +184,16 @@ _waitpid() {
         kill -0 "$1" 2>/dev/null || return 0
         _i=$((_i + 1))
     done
+    # ★ 2026-12-22：兜底不能 sleep 0.02（busybox 实际 1 秒），改空转 + 1 秒粒度。
     _i=0
-    while [ "$_i" -lt 200 ]; do
+    while [ "$_i" -lt 5000 ]; do
         kill -0 "$1" 2>/dev/null || return 0
-        sleep 0.02
+        _i=$((_i + 1))
+    done
+    _i=0
+    while [ "$_i" -lt 4 ]; do
+        kill -0 "$1" 2>/dev/null || return 0
+        sleep 1
         _i=$((_i + 1))
     done
     return 1
@@ -1318,20 +1324,16 @@ _mifi_cli() {
     _o=/tmp/.devcg_mifi.$$
     /home/root/fyapp/fyapp "$@" > "$_o" 2>&1 &
     _p=$!
-    _i=0
-    while [ "$_i" -lt 900 ]; do
-        kill -0 "$_p" 2>/dev/null || break
-        sleep 0.1
-        _i=$((_i + 1))
-    done
+    # ★ 2026-12-22：sleep 0.1 在 busybox 实为 1 秒（900 轮=900s），改用 wait 精确等待，
+    #   并在同一次 wait 里取返回码（子进程只能回收一次）。
+    wait "$_p" 2>/dev/null
+    _rc=$?
     if kill -0 "$_p" 2>/dev/null; then
         kill "$_p" 2>/dev/null
         MIFI_OUT="操作超时（热点重启较慢时请稍后在设备信息页确认结果）"
         rm -f "$_o"
         return 124
     fi
-    wait "$_p" 2>/dev/null
-    _rc=$?
     MIFI_OUT=$(cat "$_o" 2>/dev/null)
     rm -f "$_o"
     return $_rc
@@ -1364,7 +1366,9 @@ _dbus() {
     _o=/tmp/.devcg_db.$$
     dbus-send --system --print-reply --reply-timeout=4000 --dest=org.ofono "$@" >"$_o" 2>&1 &
     _p=$!
-    _waitpid "$_p" || kill "$_p" 2>/dev/null
+    # ★ 2026-12-22：改用内建 wait 精确等待（busybox sleep 不支持小数，兜底会白等 1s）。
+    wait "$_p" 2>/dev/null
+    kill -0 "$_p" 2>/dev/null && kill "$_p" 2>/dev/null
     cat "$_o" 2>/dev/null
     rm -f "$_o"
 }
@@ -1377,13 +1381,10 @@ _dbus_t() {
     _o=/tmp/.devcg_db.$$
     dbus-send --system --print-reply --reply-timeout="$_t" --dest=org.ofono "$@" >"$_o" 2>&1 &
     _p=$!
-    _i=0
-    _lim=$((_t / 100 + 20))
-    while [ "$_i" -lt "$_lim" ]; do
-        kill -0 "$_p" 2>/dev/null || break
-        sleep 0.1
-        _i=$((_i + 1))
-    done
+    # ★★ 2026-12-22 修「Web 偶发慢 2 秒」：原用 kill -0 + sleep 0.1 轮询，
+    #   但 busybox 的 sleep 不支持小数（sleep 0.1 实测耗时 1 秒！），
+    #   每进一次循环白等 ≥1s。改用 shell 内建 wait，精确返回、零轮询、零 sleep。
+    wait "$_p" 2>/dev/null
     kill -0 "$_p" 2>/dev/null && kill "$_p" 2>/dev/null
     cat "$_o" 2>/dev/null
     rm -f "$_o"
@@ -3894,10 +3895,10 @@ api_traffic_reset() {
     # 本机 busybox 无 pgrep，用 ps + grep（模式 [v]nstatd 避免匹配到 grep 自己）
     if ps 2>/dev/null | grep -q '[v]nstatd'; then
         killall vnstatd 2>/dev/null
+        # ★ 2026-12-22：sleep 0.1 实为 1 秒，改空转轮询。
         _i=0
-        while [ "$_i" -lt 30 ]; do
+        while [ "$_i" -lt 3000 ]; do
             ps 2>/dev/null | grep -q '[v]nstatd' || break
-            sleep 0.1
             _i=$((_i + 1))
         done
         ps 2>/dev/null | grep -q '[v]nstatd' && killall -9 vnstatd 2>/dev/null
