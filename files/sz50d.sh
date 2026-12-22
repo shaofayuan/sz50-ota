@@ -162,7 +162,22 @@ _ap_start() {
 }
 
 _ap_alive() {
-    [ -f "$AP_PID" ] && kill -0 "$(cat "$AP_PID" 2>/dev/null)" 2>/dev/null
+    # ★★ 2026-12-22 18:55 修「老机 AP 每 10s 判死 → 反复 _ap_start → 日志刷屏」：
+    #   老机上实际跑的是 fyapp 的 hotspot.sh（hostapd 由 hs_start 起），
+    #   它的 pid 文件是 /var/run/fyapp_hostapd.pid，而本脚本 AP_PID 指向
+    #   /var/run/sz50_host.pid（不存在）→ _ap_alive 恒 false。
+    #   后果：每 10s 调一次 _ap_start → 读 /mnt/data/hostapd_compat.conf（不存在）
+    #   → loge "AP 配置不存在"，fyapp.log 一天刷 5232 条。
+    #   修法：AP_PID 缺失/失效时兜底认 fyapp 的 pidfile。只认活进程，
+    #   不认死文件（kill -0 失败照旧返回 false，保证真死时仍能拉起）。
+    if [ -f "$AP_PID" ] && kill -0 "$(cat "$AP_PID" 2>/dev/null)" 2>/dev/null; then
+        return 0
+    fi
+    for _alt in /var/run/fyapp_hostapd.pid; do
+        [ -f "$_alt" ] || continue
+        kill -0 "$(cat "$_alt" 2>/dev/null)" 2>/dev/null && return 0
+    done
+    return 1
 }
 
 # WiFi 总开关：hotspot_autostart=0 时守护不拉起 AP（面板开关用）
