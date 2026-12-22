@@ -1,8 +1,8 @@
 {
-  "version": "1.5.144",
+  "version": "1.5.145",
   "platform": "new",
   "released": "2026-12-22",
-  "note": "修 WiFi/USB 共享不可用+DNS+流量锚点:1)DNAT 192.168.1.1:53->192.168.0.1:53(connman dnsproxy 只监听0.1:53,1.x客户端DNS无人应答);2)流量锚点被写0致rx_today=rx_month=开机至今,加计数无效保护;3)_jesc/_tonum纯shell优化。fsync",
+  "note": "修老机sz50d._ap_alive:老机实际hostapd由fyapp起(pidfile=D:/LenovoSoftstore/Install/WorkBuddy/resources/vendor/PortableGit/var/run/fyapp_hostapd.pid),sz50d的AP_PID指向/var/run/sz50_host.pid不存在→_ap_alive恒false→每10s调_ap_start→读/mnt/data/hostapd_compat.conf(不存在)报错,fyapp.log一天5232次。加fyapp_hostapd.pid兜底(只认活进程)。实测重启sz50d后AP配置报错从每12s一次降到0。netmode_pref回放保留不动",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "c92f1945a95496192dd179bc32d5881dd058f234722d3757ea58f0e1e8a687eb"
+      "sha256": "d989b3b4996b9924bc24e1f65fe89c597fb81738faf01b87d5f8429da3814d98"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
