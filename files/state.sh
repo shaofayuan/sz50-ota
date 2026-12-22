@@ -875,8 +875,31 @@ _conn_fast() {
         _pnow=$(date +%s 2>/dev/null)
         if [ $((_pnow - _probe_ts)) -ge 3 ] 2>/dev/null; then
             echo "$_pnow" > /tmp/.fy_wan_probe_ts 2>/dev/null
-            if ping -I "$_wanip" -c 1 -W 1 223.5.5.5 >/dev/null 2>&1 \
-                   || ping -I "$_wanip" -c 1 -W 1 223.6.6.6 >/dev/null 2>&1; then
+            # ★★★ 2026-12-22 修「面板经常显示未联网」——真根因（实测数据）：
+            #   **移动网络对 ICMP(ping) 有策略性限速/丢弃，但 TCP 完全正常。**
+            #   实测同一时刻：
+            #     · ping 223.5.5.5（裸/-I 接口/-I 源IP 三种方式）→ 100% 丢包
+            #     · curl http://www.baidu.com            → **200 OK，0.7~0.9s**
+            #     · AT+CGATT?=1、AT+CEREG?=2,1           → 全部正常
+            #   周期性极强：每约 93 秒来一段约 32 秒的 ICMP 全丢窗口，
+            #   而这段时间里业务（HTTP）完全可用。用 ping 判联网必然周期误报。
+            #
+            #   修法：**改用 TCP 连接探测**（更贴近真实业务可用性），
+            #   TCP 失败才回退 ICMP（兼容无 /dev/tcp 的解释器）。
+            #   目标选 DNS 的 53 端口：轻量、无需应用层协议、不会因 HTTP 302 误判。
+            _ok=0
+            if (exec 7<>/dev/tcp/223.5.5.5/53) 2>/dev/null; then
+                exec 7<&- 2>/dev/null; _ok=1
+            elif (exec 7<>/dev/tcp/223.6.6.6/53) 2>/dev/null; then
+                exec 7<&- 2>/dev/null; _ok=1
+            elif (exec 7<>/dev/tcp/114.114.114.114/53) 2>/dev/null; then
+                exec 7<&- 2>/dev/null; _ok=1
+            else
+                # 兜底：/dev/tcp 不可用（busybox ash 等）时退回 ICMP
+                ping -I "$_wanip" -c 1 -W 2 223.5.5.5 >/dev/null 2>&1 \
+                    || ping -I "$_wanip" -c 1 -W 2 223.6.6.6 >/dev/null 2>&1 && _ok=1
+            fi
+            if [ "$_ok" = 1 ]; then
                 echo 0 > /tmp/.fy_wan_probe_fail 2>/dev/null
                 rm -f /tmp/.fy_wan_dead 2>/dev/null
                 _conn=2; _st=online
@@ -885,7 +908,11 @@ _conn_fast() {
                 case "$_f" in ''|*[!0-9]*) _f=0 ;; esac
                 _f=$((_f + 1))
                 echo "$_f" > /tmp/.fy_wan_probe_fail 2>/dev/null
-                if [ "$_f" -ge 2 ]; then
+                # ★ 2026-12-22：阈值 2 → 3。原来看 2 次失败（≈6s）就判死，
+                #   而探测节流是 3s/次，2 次只覆盖 6 秒——一次基站切换/ARQ 重传
+                #   抖动就够把面板打成"未联网"。放宽到 3 次（≈9s）留够容错，
+                #   真断网时 9 秒内照样报出来，不影响准确性。
+                if [ "$_f" -ge 3 ]; then
                     _conn=0; _st="no-internet"
                     date +%s > /tmp/.fy_wan_dead 2>/dev/null
                 else
@@ -895,8 +922,8 @@ _conn_fast() {
         else
             _f=$(cat /tmp/.fy_wan_probe_fail 2>/dev/null)
             case "$_f" in ''|*[!0-9]*) _f=0 ;; esac
-            if [ "$_f" -ge 2 ]; then _conn=0; _st="no-internet"
-            elif [ "$_f" = 1 ]; then _conn=1
+            if [ "$_f" -ge 3 ]; then _conn=0; _st="no-internet"
+            elif [ "$_f" -ge 1 ]; then _conn=1
             else _conn=2; _st=online; fi
         fi
     else
