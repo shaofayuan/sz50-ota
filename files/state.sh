@@ -637,8 +637,16 @@ state_traffic() {
         _btx=$((_ltx - _vd_tx))
         [ "$_brx" -ge 0 ] 2>/dev/null || _brx=0
         [ "$_btx" -ge 0 ] 2>/dev/null || _btx=0
-        printf '%s %s %s %s\n' "$_tday" "$_uif" "$_brx" "$_btx" > "$TRAFFIC_ANCHOR" 2>/dev/null
-        printf '%s %s %s %s\n' "$_tday" "$_uif" "$_brx" "$_btx" > /mnt/data/traffic_anchor 2>/dev/null
+        # ★★ 2026-12-22 18:20 修流量锚点为 0：
+        #   实测 traffic_anchor = "2026-12-22 sipa_eth0 0 0"、
+        #   traffic_manchor = "2026-12 0 0" → rx_today=rx_month=开机至今全部，
+        #   且限速/断网判据全失效。根因：跨天/计数回退触发重锚时 _lrx 可能是 0
+        #   （接口刚起/awk 未就绪），把 0 写进锚点后 _re=0 永不再更新。
+        #   修法：计数无效(<=0)时**不写锚点**，下次再试。
+        if [ "${_lrx:-0}" -gt 0 ] 2>/dev/null || [ "${_ltx:-0}" -gt 0 ] 2>/dev/null; then
+            printf '%s %s %s %s\n' "$_tday" "$_uif" "$_brx" "$_btx" > "$TRAFFIC_ANCHOR" 2>/dev/null
+            printf '%s %s %s %s\n' "$_tday" "$_uif" "$_brx" "$_btx" > /mnt/data/traffic_anchor 2>/dev/null
+        fi
     fi
 
     S_RX_TODAY=$((_lrx - _brx))
@@ -671,8 +679,12 @@ state_traffic() {
         if [ "$_mre" = 1 ]; then
             # 新月锚点 = 今日基准（跨天时今日基准就是今天 0 点，可近似月初）
             _mrx=$_brx; _mtx=$_btx
-            printf '%s %s %s\n' "$_tm" "$_mrx" "$_mtx" > /tmp/.fyapp_traffic_manchor 2>/dev/null
-            printf '%s %s %s\n' "$_tm" "$_mrx" "$_mtx" > /mnt/data/traffic_manchor 2>/dev/null
+            # 2026-12-22 18:20：同「日锚点」保护——计数无效时不写 0，避免
+            # 月锚点也被钉成 0 → rx_month 恒等于开机至今全部流量。
+            if [ "${_lrx:-0}" -gt 0 ] 2>/dev/null || [ "${_ltx:-0}" -gt 0 ] 2>/dev/null; then
+                printf '%s %s %s\n' "$_tm" "$_mrx" "$_mtx" > /tmp/.fyapp_traffic_manchor 2>/dev/null
+                printf '%s %s %s\n' "$_tm" "$_mrx" "$_mtx" > /mnt/data/traffic_manchor 2>/dev/null
+            fi
         fi
         S_RX_MONTH=$((_lrx - _mrx))
         S_TX_MONTH=$((_ltx - _mtx))
