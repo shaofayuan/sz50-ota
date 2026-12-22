@@ -2942,7 +2942,14 @@ _nr_cells_json() {
     _slot_x="${1:-$(_active_slot)}"
     _fast="${2:-0}"
     _maxtry=4
-    [ "$_fast" = 1 ] && _maxtry=1
+    # ★★ 2026-12-22 15:40 修「NSA 下 5G 频段不显示」：
+    #   fast(首页/network 接口) 原来 _maxtry=1，只采 1 次 14,2。而 modem 的
+    #   NR 邻区测量是**异步**的，同一位置连续读数在 0~4 个小区间跳。
+    #   实测（NSA 已建立、CSCON access=8、NrRsrp=-80）：fast 模式采到全 0
+    #   → _nr=[] → Network 数组空、ServingCell 只有 4G 锚点 → 面板看不到 5G 频段，
+    #   而同一时刻直接发 AT+SPENGMD=0,14,2 能拿到 41/504990/302。
+    #   修法：fast 也允许退一步重试（空时再采一次），仍远小于完整模式的 4 次。
+    [ "$_fast" = 1 ] && _maxtry=2
     _r=""
     _best=0
     for _try in 1 2 3 4; do
@@ -3036,11 +3043,12 @@ _nr_cells_json() {
             # ★ 2026-12-20 修「莫名的 n98 频段」：modem 偶尔上报非法 Band（实测 98），
             #   原样透传给前端会显示成 N98。只认本机支持的 NR 频段白名单，
             #   非法值清空 → 下面 nrband(va) 用 ARFCN 反推真实频段。
-            switch (vb) {
-                case "1": case "3": case "5": case "8": case "28":
-                case "41": case "77": case "78": case "79": break
-                default: vb = ""
-            }
+            # ★★★ 2026-12-22 15:45 修「NSA 不能正常显示 5G 频段」真根因：
+            #   设备上的 awk 是 busybox 1.27.2 的，**不支持 switch 语句**——
+            #   实测 `awk` 直接报 `Unexpected token`，整段解析崩溃输出空，
+            #   于是 _nr_cells_json 永远返回 [] → 5G 小区全部丢失。
+            #   改写成 if 链（等价语义，busybox awk 兼容）。
+            if (!(vb == "1" || vb == "3" || vb == "5" || vb == "8" || vb == "28" || vb == "41" || vb == "77" || vb == "78" || vb == "79")) vb = ""
             vr = signed(R[i]); vq = signed(Q[i]); vs = signed(S[i])
             # 没有 NR 时 14,2 回一列全 0 的占位（Band/ARFCN/PCI 都是 0），
             # 那不是真小区，丢掉；否则纯 LTE 下邻区表会多出一行假的 4G 小区
