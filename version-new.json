@@ -1,8 +1,8 @@
 {
-  "version": "1.5.142",
+  "version": "1.5.144",
   "platform": "new",
   "released": "2026-12-22",
-  "note": "性能优化:_jesc与_tonum改纯shell参数展开,state_collect单次fork 536->430,实测_jesc x10 从55 fork降到2 fork。注:atgate优化尝试后实测fork反而13->26且残留临时文件,已完整回滚。干净基线整体fork约150/秒",
+  "note": "修 WiFi/USB 共享不可用+DNS+流量锚点:1)DNAT 192.168.1.1:53->192.168.0.1:53(connman dnsproxy 只监听0.1:53,1.x客户端DNS无人应答);2)流量锚点被写0致rx_today=rx_month=开机至今,加计数无效保护;3)_jesc/_tonum纯shell优化。fsync",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "bdbff7950822c691fc2009ae9cf13ffda78c7166ae1a8096f59574698e310626"
+      "sha256": "c92f1945a95496192dd179bc32d5881dd058f234722d3757ea58f0e1e8a687eb"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -32,7 +32,7 @@
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
       "url": "files-new/hotspot.sh",
-      "sha256": "a50b7dbdacc1a9a80760aac33c9cd5c95c2a0bdcc84364c88ce1ab4f2e1a7198"
+      "sha256": "84c80b65b721ab73ab1bc64d9890eb47543d0546f30cd92a28540d122cebfa96"
     },
     {
       "path": "/home/root/fyapp/lib/net.sh",
