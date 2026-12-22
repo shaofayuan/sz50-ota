@@ -568,6 +568,10 @@ net_supervise() {
     pdp_ensure
     # PLMN 校验/纠回主网（自带 60s + 90s 两级限速）
     check_plmn
+    # ★ 2026-12-22 从 sz50d 迁入：锁小区「持续搜网」看护（有锁未注册才动作，
+    #   自带 90s 冷却 + 无锁直接返回，几乎零开销）。
+    #   sz50d 去重后不再调它，改由 fyapp 统一负责。
+    celllock_seek
     # Web 终端看护
     command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
 }
