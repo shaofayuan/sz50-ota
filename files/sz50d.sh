@@ -266,13 +266,28 @@ _tick=0
 while true; do
     _tick=$((_tick + 1))
 
-    # 网模回放：开机早期 ofono 未就绪会失败，每 30s 重试直到成功（成功后不再动，
-    # 不干扰用户手动切换——用户切换会更新 conf，值一致时 _netmode_restore 直接返回 0）
+    # ============================================================
+    # ★★ 2026-12-22 去重改造（CPU 优化）：
+    #   本机同时跑 `fyapp __daemon`（1s 节拍）与本脚本（5s 节拍），
+    #   实测两者重复执行 9 个函数：state_collect / led_update / net_ensure /
+    #   netmode_zero_heal / pdp_ensure / clients_update / web_ensure /
+    #   celllock_seek / ttyd_ensure。
+    #   其中 state_collect 单次耗时 1.44s，在 1s 节拍上本来就超时，还被跑两遍。
+    #   ★ 现在本脚本**只保留 fyapp 没有的职责**：
+    #       _ap_alive / _ap_start / _ap_stop_for_off / _bridge_ensure（AP+桥看护）
+    #       _kill_wpa（压制 wpa 抢 wlan0）
+    #       _clear_dnat / _clear_qos（门户 DNAT / QoS 残留清理）
+    #       ne_keep（netenhance 巡检）
+    #       _netmode_restore（网模回放，fyapp 无此逻辑）
+    #   其余全部交给 fyapp，避免双跑。
+    # ============================================================
+
+    # 网模回放：开机早期 ofono 未就绪会失败，每 30s 重试直到成功（成功后不再动）
     if [ "$NETMODE_OK" = "0" ] && [ $((_tick % 6)) -eq 0 ]; then
         _netmode_restore && NETMODE_OK=1
     fi
 
-    # 每 10s：压制 wpa + AP 看护 + 桥看护 + Web 看护 + NAT + 清门户 DNAT
+    # 每 10s：压制 wpa + AP 看护 + 桥看护 + NAT + 清门户 DNAT
     if [ $((_tick % 2)) -eq 0 ]; then
         _kill_wpa
         if _wifi_enabled; then
@@ -281,33 +296,14 @@ while true; do
         else
             _ap_stop_for_off
         fi
-        _web_ensure
-        command -v net_ensure >/dev/null 2>&1 && net_ensure
         _clear_dnat
         _clear_qos
     fi
 
-    # 状态采集 + LED（我方全权控制）
-    # ★ 2026-12-15 回滚：撤销 fast 优化，恢复每拍完整采集。
-    #   fast 模式信号段从旧快照搬运，导致顶部信号不刷新/对不上；
-    #   面板很少打开，CPU 不是瓶颈，以数据准确为优先。
-    # 网络增强巡检：DNS转发/广告拦截/IPv6端口转发（10s一次，与10s节拍对齐）
+    # 网络增强巡检（DNS转发/广告拦截/IPv6端口转发，10s）
     if [ $((_tick % 2)) -eq 0 ]; then
         command -v ne_keep >/dev/null 2>&1 && ne_keep
-        # 锁小区持续搜网(有锁未注册时COPS=0踢重搜,15s冷却,不解锁)
-        command -v celllock_seek >/dev/null 2>&1 && celllock_seek
-        # Web终端(ttyd)看护：conf开关控制，默认关闭
-        command -v ttyd_ensure >/dev/null 2>&1 && ttyd_ensure
     fi
-    # PDP数据承载自愈（已注册但无蜂窝IP时激活context1，30s巡检+60s冷却）
-    if [ $((_tick % 6)) -eq 0 ]; then
-        command -v pdp_ensure >/dev/null 2>&1 && pdp_ensure
-    fi
-    # 网络档位0自愈（60s冷却，读到非法0自动写回131/3）
-    command -v netmode_zero_heal >/dev/null 2>&1 && netmode_zero_heal
-    command -v state_collect >/dev/null 2>&1 && state_collect
-    command -v led_update >/dev/null 2>&1 && led_update
-    [ $((_tick % 3)) -eq 0 ] && command -v clients_update >/dev/null 2>&1 && clients_update
 
     sleep "$INTERVAL"
 done
