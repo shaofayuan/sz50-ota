@@ -1,8 +1,8 @@
 {
-  "version": "1.5.136",
+  "version": "1.5.137",
   "platform": "",
   "released": "2026-12-22",
-  "note": "联网状态误报修复:移动网络对ICMP(ping)策略性丢包(实测周期93s断32s),但TCP完全正常(同时刻HTTP 200)。原用ping判联网必然误报,改TCP连接探测(/dev/tcp连DNS53)为主+ICMP兜底,失败阈值2->3。另:Web慢根因busybox sleep不支持小数,改内建wait;sz50d去重fork-53%;atgate剥壳改内建;短信UDH乱码修复",
+  "note": "补齐短信链路: sms_read.sh/sms_cnmi_boot.sh 从未进OTA白名单; 新机dev.cgi路径/webui->/srv/www修正(短信读取一直坏的); sms_read.sh解码器路径自动适配; 哨兵把sms_pdu/smsfwd改为通用文件. 另含:联网改TCP探测, Web慢修复, sz50d去重, 短信UDH乱码修复",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -82,7 +82,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "25a6f8901ad5826852e11f2ba392320de2b75a1c5a72a2c7c3df7cf8a401670e"
+      "sha256": "2f5e0a47946291c153d175359219df7fb81c4d469f9e03752c7827e974b8dbd7"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
@@ -150,9 +150,19 @@
       "sha256": "d17957880fc524d7e81b3bcb71a4729c35b8f9eb451bcacdbc4a7b211ac91bdc"
     },
     {
+      "path": "/webui/sms_cnmi_boot.sh",
+      "url": "files/sms_cnmi_boot.sh",
+      "sha256": "4f3cabec813e3a3266efa5b5471019a4cf07758f164b83678f11dc3d2ed436d8"
+    },
+    {
       "path": "/webui/sms_pdu.py",
       "url": "files/sms_pdu.py",
       "sha256": "8bc96886bcb396ea19f7db34d3bf248520448f6b7e52286cb2ac3508f3b43497"
+    },
+    {
+      "path": "/webui/sms_read.sh",
+      "url": "files/sms_read.sh",
+      "sha256": "06701cc5b53e21154a563a906db00099638049f627de853f8476b8edcdea1733"
     },
     {
       "path": "/home/root/fyapp/smsfwd.sh",
