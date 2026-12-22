@@ -1,8 +1,8 @@
 {
-  "version": "1.5.140",
+  "version": "1.5.141",
   "platform": "",
   "released": "2026-12-22",
-  "note": "找到WiFi连上没网络真根因:udhcpd僵死(进程在/端口在听/不应答DISCOVER)。实测hostapd有客户端+iptables抓到DISCOVER到达但UDP层无应答,kill-9重启udhcpd立即恢复(手机拿192.168.0.102,conntrack出现ESTABLISHED)。hs_udhcpd_alive升级为僵死检测(有客户端但无IP连续2轮则重启,双向验证通过)。同时回滚v1.5.136的TCP探测(引入TIME_WAIT堆积限速退化),恢复ping -W2并给节流加mkdir原子锁(实测ts每7秒更新,不再1.4次/秒)",
+  "note": "修NSA不能显示5G频段:真根因dev.cgi的_nr_cells_json用了awk的switch语句,而设备busybox 1.27.2的awk不支持(报Unexpected token导致整段解析崩溃返回[],5G小区全丢)。改用if链后ServingCell恢复显示5G Band41,邻区表3个5G+4G,连续6次稳定。同时fast模式_maxtry 1->2(异步测量重试)。两平台同步修",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -67,7 +67,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "01f7a21b39a0f36a9910dc76c49d2e179c495648c9aed68c4d7660029d71d0dc"
+      "sha256": "0685f535caaa9208826418c0eecf5fcf0b3ac7077e998baf8eff278299fd0bfe"
     },
     {
       "path": "/home/root/fyapp/fyapp",
@@ -82,7 +82,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "68dffa84df2d8c4843be75904386367f84d664d00fb7ffa3d380f89f0a47e78b"
+      "sha256": "6a7683861d40e2866cd794959800d78fca049ded54293e92897f13b75dfc5262"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
