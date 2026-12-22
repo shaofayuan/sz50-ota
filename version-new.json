@@ -1,8 +1,8 @@
 {
-  "version": "1.5.138",
+  "version": "1.5.139",
   "platform": "new",
   "released": "2026-12-22",
-  "note": "修手机连WiFi用不了: hs_connman_tethering误命中gadget(USB)的Tethering=True导致DHCP配置永不更新(DNS一直发外网114/223),改为只判wifi段; DHCP首选DNS改本机网关(connmand本地代理); udhcpd改setsid防回收+新增hs_udhcpd_alive看护(实测杀掉能自愈); tether所有192.168.*网段幂等补FORWARD/NAT. 另含:短信链路补齐OTA白名单,sms_read解码器路径自适应,新机dev.cgi路径/webui->/srv/www,联网改TCP探测,Web慢busybox sleep修复,sz50d去重,短信UDH乱码修复",
+  "note": "修WiFi连上经常没网络真根因: connman的gadget tethering占UDP0.0.0.0:67与udhcpd冲突,WiFi客户端DHCP Discover被connman吞掉无人应答。新增hs_free_dhcp_port看护(按gadget Tethering状态判据,非usb0/operstate因充电线也up),开机时序下重复复查直到udhcpd独占。实测重启后67端口=1,18次监控无冲突,看护日志两次自动释放",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "fc705fb1859e819c490689422c0bef38068ea51a4068d03ac704060dbe1da881"
+      "sha256": "619c9071ca6a7bb6043a0982473b8455dbb05211335b6c54be2078520b20fc9a"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -32,7 +32,7 @@
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
       "url": "files-new/hotspot.sh",
-      "sha256": "93be9f88a185325cdc1d1ff09e85a66e4959cf4f983df42150e1835f9e0a5703"
+      "sha256": "68ad4e06fffa2c1d41d1fdc2fa6092360b875d86fe0ddad92a16bcfd4f469243"
     },
     {
       "path": "/home/root/fyapp/lib/net.sh",
