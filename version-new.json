@@ -1,8 +1,8 @@
 {
-  "version": "1.5.145",
+  "version": "1.5.146",
   "platform": "new",
   "released": "2026-12-22",
-  "note": "体检后发布:sz50d._ap_alive加fyapp_hostapd.pid兜底(修AP配置报错5232次);DNAT 192.168.1.1:53->192.168.0.1:53;流量锚点写0保护;网模档位回放保留;修正version.json note路径",
+  "note": "修断网自愈:新增wan_data_heal——断网时PDP context1 Active=true有IP有路由但ping全丢(实测17分钟不恢复,原pdp_ensure只在Active=false且无IP才动作,永不自愈)。改为断网已判(probe_fail>=3)时做Modem Online false->true射频重建(实测重激活context1无效,IP不变仍不通;Online重置后新IP+ping通+connected=2)。60s限速",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "d989b3b4996b9924bc24e1f65fe89c597fb81738faf01b87d5f8429da3814d98"
+      "sha256": "f298c140e1d452596740c36e3f0c5702ae8b2798ebcff6fe3117fa42dc6f74ca"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
