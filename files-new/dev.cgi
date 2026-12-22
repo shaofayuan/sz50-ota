@@ -4570,7 +4570,11 @@ _sms_list_serial() {
     _sms_ensure_cnmi
     for _sl in 1 2; do
         [ "$(_sim_present "$_sl")" = 1 ] || continue
-        sh /webui/sms_read.sh "$_sl" 2>/dev/null
+        # ★ 2026-12-22 修：新机 webroot 是 /srv/www，原写 /webui/sms_read.sh 根本不存在
+        #   → 新机短信读取一直是坏的（返回空列表）。改到实际路径，并保留 /webui 兜底。
+        _sr=/srv/www/sms_read.sh
+        [ -f "$_sr" ] || _sr=/webui/sms_read.sh
+        sh "$_sr" "$_sl" 2>/dev/null
     done
 }
 
@@ -4623,7 +4627,9 @@ api_sms_delete() {
     case "$_dslot" in 1|2) ;; *) _err 1010 "无活动卡槽，无法删除"; return 0 ;; esac
     _n=$(printf '%s' "$_idx" | tr -dc '0-9')
     [ -n "$_n" ] || { _err 1001 "index 必须是数字"; return 0; }
-    _out=$(sh /webui/sms_read.sh del "$_dslot" "$_n" 2>/dev/null)
+    _sr=/srv/www/sms_read.sh
+    [ -f "$_sr" ] || _sr=/webui/sms_read.sh
+    _out=$(sh "$_sr" del "$_dslot" "$_n" 2>/dev/null)
     case "$_out" in
         ok)        _res 0 "已删除（通过串口 AT+CMGD）" ;;
         smsdel:*)  _err 1013 "删除失败：$(_jesc "$_out")" ;;
