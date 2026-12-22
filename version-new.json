@@ -1,8 +1,8 @@
 {
-  "version": "1.5.133",
+  "version": "1.5.136",
   "platform": "new",
-  "released": "2026-12-21",
-  "note": "关机充电灯:拔线后全灭(原逻辑不充电会点亮绿灯常亮,关机态拔线绿灯一直亮误以为开机)。改为不充电时全部灯灭,等再插电亮起或按电源键开机。另加固_led_solid:任何非none trigger都先切none再写亮度(否则battery-charging-*等trigger会覆盖导致关不掉)",
+  "released": "2026-12-22",
+  "note": "联网状态误报修复:移动网络对ICMP(ping)策略性丢包(实测周期93s断32s),但TCP完全正常(同时刻HTTP 200)。原用ping判联网必然误报,改TCP连接探测(/dev/tcp连DNS53)为主+ICMP兜底,失败阈值2->3。另:Web慢根因busybox sleep不支持小数,改内建wait;sz50d去重fork-53%;atgate剥壳改内建;短信UDH乱码修复",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,17 +17,17 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "a83d283ac5d2eeff35735c9261dcb4743f2eacdb2804fe928acc68ec71228dfd"
+      "sha256": "25a6f8901ad5826852e11f2ba392320de2b75a1c5a72a2c7c3df7cf8a401670e"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
       "url": "files-new/dev.cgi",
-      "sha256": "c303f4ef2563b954a54bcd229008924419a699c8308ccf3280361051d034b0b0"
+      "sha256": "c2faf2ebe12b5a4bd9dd0d19a7503482932b6538a92871fcbd35fcdcc712f1d9"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files-new/state.sh",
-      "sha256": "eeeaf90cc84d16080ddb8227c0c85125ee9d09470482afb73659fcbb5c06498e"
+      "sha256": "dba53c7e6e33f637a43fd17b6acd0c7269c4dcb0c4a20dc8801902023b7c648c"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -117,7 +117,7 @@
     {
       "path": "/sbin/atgate",
       "url": "files-new/atgate",
-      "sha256": "c933fdc0577dc2b80c9904a149a65d83ec6dffd6f4681e0cc27bc34f93287288"
+      "sha256": "261feeda6722f8ab6b21b1fa758ed5249c819518d2b35b83bef1655bd394c516"
     },
     {
       "path": "/sbin/atcmd",
