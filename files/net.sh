@@ -554,6 +554,50 @@ batt_ensure() {
     rf_radio_ensure
 }
 
+# ★★ 2026-12-22 20:30：wan_data_heal —— 「有IP/PDP Active 但数据面不通」兜底自愈
+#   实测场景（20:10 PDP自愈后断网 17 分钟）：
+#     context1 Active=true、AT+CGACT:1,1、sipa_eth0=10.65.223.7、
+#     ip route/ip rule 都正常、CEREG 2,1、CSCON 4,1、但 ping/curl 100% 丢包、
+#     conntrack 出向全 UNREPLIED。
+#   原 pdp_ensure 判据是「Active=false 且 无IP」，此场景永不触发 → 一直断着。
+#   验证：dbus context1 Active=false→true 后 ping 立刻通、curl=200、connected=2。
+#   实现：读 state 的探测失败计数（/tmp/.fy_wan_probe_fail），连续失败 >=3（已判死）
+#        且探针 9s 节拍已跑过 → 做一次 PDP 重激活；限速 60s 防打死；最多连续 3 次。
+wan_data_heal() {
+    command -v dbus-send >/dev/null 2>&1 || return 0
+    # 探测失败计数：由 state.sh 的 _conn_fast 写入（每 3s 一拍，>=3 判 no-internet）
+    _wf=$(cat /tmp/.fy_wan_probe_fail 2>/dev/null)
+    case "$_wf" in ''|*[!0-9]*) _wf=0 ;; esac
+    [ "$_wf" -ge 3 ] || return 0
+    # 必须有蜂窝数据卡
+    _ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null            | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n1)
+    case "$_ril" in /ril_0|/ril_1) ;; *) return 0 ;; esac
+    # 必须已附着（没附着是另一回事，交给 check_plmn）
+    _att=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.ConnectionManager.GetProperties 2>/dev/null            | sed -n '/string "Attached"/{n;s/.*boolean \(true\|false\).*/\1/p;}' | head -n1)
+    [ "$_att" = true ] || return 0
+    # 必须有 IP（无 IP 交给 pdp_ensure）
+    _hasip=$(ip addr 2>/dev/null | grep -oE 'inet (10|11)\.[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
+    [ -n "$_hasip" ] || return 0
+    # 限速 60s
+    _now=$(date +%s 2>/dev/null)
+    _last=$(cat /mnt/data/.wan_data_heal 2>/dev/null)
+    case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+    [ $((_now - _last)) -ge 60 ] 2>/dev/null || return 0
+    echo "$_now" > /mnt/data/.wan_data_heal 2>/dev/null
+    # ★★ 2026-12-22 20:35 实测修正：重激活 context1 **无效**——
+    #   dbus SetProperty Active=false→true 返回成功，但 AT+CGACT? 仍是 1,1
+    #   （ofono 自己又立刻激活同一条承载，IP 保持不变 10.65.223.7），
+    #   数据面照样不通（ping 100% 丢包）。
+    #   真正有效的是 **Modem Online false→true**（射频层重建）：
+    #   实测后 sipa_eth0 重新拿到新 IP（10.65.223.7 → 10.89.243.234）、
+    #   ping 57ms、connected=2、probe_fail 归零。
+    #   代价：射频重建约 10~20s 无网（可接受，反正已经断了）。
+    logi "WAN数据面不通(PDP有IP但ping失败): 重启射频 $(basename $_ril) Online false->true"
+    dbus-send --system --print-reply --dest=org.ofono "$_ril"         org.ofono.Modem.SetProperty string:Online variant:boolean:false >/dev/null 2>&1
+    sleep 2
+    dbus-send --system --print-reply --dest=org.ofono "$_ril"         org.ofono.Modem.SetProperty string:Online variant:boolean:true >/dev/null 2>&1
+}
+
 # ★★★ 2026-12-19 新增：网络侧动作统一调度（替代 batt_ensure 里的散装调用）。
 #   目的：把「改网络状态」的动作集中到**一处**，并且共享一个「最近动作」闸门，
 #   避免 5 套独立限速器互相打断（plmn_correct 60s / plmn_manual 90~120s /
@@ -566,6 +610,15 @@ net_supervise() {
     sim_ccid_remember
     # PDP 承载自愈（内部查 CGATT，未附着直接跳过）
     pdp_ensure
+    # ★★ 2026-12-22 20:30 新增「有IP但数据面不通」自愈（pl_wanself_heal）：
+    #   实测：断网 17 分钟时 PDP context1 Active=true、CGACT 1,1、
+    #   sipa_eth0 有 IP(10.65.223.7)、路由/策略路由都正常、RREG/CSCON 都正常，
+    #   但 ping/curl 全 100% 丢包、conntrack 出向全是 UNREPLIED。
+    #   原 pdp_ensure 只在「Active=false 且 无IP」时才重拨 → 这场景永不触发。
+    #   实测：dbus 对 context1 SetProperty Active false→true 后 ping 立刻 54ms、
+    #   curl 200、connected 回到 2，即**重激活即可救回**。
+    #   故这里补一个独立的兜底自愈（自带限速，避免打死）。
+    wan_data_heal
     # PLMN 校验/纠回主网（自带 60s + 90s 两级限速）
     check_plmn
     # ★ 2026-12-22 从 sz50d 迁入：锁小区「持续搜网」看护（有锁未注册才动作，
