@@ -1,8 +1,8 @@
 {
-  "version": "1.5.139",
+  "version": "1.5.140",
   "platform": "",
   "released": "2026-12-22",
-  "note": "修WiFi连上经常没网络真根因: connman的gadget tethering占UDP0.0.0.0:67与udhcpd冲突,WiFi客户端DHCP Discover被connman吞掉无人应答。新增hs_free_dhcp_port看护(按gadget Tethering状态判据,非usb0/operstate因充电线也up),开机时序下重复复查直到udhcpd独占。实测重启后67端口=1,18次监控无冲突,看护日志两次自动释放",
+  "note": "找到WiFi连上没网络真根因:udhcpd僵死(进程在/端口在听/不应答DISCOVER)。实测hostapd有客户端+iptables抓到DISCOVER到达但UDP层无应答,kill-9重启udhcpd立即恢复(手机拿192.168.0.102,conntrack出现ESTABLISHED)。hs_udhcpd_alive升级为僵死检测(有客户端但无IP连续2轮则重启,双向验证通过)。同时回滚v1.5.136的TCP探测(引入TIME_WAIT堆积限速退化),恢复ping -W2并给节流加mkdir原子锁(实测ts每7秒更新,不再1.4次/秒)",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -77,12 +77,12 @@
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
       "url": "files/hotspot.sh",
-      "sha256": "a1c00639a05e4d0b571e259c7bc83b8d559ffddb866f8c31f385b69336f6baae"
+      "sha256": "08abcdd2740ac68a11b9b71109ab9d7d3da5a6b4bc5d655d5d0d6dd79b8bf18e"
     },
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "619c9071ca6a7bb6043a0982473b8455dbb05211335b6c54be2078520b20fc9a"
+      "sha256": "68dffa84df2d8c4843be75904386367f84d664d00fb7ffa3d380f89f0a47e78b"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
@@ -172,7 +172,7 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files/state.sh",
-      "sha256": "5a370fbe76f506c07e0890ae2b56713144b6644e5331312dcd7b6ff3d07403d6"
+      "sha256": "8d4694890cf4edfb90a0473833e46b0fb96cd044e0b0db49b45c030e8d8c3f82"
     },
     {
       "path": "/home/root/fyapp/lib/storage_fix.sh",
