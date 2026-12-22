@@ -2,7 +2,7 @@
   "version": "1.5.142",
   "platform": "",
   "released": "2026-12-22",
-  "note": "性能优化:_jesc与_tonum改纯shell参数展开,state_collect单次fork 536->430",
+  "note": "性能优化:_jesc与_tonum改纯shell参数展开,state_collect单次fork 536->430,实测_jesc x10 从55 fork降到2 fork。注:atgate优化尝试后实测fork反而13->26且残留临时文件,已完整回滚。干净基线整体fork约150/秒",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
