@@ -875,8 +875,24 @@ _conn_fast() {
         _pnow=$(date +%s 2>/dev/null)
         if [ $((_pnow - _probe_ts)) -ge 3 ] 2>/dev/null; then
             echo "$_pnow" > /tmp/.fy_wan_probe_ts 2>/dev/null
-            if ping -I "$_wanip" -c 1 -W 1 223.5.5.5 >/dev/null 2>&1 \
-                   || ping -I "$_wanip" -c 1 -W 1 223.6.6.6 >/dev/null 2>&1; then
+            # ★★★ 2026-12-22 修「面板经常显示未联网」——真根因（实测数据）：
+            #   **移动网络对 ICMP(ping) 有策略性限速/丢弃，但 TCP 完全正常。**
+            #   实测同一时刻 ping 三种方式（裸/-I iface/-I srcIP）均 100% 丢包，
+            #   而 curl http://www.baidu.com 返回 200 OK；CGATT=1、CEREG=2,1 全正常。
+            #   周期约 93 秒来一段约 32 秒的 ICMP 全丢窗口，业务却完全可用。
+            #   修法：改 TCP 连接探测（贴近真实业务），TCP 失败才回退 ICMP。
+            _ok=0
+            if (exec 7<>/dev/tcp/223.5.5.5/53) 2>/dev/null; then
+                exec 7<&- 2>/dev/null; _ok=1
+            elif (exec 7<>/dev/tcp/223.6.6.6/53) 2>/dev/null; then
+                exec 7<&- 2>/dev/null; _ok=1
+            elif (exec 7<>/dev/tcp/114.114.114.114/53) 2>/dev/null; then
+                exec 7<&- 2>/dev/null; _ok=1
+            else
+                ping -I "$_wanip" -c 1 -W 2 223.5.5.5 >/dev/null 2>&1 \
+                    || ping -I "$_wanip" -c 1 -W 2 223.6.6.6 >/dev/null 2>&1 && _ok=1
+            fi
+            if [ "$_ok" = 1 ]; then
                 echo 0 > /tmp/.fy_wan_probe_fail 2>/dev/null
                 rm -f /tmp/.fy_wan_dead 2>/dev/null
                 _conn=2; _st=online
@@ -885,7 +901,8 @@ _conn_fast() {
                 case "$_f" in ''|*[!0-9]*) _f=0 ;; esac
                 _f=$((_f + 1))
                 echo "$_f" > /tmp/.fy_wan_probe_fail 2>/dev/null
-                if [ "$_f" -ge 2 ]; then
+                # ★ 2026-12-22：阈值 2→3，给 ICMP/链路抖动留容错（真断网 9s 内照样报出）
+                if [ "$_f" -ge 3 ]; then
                     _conn=0; _st="no-internet"
                     date +%s > /tmp/.fy_wan_dead 2>/dev/null
                 else
@@ -895,8 +912,8 @@ _conn_fast() {
         else
             _f=$(cat /tmp/.fy_wan_probe_fail 2>/dev/null)
             case "$_f" in ''|*[!0-9]*) _f=0 ;; esac
-            if [ "$_f" -ge 2 ]; then _conn=0; _st="no-internet"
-            elif [ "$_f" = 1 ]; then _conn=1
+            if [ "$_f" -ge 3 ]; then _conn=0; _st="no-internet"
+            elif [ "$_f" -ge 1 ]; then _conn=1
             else _conn=2; _st=online; fi
         fi
     else
