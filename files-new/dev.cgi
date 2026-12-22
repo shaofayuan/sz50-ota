@@ -3051,11 +3051,11 @@ _nr_cells_json() {
             # ★ 2026-12-20 修「莫名的 n98 频段」：modem 偶尔上报非法 Band（实测 98），
             #   原样透传给前端会显示成 N98。只认本机支持的 NR 频段白名单，
             #   非法值清空 → 下面 nrband(va) 用 ARFCN 反推真实频段。
-            switch (vb) {
-                case "1": case "3": case "5": case "8": case "28":
-                case "41": case "77": case "78": case "79": break
-                default: vb = ""
-            }
+            # 2026-12-22 修「NSA 不能正常显示 5G 频段」：
+            # 设备 awk 是 busybox 1.27.2，**不支持 switch 语句**（报 Unexpected token，
+            # 整段解析崩溃 → _nr_cells_json 永远返回 [] → 5G 小区全丢）。
+            # 改写成 if 链，语义等价。
+            if (!(vb == "1" || vb == "3" || vb == "5" || vb == "8" || vb == "28" || vb == "41" || vb == "77" || vb == "78" || vb == "79")) vb = ""
             vr = signed(R[i]); vq = signed(Q[i]); vs = signed(S[i])
             # 没有 NR 时 14,2 回一列全 0 的占位（Band/ARFCN/PCI 都是 0），
             # 那不是真小区，丢掉；否则纯 LTE 下邻区表会多出一行假的 4G 小区
