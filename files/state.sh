@@ -870,34 +870,36 @@ _conn_fast() {
     #   connman State 只作兜底（无IP/无服务时）。
     _wanip=$(ip addr 2>/dev/null | grep -oE 'inet (10|11)\.[0-9]+\.[0-9]+\.[0-9]+' | head -n1 | awk '{print $2}')
     if [ -n "$_wanip" ]; then
-        _probe_ts=$(cat /tmp/.fy_wan_probe_ts 2>/dev/null)
-        case "$_probe_ts" in ''|*[!0-9]*) _probe_ts=0 ;; esac
         _pnow=$(date +%s 2>/dev/null)
-        if [ $((_pnow - _probe_ts)) -ge 3 ] 2>/dev/null; then
-            echo "$_pnow" > /tmp/.fy_wan_probe_ts 2>/dev/null
-            # ★★★ 2026-12-22 修「面板经常显示未联网」——真根因（实测数据）：
-            #   **移动网络对 ICMP(ping) 有策略性限速/丢弃，但 TCP 完全正常。**
-            #   实测同一时刻：
-            #     · ping 223.5.5.5（裸/-I 接口/-I 源IP 三种方式）→ 100% 丢包
-            #     · curl http://www.baidu.com            → **200 OK，0.7~0.9s**
-            #     · AT+CGATT?=1、AT+CEREG?=2,1           → 全部正常
-            #   周期性极强：每约 93 秒来一段约 32 秒的 ICMP 全丢窗口，
-            #   而这段时间里业务（HTTP）完全可用。用 ping 判联网必然周期误报。
-            #
-            #   修法：**改用 TCP 连接探测**（更贴近真实业务可用性），
-            #   TCP 失败才回退 ICMP（兼容无 /dev/tcp 的解释器）。
-            #   目标选 DNS 的 53 端口：轻量、无需应用层协议、不会因 HTTP 302 误判。
-            _ok=0
-            if (exec 7<>/dev/tcp/223.5.5.5/53) 2>/dev/null; then
-                exec 7<&- 2>/dev/null; _ok=1
-            elif (exec 7<>/dev/tcp/223.6.6.6/53) 2>/dev/null; then
-                exec 7<&- 2>/dev/null; _ok=1
-            elif (exec 7<>/dev/tcp/114.114.114.114/53) 2>/dev/null; then
-                exec 7<&- 2>/dev/null; _ok=1
+        # 2026-12-22 节流用 mkdir 原子锁：原来读文件-判断-写文件有竞态，
+        # 多个 CGI 并发时会同时通过 -ge 3 判断，实测 1.4 次/秒（设计 0.33）。
+        # mkdir 原子，只有一个进程能抢到，杜绝节流穿透。
+        _got_lock=0
+        mkdir /tmp/.fy_wan_probe.lock 2>/dev/null && _got_lock=1
+        if [ "$_got_lock" = "1" ]; then
+            _probe_ts=$(cat /tmp/.fy_wan_probe_ts 2>/dev/null)
+            case "$_probe_ts" in ''|*[!0-9]*) _probe_ts=0 ;; esac
+            rmdir /tmp/.fy_wan_probe.lock 2>/dev/null
+            if [ $((_pnow - _probe_ts)) -ge 3 ] 2>/dev/null; then
+                echo "$_pnow" > /tmp/.fy_wan_probe_ts 2>/dev/null
+                _do_probe=1
             else
-                # 兜底：/dev/tcp 不可用（busybox ash 等）时退回 ICMP
-                ping -I "$_wanip" -c 1 -W 2 223.5.5.5 >/dev/null 2>&1 \
-                    || ping -I "$_wanip" -c 1 -W 2 223.6.6.6 >/dev/null 2>&1 && _ok=1
+                _do_probe=0
+            fi
+        else
+            _do_probe=0
+        fi
+        if [ "$_do_probe" = "1" ]; then
+            # 2026-12-22 15:00 回滚 TCP 探测（v1.5.136 引入退化）:
+            # TCP 每次建连接 -> TIME_WAIT 堆积(9->30) -> 移动网络判异常流量限速。
+            # 实测 ping -W2 20/20 成功、curl 20/20 失败，该网络对 ICMP 正常、
+            # 对 TCP 短连接不友好。原「ICMP 被运营商丢弃」结论不普遍成立。
+            # 恢复 ping（-W 2 避免 CPU 争抢假失败），节流已加原子锁。
+            if ping -I "$_wanip" -c 1 -W 2 223.5.5.5 >/dev/null 2>&1 \
+               || ping -I "$_wanip" -c 1 -W 2 223.6.6.6 >/dev/null 2>&1; then
+                _ok=1
+            else
+                _ok=0
             fi
             if [ "$_ok" = 1 ]; then
                 echo 0 > /tmp/.fy_wan_probe_fail 2>/dev/null
