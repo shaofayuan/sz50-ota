@@ -1,8 +1,8 @@
 {
-  "version": "1.5.137",
+  "version": "1.5.138",
   "platform": "",
   "released": "2026-12-22",
-  "note": "补齐短信链路: sms_read.sh/sms_cnmi_boot.sh 从未进OTA白名单; 新机dev.cgi路径修正; 联网改TCP探测; Web慢修复; sz50d去重; 短信UDH修复",
+  "note": "修手机连WiFi用不了: hs_connman_tethering误命中gadget(USB)的Tethering=True导致DHCP配置永不更新(DNS一直发外网114/223),改为只判wifi段; DHCP首选DNS改本机网关(connmand本地代理); udhcpd改setsid防回收+新增hs_udhcpd_alive看护(实测杀掉能自愈); tether所有192.168.*网段幂等补FORWARD/NAT. 另含:短信链路补齐OTA白名单,sms_read解码器路径自适应,新机dev.cgi路径/webui->/srv/www,联网改TCP探测,Web慢busybox sleep修复,sz50d去重,短信UDH乱码修复",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -77,12 +77,12 @@
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
       "url": "files/hotspot.sh",
-      "sha256": "dcff18359f63bf6deb38620fe20666b50046551355161947caa02f4975d4f272"
+      "sha256": "a063645e7d2a2c4812d413aaef7772d8b51017ffc17b3d0fa2672768ccabfcc9"
     },
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "2f5e0a47946291c153d175359219df7fb81c4d469f9e03752c7827e974b8dbd7"
+      "sha256": "fc705fb1859e819c490689422c0bef38068ea51a4068d03ac704060dbe1da881"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
