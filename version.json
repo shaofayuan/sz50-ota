@@ -2,7 +2,7 @@
   "version": "1.5.137",
   "platform": "",
   "released": "2026-12-22",
-  "note": "补齐短信链路: sms_read.sh/sms_cnmi_boot.sh 从未进OTA白名单; 新机dev.cgi路径/webui->/srv/www修正(短信读取一直坏的); sms_read.sh解码器路径自动适配; 哨兵把sms_pdu/smsfwd改为通用文件. 另含:联网改TCP探测, Web慢修复, sz50d去重, 短信UDH乱码修复",
+  "note": "补齐短信链路: sms_read.sh/sms_cnmi_boot.sh 从未进OTA白名单; 新机dev.cgi路径修正; 联网改TCP探测; Web慢修复; sz50d去重; 短信UDH修复",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
