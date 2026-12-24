@@ -2763,59 +2763,11 @@ api_set_sim_switch() {
             _oi=$((_oi + 1))
         done
     fi
-    # 2026-09-27: 切卡前先让「旧数据卡那一路」把 NR 让出来。本平台同刻只允许一路 modem 带 NR，
-    # 而 RIL 无法在一条 SetProperty 里同时完成「从另一路收回 NR + 给这一路分配 NR」——实测切到
-    # 卡槽1 后设 131/128/900 一律 Operation failed，就是因为旧数据卡那一路还占着 NR。
-    # 让位必须趁旧那一路**还是**数据卡时做（RIL 只认数据卡那一路），所以放在 SetDataCard 之前。
-    _odc=$(_dbus / org.ofono.Manager.GetDataCard \
-         | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | sed -n '1p')
-    # 【2026-10-26】原厂式：默认不让位。
-    # 逆向结论：原厂 setDefaultDataPhoneId 内部就是 dbus SetDataCard，和我们同一个调用；
-    # 但原厂切卡**只做这一步**，没有任何「把旧卡降为仅4G」的动作（fyapp 日志链可证）。
-    # 让位是我们自己加的，它是切卡慢的主因（要等 RIL 收回 NR，2~6s）。
-    # 默认开启（设 sim_switch_yield=0 可关闭；关闭后不再纠正 NR 归属，
-    #   切到档位是「仅4G」的槽会停在 4G，甚至出现 NR 被非数据卡占着的错配）。
-    # 【2026-10-27】让位重写：目标是把「非目标槽」降到仅4G、把 NR 腾出来。
-    # 判据从「旧数据卡是不是对面」改成**看对面的实际档位**：
-    #   RIL 只接受「数据卡那一路」的 SetProperty（实测 2026-10-27），所以当数据卡
-    #   已经是目标槽、而对面占着 NR 时，直接降对面会被静默忽略，随后给目标槽
-    #   设 auto 必然 Operation failed（实验E：SetDataCard 到 /ril_0 后设 auto 失败）。
-    # 解法是「借道」：先把数据卡借到对面让它降下来，再由后面的 SetDataCard 切回目标。
-    if [ "$(_conf_get sim_switch_yield)" != "0" ]; then
-        _oslot=1; [ "$_islot" = "1" ] && _oslot=2
-        # 对面本来就是仅4G → 无需让位（反复切卡时经常如此，能省 2~6s）
-        # 【2026-10-27】让位护栏同 api_set_netmode：对面槽为空槽(无 RadioSettings、
-        # _tech_pref 返回空)或已仅4G时跳过 —— 否则切到工作槽时会对空槽反复 SetProperty
-        # (20s×5)+读回(4s×5)+借道轮询(10s)，单次切卡卡 20~40s（同类 bug）。
-        case "$(_tech_pref "$_oslot")" in
-            ''|"LTE only") ;;
-            *)
-            _oril=$(_ril_of "$_oslot")
-            if [ "$_odc" != "$_oril" ]; then
-                # ① 借道：把数据卡挪到对面（只有对面是数据卡时 RIL 才肯收它的降档请求）
-                _dbus / org.ofono.Manager.SetDataCard objpath:"$_oril" >/dev/null 2>&1
-                _bi=0
-                while [ "$_bi" -lt 10 ]; do
-                    _bdc=$(_dbus / org.ofono.Manager.GetDataCard \
-                         | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | sed -n '1p')
-                    [ "$_bdc" = "$_oril" ] && break
-                    _bi=$((_bi + 1))
-                    [ "$_bi" -lt 10 ] && sleep 1
-                done
-            fi
-            # ② 降对面的档位，并确认真的降下来（RIL 会「回 OK 但不执行」）
-            _set_tech_pref "LTE only" "$_oslot" >/dev/null 2>&1
-            _wi=0
-            while [ "$_wi" -lt 5 ]; do
-                # 先查再等：SetProperty 多数时候会同步等到 RIL 做完才返回，成功直接命中
-                [ "$(_tech_pref "$_oslot")" = "LTE only" ] && break
-                sleep 2
-                _set_tech_pref "LTE only" "$_oslot" >/dev/null 2>&1
-                _wi=$((_wi + 1))
-            done
-            ;;
-        esac
-    fi
+    # ★★ 2026-12-24 用户定「非数据槽恒 0，切卡只切数据卡」(对齐稳定机 switch_sim)：
+    #   原厂 setDefaultDataPhoneId 内部就是 dbus SetDataCard，且只做这一步，不借道、
+    #   不把对面降 LTE only(3)、不强制设自动档位。纯4G覆盖下非数据槽一旦非0就反复
+    #   搜网争抢射频/基带，打断数据槽 PDP 用户面(假在线)。非数据槽恒 0 由 net.sh
+    #   netmode_zero_heal 守护保证；切卡本身只做 SetDataCard，不碰任何档位。
 
     # 【2026-10-26】SetDataCard 必须回读确认 + 重试。
     # RIL 在重选窗口里会「回 OK 但不执行」，而数据卡迁移本身也要几秒才生效
@@ -2838,43 +2790,13 @@ api_set_sim_switch() {
         [ "$_si" -lt 3 ] && sleep 2
     done
     if [ "$_now" = "$_tril" ]; then
-        # 2026-09-27: 切卡后按原厂方式把目标卡槽档位设为「自动」(NR 5G/LTE auto)，避免另一槽
-        # 残留的「仅4G」(3) 让切过来这张卡继续贴在 4G 上。
-        # 走 ofono SetProperty（RIL 自己换算 NV 组合），不再直接写 AT+SPTESTMODE：原厂 RIL 只认
-        # 数据卡那一路、并由它负责让另一 modem 让出 NR，自己写 NV 会绕过 RIL 的账本并撞上
-        # +CME ERROR: 4（详见 api_set_netmode 上方注释）。
-        _conf_set netmode_pref "NR 5G/LTE auto"
+        # ★★ 2026-12-24 用户定「非数据槽恒 0，切卡只切数据卡」(对齐稳定机)：
+        #   切卡与模式解耦：只记录数据卡 ril 供开机回放，不改档位、不强制设自动、
+        #   不 SetProperty、不后台 settle。非数据槽恒 0 由 net.sh netmode_zero_heal 守护保证。
         _conf_set netmode_ril "$_tril"
-        # 【2026-10-26】原厂式：默认不在切卡时改网络模式。
-        # 原厂的网络模式是独立流程（query netmode sim1/sim2 → set sim mode），与切卡解耦，
-        # 切完档位保持原样。我们原来在这里强制设「自动」，正是 RIL 报 Operation failed
-        # （另一路还占着 NR）的高发点，也是「切卡偶尔报错」的直接来源。
-        # 默认开启（设 sim_switch_setmode=0 可关闭：切卡完全不动档位）。
-        if [ "$(_conf_get sim_switch_setmode)" != "0" ] && [ "$(_tech_pref "$_islot")" != "NR 5G/LTE auto" ]; then
-            # 【2026-10-26】档位设置改**后台**，不再同步等。
-            # 本机同刻只允许一路 modem 带 NR，切卡那一瞬间旧那路还没放开，RIL 对
-            # 「带 NR」的 SetProperty 必然回 Operation failed；等它放开要好几秒。
-            # 同步重试会把切卡按钮卡 10~20s（用户反馈「切卡槽速度很慢」），
-            # 而卡本身已经切好了，档位晚几秒生效完全不影响使用。
-            # 交给 _netmode_settle（后台 setsid 的「读→比→重设」5 次×5s）跑完即可。
-            # 让位刚做完，此时设「自动」通常一次就成。先同步试一次拿到真结果：
-            # 成了直接回「已设为自动」，被 RIL 拒绝才转后台，避免接口干等 10~25s。
-            _sp=$(_set_tech_pref "NR 5G/LTE auto" "$_islot")
-            case "$_sp" in
-                *Error*|*error*)
-                    _netmode_settle "$_islot" "NR 5G/LTE auto"
-                    _sim_switch_end
-                    _res 0 "已切换到卡槽 $_slot（网络模式正在后台设为自动，约 10~25 秒完成）"
-                    return 0 ;;
-            esac
-            _netmode_settle "$_islot" "NR 5G/LTE auto"
-            _sim_switch_end
-            _res 0 "已切换到卡槽 $_slot（网络模式已设为自动）"
-            return 0
-        fi
+        rm -f /tmp/.netmode_chk_ts /mnt/data/.netmode_heal 2>/dev/null
         _sim_switch_end
-        # 原厂式不碰档位，但要如实告诉用户切过去之后这张卡现在是什么档位，
-        # 免得「切完没 5G」时一头雾水（要改档位去「网络模式」页）。
+        # 如实告诉用户切过去之后这张卡当前是什么档位（要改档位去「网络模式」页）。
         _cur=$(_tech_pref "$_islot")
         _res 0 "已切换到卡槽 $_slot（网络模式保持 ${_cur:-未知}）"
     elif [ "$(_dbus_prop "$_tril" org.ofono.SimManager Present)" != "true" ]; then
