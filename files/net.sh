@@ -928,7 +928,18 @@ netmode_zero_heal() {
     [ -n "$_np" ] || return 0
     _n1=${_np%%,*}; _n1=${_n1//[!0-9]/}
     case "$_np" in *,*) _n2=${_np#*,}; _n2=${_n2%%,*}; _n2=${_n2//[!0-9]/} ;; *) _n2="" ;; esac
-    case "$_n1:$_n2" in 0:*) ;; *:0) ;; *) return 0 ;; esac
+    # ★★ 2026-12-24 修复「只有4G基站时断网」最终根因：
+    #   只有**数据卡槽**档位=0 才是需要纠正的非法值；非数据卡槽(让位槽)=0 是合法的
+    #   「不启用搜网」态（与稳定机一致）。原来把任一槽=0 都当非法、按默认 131,3 写回
+    #   → 把非数据槽1 从 0 拉成 131(带NR搜网)，在纯4G覆盖下槽1反复搜网失败与槽2
+    #   争抢射频/基带，周期性打断槽2 的 PDP 用户面(实测双向对照100%复现)。
+    #   故这里只认数据卡槽的 0，另一槽为 0 一律放行不纠正。
+    _dz=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null)
+    case "$_dz" in *'"/ril_1"'*) _dslot=2 ;; *) _dslot=1 ;; esac
+    case "$_dslot" in
+        1) case "$_n1" in 0) ;; *) return 0 ;; esac ;;
+        *) case "$_n2" in 0) ;; *) return 0 ;; esac ;;
+    esac
     _last=""; read -r _last 2>/dev/null < "$NETMODE_HEAL_MARK" || :
     case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
     [ $((_now - _last)) -lt 60 ] 2>/dev/null && return 0
