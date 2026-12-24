@@ -1,8 +1,8 @@
 {
-  "version": "1.5.151",
+  "version": "1.5.152",
   "platform": "new",
   "released": "2026-12-24",
-  "note": "非数据槽恒0+切模式只写当前数据卡(对齐稳定机),修复切NSA/自动后断网假在线",
+  "note": "切卡对齐稳定机:只做SetDataCard不借道不让位不设档位,非数据槽恒0",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "3bcccf962b2068585ffc9abb36e1f38bad16c1d8c6af5dfe910e06f7fdd0d857"
+      "sha256": "ef4d44d017f95ce05072afc7f193b113190611707bd742a60f7a9ce22614ef9f"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
