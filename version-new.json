@@ -1,8 +1,8 @@
 {
-  "version": "1.5.153",
+  "version": "1.5.154",
   "platform": "new",
   "released": "2026-12-24",
-  "note": "修流量统计反复归零:累计文件原子写+读半行校验+落盘节流60s->10s+fresh立即落盘",
+  "note": "插电时指示灯自动点亮且不熄灭(ledw插电解除关灯/空闲熄灭标志)",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "e2a45d93de71eaa8a5ccd3541ddec8c83b82d4f867d35204af200aa614ad22e4"
+      "sha256": "6d6d383a01609a09148eebd13fb37d446edfab7ba32150ac92caf99dfb048a20"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
