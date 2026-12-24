@@ -3000,27 +3000,17 @@ _api_netmode_at() {
     case "$_a2" in 0|1|3|128|131|134|900) ;; *) _a2='' ;; esac
     if [ -n "$_a1" ] && [ -n "$_a2" ]; then _c1=$_a1; _c2=$_a2; fi
     case "$_dslot_at" in
-        1) case "$_c1" in ''|0) _c1=131 ;; esac; case "$_c2" in '') _c2=3 ;; esac ;;
-        *) case "$_c2" in ''|0) _c2=3 ;; esac; case "$_c1" in '') _c1=1 ;; esac ;;
+        1) case "$_c1" in ''|0) _c1=131 ;; esac; case "$_c2" in '') _c2=0 ;; esac ;;
+        *) case "$_c2" in ''|0) _c2=3 ;; esac; case "$_c1" in '') _c1=0 ;; esac ;;
     esac
-    # 注意：不再把让位值 1 兜底成 3 —— 1 是 SA 的合法让位值
+    # ★★ 2026-12-24 用户定「非数据槽恒 0，切模式只写当前数据卡」(对齐稳定机)：
+    #   AT 直写路径同样只把当前数据卡设为目标档位、非数据槽恒 0(不启用搜网)，
+    #   不再写让位值 3/1 —— 纯4G覆盖下非数据槽一旦非0就反复搜网争抢打断数据槽
+    #   PDP 用户面(假在线)。数据槽档位保持用户所选，不重启射频、不动NV。
     if [ "$_aslot" = "1" ]; then
-        _n1=$_amode
-        case "$_amode" in
-            3)   _n2=$_c2 ;;
-            # ★ 2026-12-18：卡1要拿 NR 时，对面让位值用 1(无偏好)而不是 3(仅4G)。
-            #   实测 131,3 时卡1只注册 LTE；131,1 + 目标槽单独 CFUN 后卡1拿到 SA NR
-            #   (n41 504990/287)，且不碰数据卡、不会卡一卡二跳。
-            128|131|134|900) _n2=1 ;;
-            *)   _n2=3 ;;
-        esac
+        _n1=$_amode; _n2=0
     else
-        _n2=$_amode
-        case "$_amode" in
-            3)   _n1=$_c1 ;;
-            128) _n1=1 ;;   # ★ 仅5G SA：另一槽让位1
-            *)   _n1=3 ;;
-        esac
+        _n2=$_amode; _n1=0
     fi
     # 目标对 == 当前对 → 无需改动（与 dbus 路径的「已是」早退同口径）
     if [ "$_n1" = "$_c1" ] && [ "$_n2" = "$_c2" ]; then
@@ -3126,9 +3116,6 @@ _api_netmode_at() {
 }
 
 api_set_netmode() {
-    # ★ 2026-12-18 用软化失效替代硬删：切档会触发 CFUN 复位/重新搜网（约 3s），
-    #   这段窗口里读卡会失败。硬删缓存会让面板 SIM 信息整块消失；
-    #   软化后前端仍读到上一拍的完整数据，搜网完成即被新值覆盖。
     _sim_cache_soft_drop
     _body=$(_read_body)
     # 2026-12-17 写操作溯源：只记真实的切卡/改档请求，便于区分面板点击与设备自发行为
@@ -3138,162 +3125,46 @@ api_set_netmode() {
     case "$_slot" in 1|2) ;; *) _err 1001 "slot 必须是 1 或 2"; return 0 ;; esac
     [ -n "$_mode" ] || { _err 1001 "缺少 mode"; return 0; }
     [ "$_mode" = "0" ] && { _err 1002 "mode=0 非法（本机会 error）"; return 0; }
-
     _name=$(_pref_of_mode "$_mode")
     [ -n "$_name" ] || { _err 1005 "未知档位 $_mode"; return 0; }
     _islot=$(_ext_slot "$_slot")
-
-    # 【2026-10-25】档位只能落在「当前在用卡」上。本机同刻只有一路 modem 能带 NR：
-    # 空槽设档既改不动在用卡的档位，又会把 netmode_ril 记成空槽 —— 下次开机 v510 回放
-    # 就按空槽落档、把在用卡让位成仅4G。这正是用户报障「改了不保存、自己变回去」的根因。
-    # 所以不管用户点哪一槽，一律纠正到当前在用槽再落档（前端提示沿用纠正后的槽号）。
+    # 档位只落在「当前在用卡」上（空槽设档改不动在用卡，还会把 netmode_ril 记错）
     _actv=$(_active_slot)
     if [ "${_actv:-0}" != "0" ] && [ "$_islot" != "$_actv" ]; then
         _islot=$_actv
         _slot=$_actv
     fi
-
     _ril=$(_ril_of "$_islot")
-
-    # 【2026-10-25】stub rild 下 ofono 没有 RadioSettings 接口（/ril_0 上 GetProperties
-    # 直接 UnknownMethod），下面整套 dbus 选网链是死的：GetDataCard 报 SimNotReady、
-    # SetDataCard/SetProperty 全败，界面表现 = 轮询 15s+sleep 5s 后报错
-    # （用户 2026-10-25 报障「设备网络模式切换有问题」）。探测到接口不在 →
-    # 改走 AT+SPTESTMODE 直写（_api_netmode_at）。
-    # 探测必须认死回包：真 rild 活着时 GetProperties 会列出 TechnologyPreference，
-    # 那时仍走原厂 ofono 流程（AT 直写会绕开 RIL 账本，见下方大段注释）。
+    # stub rild 下 ofono 没有 RadioSettings 接口 → 走 AT+SPTESTMODE 直写(_api_netmode_at)
     case "$(_dbus "$_ril" org.ofono.RadioSettings.GetProperties 2>/dev/null)" in
         *TechnologyPreference*) ;;
         *) _api_netmode_at "$_slot" "$_mode" "$_name"; return 0 ;;
     esac
-    # ★ 2026-12-12: 仅5G SA(128) 特例 —— dbus 路径的「让对面降 LTE only(3)」会让
-    #   SA 注册停在 stat=8（实测收不到网），而参考版纯 AT 的 128,1 能正常注册。
-    #   所以 128 一律走 AT 路径写 128,1，跳过 dbus 的复杂让位。
-    if [ "$_mode" = "128" ]; then
-        _api_netmode_at "$_slot" "$_mode" "$_name"; return 0
-    fi
-
-    # ---- 照搬原厂（破解机）的选网方式，见 /usr/bin/v510_startup_shell.sh ----
-    # 破解机之所以「能随便切网络模式」，是因为它选网只走这一条路、只碰一张卡：
-    #   1) 起点是 Manager.GetDataCard，拿到**当前数据卡**（一次只有一张在跑数据）；
-    #   2) 对它读 RadioSettings.GetProperties，档位已等于目标就 break（原厂 while 第一件事）；
-    #   3) 不等就 SetProperty TechnologyPreference=<name>，最多 retry 5 次、每次 sleep 5；
-    #   4) **全程从不写 AT+SPTESTMODE** —— 两个 modem 的 NV 组合交给 RIL 自己去拼。
-    # 所以它永远拼不出「两个 modem 同时带 NR」，也就不会撞上本机硬限制
-    # （AT+SPTESTMODE=131,131 / 131,128 一律 +CME ERROR: 4），更不会把 modem 搞进降级态。
-    # 我上一版直接写 AT+SPTESTMODE=<目标>,<另一槽=3>，正是踩了这条限制、且绕过 RIL 的账本，
-    # 才出现「另一个槽占着 NR 时 SetProperty 报 Operation failed」→ 切换失败/降级。
-    #
-    # 原厂 RIL 只接受「数据卡」这一路的偏好改动（libsprd-ril.so strings:
-    # 'SetLTEPreferredNetType: not data card'），对非数据卡 SetProperty 会被静默忽略，
-    # 所以先把目标槽设为数据卡，再走上面那套「读→比→设→重试」。
-    _dc=$(_dbus / org.ofono.Manager.GetDataCard \
-         | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | sed -n '1p')
-    # 本平台同刻只允许一路 modem 带 NR，而 RIL 无法在一条 SetProperty 里同时完成
-    # 「从另一路收回 NR + 给这一路分配 NR」——实测切到卡槽1 后设 131/128/900 一律
-    # Operation failed，就是因为卡槽2 那一路还占着 NR。
-    # 所以先让当前数据卡那一路降到「仅4G」把 NR 让出来（这步必须趁它**还是**数据卡时做，
-    # RIL 只认数据卡那一路），再切数据卡、再设目标档位。实测这样必成功
-    # （SPTESTMODE 3,131 → 131,3）。目标档位本身就是「仅4G」时无需让位。
-    _oslot=1; [ "$_islot" = "1" ] && _oslot=2
-    # 【2026-10-26】让位判据重做：原来只在「数据卡正好在对面」时才让位，
-    # 于是「对面占着 NR、而数据卡已经是目标槽」时无从下手 —— 直接设带 NR 的档位
-    # 必然 Operation failed（切到卡槽1 后想改「自动」失败就是这个）。
-    # 判据改成看**对面的实际档位**：只要对面还占着 NR，就得先把它降下去。
-    # 而 RIL 只接受数据卡那一路的 SetProperty，所以要把数据卡「借」到对面再降。
-    _nm_dc() {
-        _dbus / org.ofono.Manager.GetDataCard \
-            | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | sed -n '1p'
-    }
-    # 【2026-10-27】让位前先确认「对面槽真能持 NR」：空槽（无 SIM / 无 RadioSettings
-    # 接口，_tech_pref 返回空）根本带不了 NR，无需、也不该去降它。否则会对着一个
-    # 没有 RadioSettings 的槽反复 SetProperty（20s 超时 ×5）+ 读回（4s ×5），
-    # 单次切档被卡 20~60s（用户报「切换网络模式很卡、等 1 分钟」的根因）。
-    if [ "$_name" != "LTE only" ]; then
-        case "$(_tech_pref "$_oslot")" in
-            ''|"LTE only") ;;   # 空槽或已仅4G → 跳过让位
-            *)
-            _oril=$(_ril_of "$_oslot")
-            if [ "$_dc" != "$_oril" ]; then
-                # ① 数据卡借到对面（只有对面是数据卡时 RIL 才肯收它的降档请求）
-                _dbus / org.ofono.Manager.SetDataCard objpath:"$_oril" >/dev/null 2>&1
-                _i=0
-                while [ "$_i" -lt 10 ]; do
-                    _dc=$(_nm_dc)
-                    [ "$_dc" = "$_oril" ] && break
-                    _i=$((_i + 1)); [ "$_i" -lt 10 ] && sleep 1
-                done
-            fi
-            # ② 让对面降为仅4G，把 NR 交出来
-            _set_tech_pref "LTE only" "$_oslot" >/dev/null 2>&1
-            _wi=0
-            while [ "$_wi" -lt 5 ]; do
-                [ "$(_tech_pref "$_oslot")" = "LTE only" ] && break
-                sleep 2
-                _set_tech_pref "LTE only" "$_oslot" >/dev/null 2>&1
-                _wi=$((_wi + 1))
-            done
-            # ③ 数据卡切回目标槽（本次真正要改的就是它）
-            if [ "$_oril" != "$_ril" ]; then
-                _dbus / org.ofono.Manager.SetDataCard objpath:"$_ril" >/dev/null 2>&1
-                _i=0
-                while [ "$_i" -lt 10 ]; do
-                    _dc=$(_nm_dc)
-                    [ "$_dc" = "$_ril" ] && break
-                    _i=$((_i + 1)); [ "$_i" -lt 10 ] && sleep 1
-                done
-                sleep 2
-            fi
-            ;;
-        esac
-    fi
-    if [ "$_dc" != "$_ril" ]; then
-        _dbus / org.ofono.Manager.SetDataCard objpath:"$_ril" >/dev/null 2>&1
-        # 数据卡迁移不是瞬间生效：实测紧跟着 SetProperty 会 Operation failed。
-        # 轮询 GetDataCard 直到真的报成目标 ril（最多 15s），再给 modem 5s 稳住。
-        _i=0
-        while [ "$_i" -lt 15 ]; do
-            sleep 1
-            _dc=$(_dbus / org.ofono.Manager.GetDataCard \
-                 | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | sed -n '1p')
-            [ "$_dc" = "$_ril" ] && break
-            _i=$((_i + 1))
-        done
-        sleep 5
-    fi
-
-    # 读当前偏好：已经等于目标就跳过（原厂 break 条件）
+    # ★★ 2026-12-24 用户定「非数据槽恒 0，切模式只写当前数据卡」(对齐稳定机 switch_network_mode)：
+    #   只对当前数据卡槽 SetProperty TechnologyPreference=<name>，不借道、不让位、
+    #   不切数据卡、不写 AT+SPTESTMODE、不 CFUN、无后台 settle。
+    #   根因回顾：老机 RIL 在切档时会顺带把非数据槽写成让位值 1/3/131，纯4G覆盖下
+    #   非数据槽一旦非0就反复搜网争抢射频/基带，打断数据槽 PDP 用户面(假在线)。
+    #   非数据槽恒 0 由 net.sh netmode_zero_heal 守护(≤10s)保证；这里清掉其时间戳
+    #   让守护下一拍立即归 0，把切档后的争抢窗口压到最短。
     if [ "$(_tech_pref "$_islot")" = "$_name" ]; then
         _conf_set netmode_pref "$_name"
         _conf_set netmode_ril "$_ril"
-        _ok "{\"ok\":true,\"msg\":\"$(_jesc "卡槽 $_slot 已是 $(_netmode_name "$_mode")，无需改动")\",\"Mode\":$_mode,\"Slot\":$_slot,\"Reselect\":false}"
+        rm -f /tmp/.netmode_chk_ts /mnt/data/.netmode_heal 2>/dev/null
+        _ok "{"ok":true,"msg":"$(_jesc "卡槽 $_slot 已是 $(_netmode_name "$_mode")，无需改动")","Mode":$_mode,"Slot":$_slot,"Reselect":false}"
         return 0
     fi
-
-    # 设偏好：返回值不吞，RIL 拒绝时如实报错（原厂是循环重试，这里先同步试一次拿到真回包）
     _sp=$(_set_tech_pref "$_name" "$_islot")
     case "$_sp" in
         *Error*|*error*)
-            _err 1003 "设置失败：$(printf '%s' "$_sp" | tr '\n' ' ')" ; return 0 ;;
+            _err 1003 "设置失败：$(printf '%s' "$_sp" | tr '
+' ' ')" ; return 0 ;;
     esac
-
-    # 记住用户选择：modem NV 不跨重启保留档位（2026-09-26 实测：停掉开机强制写后重启，
-    # 档位回落到 ofono 默认 134，不是用户设的档），故把偏好名与目标 ril 节点落进 fyapp.conf，
-    # 由开机脚本 v510_startup_shell.sh 回放（见该脚本 netmode_pref）。
     _conf_set netmode_pref "$_name"
     _conf_set netmode_ril "$_ril"
-    # ★ 2026-12-18 卡1抢 NR：dbus 路径原本不写 AT 档位，卡1长期停在 131,3/LTE。
-    #   实测「显式写 131,1 + 只复位目标槽」能让卡1拿到 n41 SA NR，且不碰数据卡、
-    #   不对对面槽做 CFUN、不借卡，避免卡一卡二跳。仅卡1 + 带 NR 的档位执行。
-    # ★★★ 2026-12-20 禁用「卡1抢NR」后台（写131,1+CFUN会把数据卡从卡1推到卡2）。
-    #   让位逻辑写的 131,3 下卡1是自动档、能正常拿 NR，这段多余且是跳卡根源。
-    _do_nr_grab=0
-    # 原厂那套「读→比→重设，5 次 × 5s」的落定循环丢后台，接口不阻塞 25s（见 _netmode_settle）。
-    # 卡1抢 NR 已由上面的显式 AT+CFUN 序列接管，跳过 settle 避免并发打架。
-    [ "$_do_nr_grab" = "1" ] || _netmode_settle "$_islot" "$_name"
-    # 把写入的档位一起返回，前端拿到就能立刻把选中的按钮画上，不必等回读
+    rm -f /tmp/.netmode_chk_ts /mnt/data/.netmode_heal 2>/dev/null
     _nm="卡槽 $_slot 已设为 $(_netmode_name "$_mode")（正在重新选网，通常几秒内恢复上网）"
-    _ok "{\"ok\":true,\"msg\":\"$(_jesc "$_nm")\",\"Mode\":$_mode,\"Slot\":$_slot,\"Reselect\":true}"
+    _ok "{"ok":true,"msg":"$(_jesc "$_nm")","Mode":$_mode,"Slot":$_slot,"Reselect":true}"
 }
 
 # ---------------- 锁小区 / 邻区扫描 ----------------
