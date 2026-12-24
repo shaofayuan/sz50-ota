@@ -48,16 +48,31 @@ case "$INTERVAL" in ''|*[!0-9]*) INTERVAL=5 ;; esac
 
 logi "sz50d FULL-TAKEOVER v2 started pid=$$"
 
+# ==================== 方案 A（老机，2026-12-23）：WiFi AP 交回 connman ====================
+# 与稳定机 97755173938921 对齐：hostapd/udhcpd 全部停用，wlan0 由 connmand 的
+# wpa_supplicant AP 模式 + tether 桥提供（fyapp 的 hotspot.sh 走 hs_cm_* 分支看护）。
+# 本脚本在老机只保留「网模回放(_netmode_restore) + 网络增强巡检(ne_keep)」，
+# 绝不能再做下面这些（全部会打死 connman 的 AP）：
+#   · _kill_wpa      → 杀 wpa_supplicant，connman 不会自己重拉，AP 直接消失
+#   · _ap_start      → 起 hostapd 抢 wlan0；老机没有 /mnt/data/hostapd_compat.conf
+#   · _bridge_ensure → 手工 brctl addif 与 connman tether 管理打架
+#   · _clear_dnat / _clear_qos → connman 自己维护 NAT/qdisc，不干预
+#   · _wifi_ko_ensure → 老机是 sprdwl_ng，不是 aic8800D80_fdrv
+CM_MODE=1
+command -v connmanctl >/dev/null 2>&1 || CM_MODE=0
+[ -f /var/lib/connman/settings ] || CM_MODE=0
+
 # ---- 0. 网络模式回放（原厂 v510 被禁用后，没人回放 netmode_pref）----
 # 新机无 atcmd，网模只能走 ofono DBus 的 TechnologyPreference。
 # 开机时 RIL 常把它冲回 "LTE only"，导致配置写 5G 但实际跑 4G。
 # 仅当不一致时设置，避免反复触发重附着。
 _netmode_restore() {
-    # ★ 2026-12-17：开机数据卡一律强制「自动131」，不回放关机前档位。
-    #   用户要求「无论关机前是什么，当前卡重启后都变自动」。副卡让位3(仅4G)。
-    #   同步纠正 conf 为 auto，避免面板/其它脚本读到旧档位又回放回去。
-    _pref="NR 5G/LTE auto"
-    conf_set netmode_pref "$_pref" 2>/dev/null
+    # ★★ 2026-12-23 v4d：不再硬编码 auto、不再 conf_set 覆盖面板设定的档位。
+    #   原逻辑会把 conf 的 netmode_pref 强改 "NR 5G/LTE auto"（面板 12:23 设为
+    #   NSA only 会被静默改回），且重启 sz50d 会触发 AT+SPTESTMODE 写入导致重附着。
+    #   现改为：只读 conf 档位，不写 conf；AT/ ofono 不一致只记日志不动手。
+    _pref=$(conf_get netmode_pref 2>/dev/null)
+    [ -n "$_pref" ] || return 0
     _ril=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null \
            | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
     [ -n "$_ril" ] || _ril=/ril_0
@@ -93,37 +108,41 @@ _netmode_restore() {
     _atnp=$(/sbin/atcmd 'AT+SPTESTMODE?' 2>/dev/null | sed -n 's/^+SPTESTMODE: *//p' | tr -d '\r' | sed -n '1p')
     _atcur=$(printf '%s' "$_atnp" | cut -d, -f1-2)
     if [ -n "$_atcur" ] && [ "$_atcur" != "$_pair" ]; then
-        /sbin/atcmd "AT+SPTESTMODE=$_pair" >/dev/null 2>&1
-        logi "网模回放(AT): 槽$_slot 数据卡, 档位 $_atcur -> $_pair ($_pref)"
+        # ★★ v4d：只观测不写 AT（避免重启 sz50d 触发 AT+SPTESTMODE 重附着；切档由面板负责）
+        logw "网模不一致(仅记录未写): 槽$_slot 数据卡, AT档位 $_atcur != 期望 $_pair ($_pref)"
     fi
 
-    [ "$_cur" = "$_pref" ] && return 0
-    dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.RadioSettings.SetProperty \
-        string:TechnologyPreference "variant:string:$_pref" >/dev/null 2>&1
-    sleep 2
-    _new=$(dbus-send --system --print-reply --dest=org.ofono "$_ril" org.ofono.RadioSettings.GetProperties 2>/dev/null \
-           | sed -n '/string "TechnologyPreference"/{n;s/.*string "\(.*\)".*/\1/p;}')
-    if [ "$_new" = "$_pref" ]; then
-        logi "网模回放(ofono): $_ril $_cur -> $_pref"
-        return 0
+    # ★★ v4d：ofono TechPref 与 conf 不一致时同样只记日志，不主动 SetProperty
+    if [ "$_cur" != "$_pref" ]; then
+        logw "网模不一致(ofono, 仅记录未写): $_ril TechPref=$_cur 期望=$_pref"
     fi
-    return 1
+    return 0
 }
 
 # ---- 1. 驱动加载（幂等，正确驱动）----
 _wifi_ko_ensure() {
-    if ! grep -q "$WIFI_KO" /proc/modules 2>/dev/null; then
+    # ★ 2026-12-23 v3：grep /proc/modules → 内建读（0 fork）
+    _has_ko=0
+    while read -r _km 2>/dev/null || [ -n "$_km" ]; do
+        case "$_km" in "$WIFI_KO"|"$WIFI_KO "[0-9]*|"$WIFI_KO "[!0-9]*) _has_ko=1; break ;; esac
+    done < /proc/modules
+    if [ "$_has_ko" = 0 ]; then
         modprobe "$WIFI_KO" >/dev/null 2>&1
         sleep 3
-        grep -q "$WIFI_KO" /proc/modules 2>/dev/null && logi "驱动已加载: $WIFI_KO" || logw "驱动加载失败: $WIFI_KO"
+        _has_ko=0
+        while read -r _km 2>/dev/null || [ -n "$_km" ]; do
+            case "$_km" in "$WIFI_KO"|"$WIFI_KO "[0-9]*|"$WIFI_KO "[!0-9]*) _has_ko=1; break ;; esac
+        done < /proc/modules
+        [ "$_has_ko" = 1 ] && logi "驱动已加载: $WIFI_KO" || logw "驱动加载失败: $WIFI_KO"
     fi
 }
 
 # ---- 2. 压制 wpa_supplicant（connman 的 STA，与 AP 模式互斥）----
 _kill_wpa() {
-    for _wp in $(pidof wpa_supplicant 2>/dev/null); do
-        kill "$_wp" 2>/dev/null
-    done
+    # ★ 2026-12-23 v3：pidof(5 fork)+子壳 → 内建扫 /proc/*/comm（0 fork）
+    if _pids_by_comm wpa_supplicant; then
+        for _wp in $_PIDS; do kill "$_wp" 2>/dev/null; done
+    fi
 }
 
 # ---- 3. AP 启动（复刻原厂 FUN_004137ac + 前置驱动/rfkill）----
@@ -170,25 +189,32 @@ _ap_alive() {
     #   → loge "AP 配置不存在"，fyapp.log 一天刷 5232 条。
     #   修法：AP_PID 缺失/失效时兜底认 fyapp 的 pidfile。只认活进程，
     #   不认死文件（kill -0 失败照旧返回 false，保证真死时仍能拉起）。
-    if [ -f "$AP_PID" ] && kill -0 "$(cat "$AP_PID" 2>/dev/null)" 2>/dev/null; then
-        return 0
-    fi
+    # ★ 2026-12-23 v3：$(cat) 子壳 → 内建 read（每 10s 调，原 2~4 fork → 0）
+    _ap=""
+    [ -f "$AP_PID" ] && read -r _ap 2>/dev/null < "$AP_PID" || :
+    [ -n "$_ap" ] && kill -0 "$_ap" 2>/dev/null && return 0
     for _alt in /var/run/fyapp_hostapd.pid; do
         [ -f "$_alt" ] || continue
-        kill -0 "$(cat "$_alt" 2>/dev/null)" 2>/dev/null && return 0
+        _ap=""
+        read -r _ap 2>/dev/null < "$_alt" || :
+        [ -n "$_ap" ] && kill -0 "$_ap" 2>/dev/null && return 0
     done
     return 1
 }
 
 # WiFi 总开关：hotspot_autostart=0 时守护不拉起 AP（面板开关用）
 _wifi_enabled() {
-    _v=$(conf_get hotspot_autostart 2>/dev/null)
-    [ "$_v" = "0" ] && return 1
+    # ★ 2026-12-23 v3：$(conf_get) → _conf_get_raw（去子壳）
+    _conf_get_raw hotspot_autostart
+    [ "$_CGV" = "0" ] && return 1
     return 0
 }
 
 _ap_stop_for_off() {
-    for _p in $(pidof hostapd 2>/dev/null); do kill "$_p" 2>/dev/null; done
+    # ★ 2026-12-23 v3：pidof(5 fork)+子壳 → 内建（0 fork）
+    if _pids_by_comm hostapd; then
+        for _p in $_PIDS; do kill "$_p" 2>/dev/null; done
+    fi
     rm -f "$AP_PID" 2>/dev/null
     rm -f "/mnt/data/$IFACE" 2>/dev/null
 }
@@ -198,7 +224,10 @@ _ap_stop_for_off() {
 # hostapd 刚起来时接口处于中间态，addif 可能失败，故独立巡检 + 验证。
 _bridge_in() {
     [ -d "/sys/class/net/$IFACE/brport" ] && return 0
-    grep -qw "$IFACE" "/sys/class/net/$BRIDGE/brif" 2>/dev/null && return 0
+    # ★★ 2026-12-23 v4：grep -qw 外部进程(2 fork/10s) -> glob 精确成员（0 fork）
+    for _bi in "/sys/class/net/$BRIDGE/brif/"*; do
+        [ "${_bi##*/}" = "$IFACE" ] && return 0
+    done
     return 1
 }
 
@@ -231,16 +260,27 @@ _web_ensure() {
 # 100Kbit≈12KB/s，加载 app.js(152KB) 要十几秒 → 浏览器转圈超时。
 _clear_qos_one() {
     _dev="$1"
-    echo "$_dev" | grep -q '^$' && return 0
+    # ★★ 2026-12-23 v4：echo|grep 子壳(2 fork) -> 空串测试; tc|grep 管道(3 fork) ->
+    #   tc 重定向文件 + 内建匹配（1 fork）。原每 dev 5 fork × 2 dev / 10s。
+    [ -n "$_dev" ] || return 0
     [ -d "/sys/class/net/$_dev" ] || return 0
-    tc qdisc show dev "$_dev" 2>/dev/null | grep -q htb || return 0
+    tc qdisc show dev "$_dev" 2>/dev/null > /tmp/.sz50d_qdisc.out
+    _qd=""; IFS= read -r _qd < /tmp/.sz50d_qdisc.out 2>/dev/null || :
+    case "$_qd" in *htb*) ;; *) return 0 ;; esac
     tc qdisc del dev "$_dev" root 2>/dev/null
     logi "已清除 $_dev 上的 connman 限速(qdisc)"
 }
 _clear_qos() {
     _clear_qos_one "$BRIDGE"
     # 上行口：从默认路由接口动态获取（sipa_eth0）
-    _uplink=$(ip route 2>/dev/null | awk '/^default/{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1);exit}}')
+    # ★ 2026-12-23 v3：ip route|awk 子壳 → 内建读 /proc/net/route（0 fork）
+    _uplink=""
+    while read -r _rn _rd 2>/dev/null || [ -n "$_rn" ]; do
+        [ "$_rd" = "00000000" ] || continue
+        _uplink=$_rn
+        break
+    done < /proc/net/route
+    _uplink=${_uplink:-sipa_eth0}
     [ -n "$_uplink" ] && [ "$_uplink" != "$BRIDGE" ] && _clear_qos_one "$_uplink"
 }
 
@@ -251,31 +291,63 @@ _clear_qos() {
 # 彻底替换后不需要它，持续删除（connman 会在新客户端上线时再加，故需巡检）。
 _clear_dnat() {
     # connman 规则格式固定：-A PREROUTING -s <IP>/32 -p tcp -m tcp --dport 80 -j DNAT --to-destination 192.168.0.1:80
-    _rules=$(iptables -t nat -S PREROUTING 2>/dev/null | grep -- '--dport 80' | grep 'DNAT' | grep -- '--to-destination 192.168.0.1')
-    [ -z "$_rules" ] && return 0
-    echo "$_rules" | while IFS= read -r _r; do
-        _src=$(echo "$_r" | sed -n 's/.*-s \([0-9.]*\)[^ ]* .*/\1/p')
-        [ -n "$_src" ] && iptables -t nat -D PREROUTING -s "$_src/32" -p tcp -m tcp --dport 80 -j DNAT --to-destination 192.168.0.1:80 2>/dev/null
+    # ★ 2026-12-23 v3：原 iptables|grep×3 + 每行 echo|sed 子壳 → 一次取回内建解析（命中才 1 fork 删）
+    # ★★ 2026-12-23 v4：$(iptables ...) 子壳(1 fork) -> 重定向文件 read -d ''（0 子壳）
+    iptables -t nat -S PREROUTING 2>/dev/null > /tmp/.sz50d_natpr.out
+    _raw=""
+    [ -s /tmp/.sz50d_natpr.out ] && IFS= read -r -d '' _raw < /tmp/.sz50d_natpr.out 2>/dev/null
+    _dnat=""
+    while [ -n "$_raw" ]; do
+        _r=${_raw%%$'\n'*}
+        case "$_raw" in *$'\n'*) _raw=${_raw#*$'\n'} ;; *) _raw="" ;; esac
+        case "$_r" in *'--dport 80'*'DNAT'*'--to-destination 192.168.0.1'*) ;; *) continue ;; esac
+        _src=""
+        _rest=$_r
+        case "$_rest" in *' -s '*) _rest=${_rest#*' -s '}; _src=${_rest%% *}; _src=${_src%%/*} ;; esac
+        [ -n "$_src" ] || continue
+        iptables -t nat -D PREROUTING -s "$_src/32" -p tcp -m tcp --dport 80 -j DNAT --to-destination 192.168.0.1:80 2>/dev/null
+        _dnat=1
     done
-    logi "已清除 connman 门户 DNAT 劫持"
+    [ -n "$_dnat" ] && logi "已清除 connman 门户 DNAT 劫持"
 }
 
 # 首次启动
 NETMODE_OK=0
 _netmode_restore && NETMODE_OK=1
-_wifi_ko_ensure
-_kill_wpa
-if _wifi_enabled; then
-    _ap_start || logw "首次 AP 启动失败，循环会重试"
+if [ "$CM_MODE" = "1" ]; then
+    # ★★ 方案 A：AP 由 connman 提供，启动时只确保 connmand 在跑（并补一次 wlan0 检测）
+    _pcomm_running connmand || {
+        logw "connmand 未运行，拉起"
+        setsid /usr/sbin/connmand -n -d >/tmp/.fyapp_cm.log 2>&1 </dev/null &
+        sleep 2
+    }
+    logi "方案A: WiFi AP 由 connman 接管（不再运行 hostapd/udhcpd）"
 else
-    _ap_stop_for_off
-    logi "WiFi 开关为关，跳过 AP 启动"
+    _wifi_ko_ensure
+    _kill_wpa
+    if _wifi_enabled; then
+        _ap_start || logw "首次 AP 启动失败，循环会重试"
+    else
+        _ap_stop_for_off
+        logi "WiFi 开关为关，跳过 AP 启动"
+    fi
+    sleep 2
+    _wifi_enabled && _bridge_ensure
+    # DHCP/DNS 由 connman gadget tethering 提供，不自己起 udhcpd（避免抢 67 端口）
+    _clear_dnat
+    _clear_qos
 fi
-sleep 2
-_wifi_enabled && _bridge_ensure
-# DHCP/DNS 由 connman gadget tethering 提供，不自己起 udhcpd（避免抢 67 端口）
-_clear_dnat
-_clear_qos
+
+# ★★ 2026-12-23 v4：主循环 sleep "$INTERVAL"(1 fork/5s) -> FIFO + 内建 read -t
+#   （与 pwrkeyd/atcollect/ledw 同款；禁用 /dev/zero 防忙转）。mkfifo 失败退回 sleep。
+_SZ_FF=/tmp/.sz50d_sleep.fifo
+rm -f "$_SZ_FF" 2>/dev/null
+_SZ_FW=0
+if mkfifo "$_SZ_FF" 2>/dev/null && exec 8<>"$_SZ_FF" 2>/dev/null; then
+    _SZ_FW=1
+    trap 'rm -f /tmp/.sz50d_sleep.fifo 2>/dev/null' EXIT
+    trap 'rm -f /tmp/.sz50d_sleep.fifo 2>/dev/null; exit 0' TERM INT
+fi
 
 _tick=0
 while true; do
@@ -303,16 +375,25 @@ while true; do
     fi
 
     # 每 10s：压制 wpa + AP 看护 + 桥看护 + NAT + 清门户 DNAT
+    # ★★ 方案 A：connman 接管模式（老机）下这些全部不做 —— AP/桥/DHCP/NAT 由 connman 管，
+    #   本脚本只负责 connmand 进程保活；AP 失活自愈交给 fyapp 的 hotspot_ensure。
     if [ $((_tick % 2)) -eq 0 ]; then
-        _kill_wpa
-        if _wifi_enabled; then
-            _ap_alive || { _ap_start; sleep 2; }
-            _bridge_ensure
+        if [ "$CM_MODE" = "1" ]; then
+            _pcomm_running connmand || {
+                logw "connmand 不在，重新拉起"
+                setsid /usr/sbin/connmand -n -d >/tmp/.fyapp_cm.log 2>&1 </dev/null &
+            }
         else
-            _ap_stop_for_off
+            _kill_wpa
+            if _wifi_enabled; then
+                _ap_alive || { _ap_start; sleep 2; }
+                _bridge_ensure
+            else
+                _ap_stop_for_off
+            fi
+            _clear_dnat
+            _clear_qos
         fi
-        _clear_dnat
-        _clear_qos
     fi
 
     # 网络增强巡检（DNS转发/广告拦截/IPv6端口转发，10s）
@@ -320,5 +401,9 @@ while true; do
         command -v ne_keep >/dev/null 2>&1 && ne_keep
     fi
 
-    sleep "$INTERVAL"
+    if [ "$_SZ_FW" = "1" ]; then
+        read -t "$INTERVAL" _z <&8 2>/dev/null || :
+    else
+        sleep "$INTERVAL"
+    fi
 done

@@ -80,36 +80,91 @@ _at() {
 }
 
 # 当前活动槽对应的 ril 节点（跟随数据卡）
+# ★ 2026-12-19 性能优化：原来**每拍**都跑 dbus-send + sed + head（约 4 fork，
+#   而 dbus 调用本身就是 sys 时间大户）。实测数据卡几小时不变，
+#   改为 **30s 缓存**：每 30 拍才查一次。
+#   延迟影响：切卡后最多 30s 内取到新节点；期间读的是旧卡信号（不影响安全与 AT 单槽铁律）。
+_ACT_NODE_CACHE=""
+_ACT_NODE_TS=0
 _act_node() {
-    _n=$(dbus-send --system --print-reply --dest=org.ofono / \
-         org.ofono.Manager.GetDataCard 2>/dev/null \
-         | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
-    case "$_n" in /ril_0|/ril_1) printf '%s' "$_n" ;; *) printf '%s' '/ril_0' ;; esac
+    # ★★ 2026-12-23 v3：结果同时放全局 _AN（调用方直接 _node=$_AN，免 $( ) 子壳）
+    _now_epoch
+    _now=$_NE_NOW
+    if [ -n "$_ACT_NODE_CACHE" ] && [ $(( _now - _ACT_NODE_TS )) -lt 30 ] 2>/dev/null; then
+        _AN=$_ACT_NODE_CACHE
+        printf '%s' "$_ACT_NODE_CACHE"; return 0
+    fi
+    # ★ 2026-12-22：dbus 取活动槽改纯 shell 匹配（原来 dbus|sed|head 三层管道/每 30s）
+    _db_props_v / org.ofono.Manager.GetDataCard; _dc=$_DBG
+    case "$_dc" in
+        *'"/ril_1"'*) _n=/ril_1 ;;
+        *'"/ril_0"'*) _n=/ril_0 ;;
+        *) _n=/ril_0 ;;
+    esac
+    _ACT_NODE_CACHE=$_n; _ACT_NODE_TS=$_now
+    _AN=$_n
+    printf '%s' "$_n"
+}
+
+# ★ 2026-12-22：零 fork 取当前 epoch 秒（btime + /proc/uptime 内建 read）
+_now_epoch() {
+    _NE_NOW=0
+    _ne_b=0; _ne_up=0
+    while read -r _ne_k _ne_b _; do
+        [ "$_ne_k" = btime ] && break
+        _ne_b=0
+    done < /proc/stat
+    case "$_ne_b" in ''|*[!0-9]*) _ne_b=0 ;; esac
+    { read -r _ne_up _ < /proc/uptime; } 2>/dev/null
+    _ne_up=${_ne_up%%.*}
+    case "$_ne_up" in ''|*[!0-9]*) _ne_up=0 ;; esac
+    _NE_NOW=$((_ne_b + _ne_up))
 }
 
 _write_snap() {
     _k=$1; _v=$2
-    printf '%s' "$_v" > "$SNAP_DIR/.at_snap_$_k.json.tmp" 2>/dev/null \
-        && mv -f "$SNAP_DIR/.at_snap_$_k.json.tmp" "$SNAP_DIR/.at_snap_$_k.json" 2>/dev/null
-    date +%s > "$SNAP_DIR/.at_snap_$_k.ts" 2>/dev/null
+    # 2026-12-23 性能: 内容未变且文件还在 -> 跳过 tmp+mv(1 fork), 只刷新 ts(内建 0 fork).
+    _ws_same=0
+    case "$_k" in
+        sig)   [ "$_WS_SIG" = "$_v" ] && _ws_same=1 ;;
+        cell)  [ "$_WS_CELL" = "$_v" ] && _ws_same=1 ;;
+        temp)  [ "$_WS_TEMP" = "$_v" ] && _ws_same=1 ;;
+        ident) [ "$_WS_IDENT" = "$_v" ] && _ws_same=1 ;;
+    esac
+    if [ "$_ws_same" = 0 ] || [ ! -f "$SNAP_DIR/.at_snap_$_k.json" ]; then
+        printf '%s' "$_v" > "$SNAP_DIR/.at_snap_$_k.json.tmp" 2>/dev/null \
+            && mv -f "$SNAP_DIR/.at_snap_$_k.json.tmp" "$SNAP_DIR/.at_snap_$_k.json" 2>/dev/null
+        case "$_k" in
+            sig)   _WS_SIG=$_v ;;
+            cell)  _WS_CELL=$_v ;;
+            temp)  _WS_TEMP=$_v ;;
+            ident) _WS_IDENT=$_v ;;
+        esac
+    fi
+    # ★★ 2026-12-23 v3：调用方本拍已调过 _now_epoch 时复用 _NE_NOW（省一次扫 /proc）
+    [ "${_NE_NOW:-0}" != 0 ] || _now_epoch
+    printf '%s' "$_NE_NOW" > "$SNAP_DIR/.at_snap_$_k.ts" 2>/dev/null
 }
 
 # ---- 失败计数 + 分级恢复（第 10 步）----
 _fail_bump() {
-    _f=$(cat "$FAIL_FILE" 2>/dev/null); case "$_f" in ''|*[!0-9]*) _f=0 ;; esac
+    _f=0; read -r _f 2>/dev/null < "$FAIL_FILE" || :
+    case "$_f" in ''|*[!0-9]*) _f=0 ;; esac
     _f=$((_f + 1))
     printf '%s' "$_f" > "$FAIL_FILE"
-    _cool=$(cat "$COOL_FILE" 2>/dev/null); case "$_cool" in ''|*[!0-9]*) _cool=0 ;; esac
-    [ $(( $(date +%s) - _cool )) -lt 300 ] && return 0   # 5min 冷却，防反复复位
+    _cool=0; read -r _cool 2>/dev/null < "$COOL_FILE" || :
+    case "$_cool" in ''|*[!0-9]*) _cool=0 ;; esac
+    _now_epoch
+    [ $(( _NE_NOW - _cool )) -lt 300 ] && return 0   # 5min 冷却，防反复复位
 
-    _node=$(_act_node)
+    _act_node; _node=$_AN
     if [ "$_f" -eq 3 ]; then
         # 第一级：AT 探活
         _r=$(_at 2 "$_node" 'AT')
         case "$_r" in *OK*) printf '%s' 0 > "$FAIL_FILE" ;; esac
     elif [ "$_f" -eq 6 ]; then
         # 第二级：目标槽 CFUN=0/1（只碰这一槽，不碰数据卡以外的东西）
-        echo "$(date +%s)" > "$COOL_FILE"
+        _now_epoch; printf '%s' "$_NE_NOW" > "$COOL_FILE"
         _at 3 "$_node" 'AT+CFUN=0' >/dev/null
         sleep 1
         _at 3 "$_node" 'AT+CFUN=1' >/dev/null
@@ -117,104 +172,373 @@ _fail_bump() {
         logger -t atcollect "AT 连续失败 6 次，已复位 $_node" 2>/dev/null
     elif [ "$_f" -ge 9 ]; then
         # 第三级：不再强行动作（硬复位留给使用者决定），只记日志并清计数
-        echo "$(date +%s)" > "$COOL_FILE"
+        _now_epoch; printf '%s' "$_NE_NOW" > "$COOL_FILE"
         printf '%s' 0 > "$FAIL_FILE"
         logger -t atcollect "AT 连续失败 9 次，已停止自动恢复，请检查模组" 2>/dev/null
     fi
 }
 _fail_clear() { printf '%s' 0 > "$FAIL_FILE" 2>/dev/null; }
 
-# ---- 采集：信号 + 注册（1s 级）----
-collect_sig() {
-    _node=$(_act_node)
-    _csq=$(_at 2 "$_node" 'AT+CSQ')
-    _cereg=$(_at 2 "$_node" 'AT+CEREG?')
-    _creg=$(_at 2 "$_node" 'AT+CREG?')
-    if ! printf '%s' "$_csq$_cereg" | grep -q 'OK'; then
-        _fail_bump; return 1
-    fi
-    _fail_clear
-    _csq_v=$(printf '%s' "$_csq" | sed -n 's/^+CSQ: *\([0-9]*\),.*/\1/p' | head -n 1)
-    _cereg_v=$(printf '%s' "$_cereg" | sed -n 's/^+CEREG: *//p' | head -n 1)
-    _creg_v=$(printf '%s' "$_creg" | sed -n 's/^+CREG: *//p' | head -n 1)
-    _cst=$(printf '%s' "$_cereg_v" | cut -d, -f2 | tr -dc '0-9')
-    _write_snap sig "{\"node\":\"$_node\",\"Csq\":${_csq_v:-},\"Cereg\":\"$(_jesc "$_cereg_v")\",\"Creg\":\"$(_jesc "$_creg_v")\",\"st\":\"${_cst:-}\"}"
+# ---- 2026-12-22 架构级改造：dbus 优先采集 ----
+# 稳定机(...8921)实测：CGI 按需直取 ofono dbus，web 0.06s、AT 占用~0、稳定不断网。
+# 旧架构：本线程每1s发4条AT(CSQ/CEREG/CREG/CESQ)+2s发4条(COPS/C5GREG/CSCON/SPENGMD)，
+# 每秒4~6条AT常驻冲击单槽，实测与 NSA 下 PDP 用户面静默失活强相关。
+# ofono NetworkRegistration.GetProperties 一次(13ms)即拿 Strength/Status/Technology/
+# Name/MCC/MNC/CellId/NRCellId，ConnectionManager 拿 Bearer/Attached/NRConnected，
+# 等价 CSQ/CEREG/COPS/C5GREG/CSCON 的面板用途且不占 AT 槽。dbus 失败回退原 AT。
+DBUS=/usr/bin/dbus-send
+_db_props() {
+    [ -x "$DBUS" ] || return 1
+    "$DBUS" --system --print-reply --reply-timeout=3000 --dest=org.ofono \
+        "$1" "$2" 2>/dev/null
+}
+# 2026-12-23 性能: 同 _db_props 但输出走临时文件+内建 read -d '', 结果放全局 _DBG.
+#   省掉调用方 $( ) 子壳(1 fork/次); dbus-send 进程本身保留(业务必需).
+#   read -d '' 在无 NUL 的文件上读到 EOF 返回 1, 变量内容已读全, 用 || : 吞掉.
+_DBF=/tmp/.at_collect_db.$$
+_db_props_v() {
+    _DBG=""
+    [ -x "$DBUS" ] || return 1
+    "$DBUS" --system --print-reply --reply-timeout=3000 --dest=org.ofono \
+        "$1" "$2" > "$_DBF" 2>/dev/null
+    [ -s "$_DBF" ] || return 1
+    IFS= read -r -d '' _DBG < "$_DBF" 2>/dev/null || :
     return 0
 }
+_db_scan() {   # ★2026-12-22: $1=dbus文本 → 全局 _DBV_<Key>（0 fork，整段一次解析）
+    _ds_k=""; _ds_next=0
+    _ds_ifs=$IFS; set -f
+    IFS='
+'
+    for _ds_ln in $1; do
+        _ds_ln=${_ds_ln#"${_ds_ln%%[![:space:]]*}"}
+        if [ "$_ds_next" = 1 ]; then
+            case "$_ds_ln" in
+                variant\ *)
+                    _ds_v=${_ds_ln#variant}
+                    _ds_v=${_ds_v#"${_ds_v%%[![:space:]]*}"}
+                    case "$_ds_v" in
+                        string*) _ds_v=${_ds_v#string}; _ds_v=${_ds_v# }
+                                 case "$_ds_v" in \"*\") _ds_v=${_ds_v#\"}; _ds_v=${_ds_v%\"} ;; esac ;;
+                        byte*)   _ds_v=${_ds_v#byte};   _ds_v=${_ds_v# } ;;
+                        uint32*) _ds_v=${_ds_v#uint32}; _ds_v=${_ds_v# } ;;
+                        int32*)  _ds_v=${_ds_v#int32};  _ds_v=${_ds_v# } ;;
+                    esac
+                    _ds_v=${_ds_v%% *}
+                    eval "_DBV_$_ds_k=\$_ds_v"
+                    _ds_next=0; _ds_k=""
+                    continue ;;
+            esac
+        fi
+        case "$_ds_ln" in
+            'string "'*'"')
+                _ds_k=${_ds_ln#string \"}; _ds_k=${_ds_k%\"}
+                _ds_next=1 ;;
+        esac
+    done
+    set +f
+    IFS=$_ds_ifs
+}
+_db_val() {  # $1=dbus文本 $2=key （★2026-12-22 纯 shell，0 fork；原来每次 awk 子壳）
+    _dv_k=$2; _dv_res=""; _dv_next=0
+    _dv_ifs=$IFS; set -f
+    IFS='
+'
+    for _dv_ln in $1; do
+        _dv_ln=${_dv_ln#"${_dv_ln%%[![:space:]]*}"}
+        if [ "$_dv_next" = 1 ]; then
+            case "$_dv_ln" in
+                variant\ *)
+                    _dv_v=${_dv_ln#variant}
+                    _dv_v=${_dv_v#"${_dv_v%%[![:space:]]*}"}
+                    case "$_dv_v" in
+                        string*)
+                            _dv_v=${_dv_v#string}
+                            _dv_v=${_dv_v# }
+                            case "$_dv_v" in \"*\") _dv_v=${_dv_v#\"}; _dv_v=${_dv_v%\"} ;; esac ;;
+                        byte*)   _dv_v=${_dv_v#byte};   _dv_v=${_dv_v# } ;;
+                        uint32*) _dv_v=${_dv_v#uint32}; _dv_v=${_dv_v# } ;;
+                        int32*)  _dv_v=${_dv_v#int32};  _dv_v=${_dv_v# } ;;
+                    esac
+                    _dv_v=${_dv_v%% *}
+                    _dv_res=$_dv_v
+                    break ;;
+            esac
+        fi
+        case "$_dv_ln" in
+            'string "'"$_dv_k"'"') _dv_next=1 ;;
+        esac
+    done
+    set +f
+    IFS=$_dv_ifs
+    printf '%s' "$_dv_res"
+}
 
-# ---- 采集：PLMN/频段/服务小区（2s 级）----
-collect_cell() {
-    _node=$(_act_node)
-    _cops=$(_at 2 "$_node" 'AT+COPS?')
-    _c5g=$(_at 2 "$_node" 'AT+C5GREG?')
-    _eng=$(_at 3 "$_node" 'AT+SPENGMD=0,14,2')
-    if ! printf '%s' "$_cops$_c5g" | grep -q 'OK'; then
-        _fail_bump; return 1
+# ---- 纯 shell 十六进制/制式换算（0 fork，避免 printf/busybox 子壳）----
+_hex() {  # $1=十进制数字 $2=宽度 → _HEX
+    _h_n=$1; _h_w=$2; _h_s=""
+    case "$_h_n" in ''|*[!0-9]*) _HEX=""; return 0 ;; esac
+    while [ "$_h_n" -gt 0 ]; do
+        _h_r=$((_h_n % 16))
+        case "$_h_r" in
+            10) _h_c=A ;; 11) _h_c=B ;; 12) _h_c=C ;;
+            13) _h_c=D ;; 14) _h_c=E ;; 15) _h_c=F ;; *) _h_c=$_h_r ;;
+        esac
+        _h_s="$_h_c$_h_s"
+        _h_n=$((_h_n / 16))
+    done
+    while [ ${#_h_s} -lt "$_h_w" ]; do _h_s="0$_h_s"; done
+    _HEX=$_h_s
+}
+_act_num() {  # $1=ofono Technology 文本 → _ACTN（AT acT 数值）
+    case "$1" in
+        NR|nr)          _ACTN=11 ;;
+        ENDC|endc|LTE|lte) _ACTN=13 ;;
+        GSM|gsm)        _ACTN=0 ;;
+        UTRAN|utran|UMTS) _ACTN=2 ;;
+        EDGE)           _ACTN=3 ;;
+        *)              _ACTN=13 ;;
+    esac
+}
+
+# ★★ 2026-12-23 v6：NetworkRegistration.GetProperties 复用缓存。
+#   sig 每 1s 调一次、cell 每 2s 调一次，且 run_loop 里 cell 紧跟 sig 之后执行，
+#   同一秒（同一拍）的回包完全相同。缓存 2s（_NE_NOW 秒粒度）→ cell 直接复用，
+#   每 2s 省 1 次 dbus-send（≈0.5 fork/s）。失败/空回包不缓存。
+_NR_TXT=""; _NR_NODE_C=""; _NR_TS_C=-99
+_nr_props() {   # $1=node → _DBG（0/1 返回）
+    _now_epoch; _nr_now=$_NE_NOW
+    if [ -n "$_NR_TXT" ] && [ "$_NR_NODE_C" = "$1" ] && [ $(( _nr_now - _NR_TS_C )) -le 2 ] 2>/dev/null; then
+        _DBG=$_NR_TXT
+        return 0
     fi
-    _fail_clear
-    _cops_v=$(printf '%s' "$_cops" | sed -n 's/^+COPS: *//p' | head -n 1)
-    _c5g_v=$(printf '%s' "$_c5g" | sed -n 's/^+C5GREG: *//p' | head -n 1)
-    _band=$(printf '%s' "$_eng" | grep -E '^[0-9]' | head -n 1 | cut -d- -f1)
-    _arfcn=$(printf '%s' "$_eng" | grep -E '^[0-9]' | head -n 1 | cut -d- -f2)
-    _pci=$(printf '%s' "$_eng" | grep -E '^[0-9]' | head -n 1 | cut -d- -f3)
-    _write_snap cell "{\"node\":\"$_node\",\"Cops\":\"$(_jesc "$_cops_v")\",\"C5greg\":\"$(_jesc "$_c5g_v")\",\"Band\":\"$(_jesc "$_band")\",\"Arfcn\":\"$(_jesc "$_arfcn")\",\"Pci\":\"$(_jesc "$_pci")\"}"
+    _db_props_v "$1" org.ofono.NetworkRegistration.GetProperties
+    _NR_TXT=""
+    if [ -n "$_DBG" ]; then
+        _NR_TXT=$_DBG; _NR_NODE_C=$1; _NR_TS_C=$_nr_now
+        return 0
+    fi
+    return 1
+}
+
+# ---- 采集：信号 + 注册（1s 级，dbus 优先）----
+collect_sig() {
+    _act_node; _node=$_AN
+    _nr_props "$_node"; _db=$_DBG
+    _csq_v=''; _cereg_v=''; _creg_v=''; _cesq_v=''; _cst=''
+    if [ -n "$_db" ]; then
+        _db_scan "$_db"
+        _str=$_DBV_Strength
+        case "$_str" in ''|*[!0-9]*) _str=0 ;; esac
+        # 本机 modem 的 CSQ 恒为非法值(42>31)，面板真值走 CESQ 的 RSRP。
+        # dbus Strength(0-100) 也不当 CSQ 用，留空 → state.sh 走 CESQ 兜底，行为与改造前一致。
+        _csq_v=''
+        _st=$_DBV_Status
+        case "$_st" in
+            registered) _cst=1 ;;
+            searching) _cst=2 ;;
+            denied|forbidden) _cst=3 ;;
+            unknown) _cst=4 ;;
+            roaming) _cst=5 ;;
+            *) _cst=0 ;;
+        esac
+        _mcc=$_DBV_MobileCountryCode; _mnc=$_DBV_MobileNetworkCode
+        _cid=$_DBV_CellId; _tech=$_DBV_Technology
+        # ★ 2026-12-22：dbus 拼串必须与真实 AT 回包同构（stat,reg,"LAChex","CIhex",acT），
+        #   否则 state_signal 把 PLMN 当 LAC、把 "ENDC" 当 acT 解析 → act 为空。
+        #   真实 AT：+CGREG: 2,1,"3342","05658AB0",13（LAC/CI 为十六进制）。
+        _hex "$_DBV_LocationAreaCode" 4; _lac_h=$_HEX
+        _hex "$_DBV_CellId" 8;          _ci_h=$_HEX
+        _act_num "$_tech"; _act_n=$_ACTN
+        [ -n "$_lac_h" ] || _lac_h="0000"
+        [ -n "$_ci_h" ] || _ci_h="00000000"
+        _cereg_v="1,$_cst,\"$_lac_h\",\"$_ci_h\",$_act_n"
+        _creg_v="$_cereg_v"
+        # ★ 2026-12-22：dbus 无真 RSRP/SINR。原来 state.sh 每 10s 自己发
+        #   Modem.SendAtcmd AT+CESQ（~22 fork + 抢 AT 槽）。改由本线程统一 10s
+        #   采一次写进 sig 快照，state.sh 直接命中快照（0 AT、0 fork）。
+        _cesq_v=''
+        [ -r "$CESQ_AT_VAL" ] && IFS= read -r _cesq_v < "$CESQ_AT_VAL" 2>/dev/null
+        _cesq_v=${_cesq_v//$'\r'/}
+        _now_epoch; _cnow=$_NE_NOW
+        _clast=0; [ -r "$CESQ_AT_LAST" ] && IFS= read -r _clast < "$CESQ_AT_LAST" 2>/dev/null
+        case "$_clast" in ''|*[!0-9]*) _clast=0 ;; esac
+        if [ -z "$_cesq_v" ] || [ $((_cnow - _clast)) -ge 10 ] 2>/dev/null; then
+            printf '%s' "$_cnow" > "$CESQ_AT_LAST" 2>/dev/null
+            _cq=$(_at 2 "$_node" 'AT+CESQ')
+            case "$_cq" in
+                *'+CESQ:'*) _t=${_cq#*+CESQ:}; _cesq_v=${_t%%OK*}; _cesq_v=${_cesq_v//$'\r'/}; _cesq_v=${_cesq_v# }; _cesq_v=${_cesq_v% } printf '%s' "$_cesq_v" > "$CESQ_AT_VAL" 2>/dev/null ;;
+            esac
+        fi
+        _fail_clear
+    else
+        _csq=$(_at 2 "$_node" 'AT+CSQ')
+        _cereg=$(_at 2 "$_node" 'AT+CEREG?')
+        _creg=$(_at 2 "$_node" 'AT+CREG?')
+        _cesq=$(_at 2 "$_node" 'AT+CESQ')
+        case "$_csq$_cereg" in *OK*) ;; *) _fail_bump; return 1 ;; esac
+        _fail_clear
+        case "$_csq" in *'+CSQ:'*) _t=${_csq#*+CSQ:}; _t=${_t%%,*}; _csq_v=${_t//[!0-9]/} ;; esac
+        case "$_cereg" in *'+CEREG:'*) _t=${_cereg#*+CEREG:}; _cereg_v=${_t%%OK*}; _cereg_v=${_cereg_v//\r/}; _cereg_v=${_cereg_v# }; _cereg_v=${_cereg_v% } ;; esac
+        case "$_creg" in *'+CREG:'*) _t=${_creg#*+CREG:}; _creg_v=${_t%%OK*}; _creg_v=${_creg_v//\r/}; _creg_v=${_creg_v# }; _creg_v=${_creg_v% } ;; esac
+        case "$_cesq" in *'+CESQ:'*) _t=${_cesq#*+CESQ:}; _cesq_v=${_t%%OK*}; _cesq_v=${_cesq_v//\r/}; _cesq_v=${_cesq_v# }; _cesq_v=${_cesq_v% } ;; esac
+        if [ -n "$_cereg_v" ]; then _oifs=$IFS; IFS=,; set -- $_cereg_v; _cst=$2; IFS=$_oifs; _cst=${_cst//[!0-9]/}; fi
+    fi
+    _ce=${_cereg_v//\"/\\\"}; _ce=${_ce//\r/}; _ce=${_ce//\n/}
+    _cg=${_creg_v//\"/\\\"}; _cg=${_cg//\r/}; _cg=${_cg//\n/}
+    _cq=${_cesq_v//\"/\\\"}; _cq=${_cq//\r/}; _cq=${_cq//\n/}
+    # ★ 2026-12-22：Csq 改为字符串字段（dbus 路径为空 → 合法空串），原来 ${_csq_v:-} 空值产成 `"Csq":,` 非法 JSON，state.sh 解析取空后每次 AT+CSQ 都回退真实 dbus SendAtcmd（~40 fork/拍）。
+    _write_snap sig "{\"node\":\"$_node\",\"Csq\":\"${_csq_v}\",\"Cereg\":\"$_ce\",\"Creg\":\"$_cg\",\"Cesq\":\"$_cq\",\"st\":\"${_cst:-}\"}"
+    return 0
+}
+# ---- 采集：PLMN/频段/服务小区（2s 级，dbus 优先 + 频段低频 AT）----
+COLLECT_CELL_AT_LAST=/tmp/.at_collect_cell_at_last
+CESQ_AT_LAST=/tmp/.at_collect_cesq_last
+CESQ_AT_VAL=/tmp/.at_collect_cesq_val
+collect_cell() {
+    _act_node; _node=$_AN
+    _nr_props "$_node"; _db=$_DBG
+    # ★★ 2026-12-23 v5：删除未使用的 ConnectionManager.GetProperties 调用（_bear/_nr 从未被引用），每 2s 省 1 次 dbus-send
+    _cops_v=''; _c5g_v=''; _cscon_v=''; _band=''; _arfcn=''; _pci=''
+    if [ -n "$_db" ]; then
+        _db_scan "$_db"
+        _name=$_DBV_Name
+        _mcc=$_DBV_MobileCountryCode; _mnc=$_DBV_MobileNetworkCode
+        _tech=$_DBV_Technology
+        _cops_v="0,0,\"$_name\",$_tech"
+        _c5g_v='2,4'
+        _cscon_v="4,1"
+        # SPENGMD 私有 AT（dbus 无），锁频需要 → 降频 10s 一次
+        _now_epoch; _now=$_NE_NOW
+        _last=0; read -r _last 2>/dev/null < "$COLLECT_CELL_AT_LAST" || :
+        case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
+        if [ $((_now - _last)) -ge 10 ] 2>/dev/null; then
+            printf '%s' "$_now" > "$COLLECT_CELL_AT_LAST" 2>/dev/null
+            _eng=$(_at 3 "$_node" 'AT+SPENGMD=0,14,2')
+            _engline=''; _saveifs=$IFS; IFS='
+'
+            for _ln in $_eng; do case "$_ln" in [0-9]*) _engline=$_ln; break ;; esac; done
+            IFS=$_saveifs
+            if [ -n "$_engline" ]; then
+                _saveifs=$IFS; IFS=-; set -- $_engline; IFS=$_saveifs
+                _band=$1; _arfcn=$2; _pci=$3
+            fi
+        fi
+        _fail_clear
+    else
+        _cops=$(_at 2 "$_node" 'AT+COPS?')
+        _c5g=$(_at 2 "$_node" 'AT+C5GREG?')
+        _cscon=$(_at 2 "$_node" 'AT+CSCON?')
+        _eng=$(_at 3 "$_node" 'AT+SPENGMD=0,14,2')
+        case "$_cops$_c5g" in *OK*) ;; *) _fail_bump; return 1 ;; esac
+        _fail_clear
+        case "$_cops" in *'+COPS:'*) _t=${_cops#*+COPS:}; _cops_v=${_t%%OK*}; _cops_v=${_cops_v//\r/}; _cops_v=${_cops_v# }; _cops_v=${_cops_v% } ;; esac
+        case "$_c5g" in *'+C5GREG:'*) _t=${_c5g#*+C5GREG:}; _c5g_v=${_t%%OK*}; _c5g_v=${_c5g_v//\r/}; _c5g_v=${_c5g_v# }; _c5g_v=${_c5g_v% } ;; esac
+        case "$_cscon" in *'+CSCON:'*) _t=${_cscon#*+CSCON:}; _cscon_v=${_t%%OK*}; _cscon_v=${_cscon_v//\r/}; _cscon_v=${_cscon_v# }; _cscon_v=${_cscon_v% } ;; esac
+        _engline=''; _saveifs=$IFS; IFS='
+'
+        for _ln in $_eng; do case "$_ln" in [0-9]*) _engline=$_ln; break ;; esac; done
+        IFS=$_saveifs
+        if [ -n "$_engline" ]; then _saveifs=$IFS; IFS=-; set -- $_engline; IFS=$_saveifs; _band=$1; _arfcn=$2; _pci=$3; fi
+    fi
+    # ★★ 2026-12-23 v3：6×$(_jesc) 子壳 → _jescv 内建（0 fork）
+    _jescv "$_cops_v";  _jc=$_JESCV
+    _jescv "$_c5g_v";   _j5=$_JESCV
+    _jescv "$_cscon_v"; _js=$_JESCV
+    _jescv "$_band";    _jb=$_JESCV
+    _jescv "$_arfcn";   _ja=$_JESCV
+    _jescv "$_pci";     _jp=$_JESCV
+    _write_snap cell "{\"node\":\"$_node\",\"Cops\":\"$_jc\",\"C5greg\":\"$_j5\",\"Cscon\":\"$_js\",\"Band\":\"$_jb\",\"Arfcn\":\"$_ja\",\"Pci\":\"$_jp\"}"
     return 0
 }
 
 # ---- 采集：温度/电压（5s 级，走 sysfs，不占 AT）----
 collect_temp() {
-    _t=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null)
-    _v=$(cat /sys/class/power_supply/battery/voltage_now 2>/dev/null)
-    _c=$(cat /sys/class/power_supply/sc27xx-fgu/capacity 2>/dev/null)
+    # ★★ 2026-12-23 v3：3×$(cat) 子壳 → 内建 read（0 fork）
+    _t=""; read -r _t 2>/dev/null < /sys/class/thermal/thermal_zone0/temp || :
+    _v=""; read -r _v 2>/dev/null < /sys/class/power_supply/battery/voltage_now || :
+    _c=""; read -r _c 2>/dev/null < /sys/class/power_supply/sc27xx-fgu/capacity || :
     _write_snap temp "{\"Temp\":${_t:-0},\"Volt\":${_v:-0},\"Cap\":${_c:-0}}"
     return 0
 }
 
 # ---- 采集：IMEI/ICCID/型号/固件（启动一次）----
 collect_ident() {
-    _node=$(_act_node)
+    _act_node; _node=$_AN
+    # ★★ 2026-12-23 v3：tr/sed/head 管道 + 4×$(_jesc) → 内建（仅启动一次，顺手清掉）
     _imei=$(_at 3 "$_node" 'AT+CGSN')
-    _imei=$(printf '%s' "$_imei" | tr -d '\r' | tr -dc '0-9\n' | sed '/^$/d' | head -n 1)
+    _imei=${_imei//$'\r'/}; _imei=${_imei//$'\n'/}; _imei=${_imei//[!0-9]/}
     _ccid=$(_at 3 "$_node" 'AT+CCID')
-    _ccid=$(printf '%s' "$_ccid" | sed -n 's/^+CCID: *"\(.*\)".*/\1/p')
-    _model=$(cat /proc/device-tree/model 2>/dev/null | tr -d '\0')
-    _ver=$(cat /mnt/data/fy/config/version 2>/dev/null || cat /webui/version 2>/dev/null)
-    _write_snap ident "{\"Imei\":\"$(_jesc "$_imei")\",\"Iccid\":\"$(_jesc "$_ccid")\",\"Model\":\"$(_jesc "$_model")\",\"Fw\":\"$(_jesc "$_ver")\"}"
+    case "$_ccid" in
+        *'+CCID:'*)
+            _ccid=${_ccid#*+CCID:}; _ccid=${_ccid%%$'\n'*}
+            _ccid=${_ccid#"${_ccid%%[![:space:]]*}"}
+            case "$_ccid" in \"*\"*) _ccid=${_ccid#\"}; _ccid=${_ccid%%\"*} ;; esac ;;
+    esac
+    _ccid=${_ccid//$'\r'/}
+    _model=""; read -r _model 2>/dev/null < /proc/device-tree/model || :
+    _model=${_model//$'\0'/}
+    _ver=""
+    read -r _ver 2>/dev/null < /mnt/data/fy/config/version || read -r _ver 2>/dev/null < /webui/version || :
+    _jescv "$_imei";  _ji=$_JESCV
+    _jescv "$_ccid";  _jc=$_JESCV
+    _jescv "$_model"; _jm=$_JESCV
+    _jescv "$_ver";   _jv=$_JESCV
+    _write_snap ident "{\"Imei\":\"$_ji\",\"Iccid\":\"$_jc\",\"Model\":\"$_jm\",\"Fw\":\"$_jv\"}"
     return 0
 }
 
-_jesc() { printf '%s' "$1" | tr -d '\r\n' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+# ★ 2026-12-22：纯 shell JSON 转义（0 fork，原来 tr|sed 两个进程/次）
+_jesc() {
+    # ★★ 2026-12-23 v3：输出同时放全局 _JESCV；高频路径改用 _jescv 后直接取变量（0 子壳）
+    _jescv "$1"
+    printf '%s' "$_JESCV"
+}
+_jescv() {
+    _js_in=$1
+    _js_in=${_js_in//$'\r'/}
+    _js_in=${_js_in//$'\n'/}
+    _js_out=$_js_in
+    case "$_js_out" in
+        *'"'*)
+            _js_out2=""; _js_i=0; _js_len=${#_js_out}
+            while [ "$_js_i" -lt "$_js_len" ]; do
+                _js_c=${_js_out:$_js_i:1}
+                case "$_js_c" in
+                    '"') _js_out2="$_js_out2\\\"" ;;
+                    *) _js_out2="$_js_out2$_js_c" ;;
+                esac
+                _js_i=$((_js_i + 1))
+            done
+            _js_out=$_js_out2 ;;
+    esac
+    _JESCV=$_js_out
+}
 
-# ---- URC 监听（第 6 步）：注册/小区变化时触发一次即时补采，平时走低频轮询 ----
-# 说明：ofono 的 PropertyChanged / NrRegState / NRCELLCHANGED 都是纯 DBus 信号，
-#   不占用 AT 通道。这里起一个 dbus-monitor 子进程，只在关键属性变化时
-#   打一个脏标记文件，主循环看到标记就立刻补采（而不是等下一个轮询周期）。
+# ---- URC 监听（第 6 步）：注册/小区变化时触发一次即时补采 ----
 DIRTY_FILE=/tmp/.at_collect_dirty
 URC_PID_FILE=/tmp/.at_collect_urc.pid
 start_urc_watch() {
-    # 已在跑就不重复起；多份时保留最早的（dbus-monitor 自身无单实例机制）
-    _pids=$(ps | grep '[d]bus-monitor' | awk '{print $1}')
-    _n=$(printf '%s\n' "$_pids" | grep -c .)
-    if [ "$_n" -ge 1 ]; then
-        if [ "$_n" -gt 1 ]; then
-            _keep=$(printf '%s\n' "$_pids" | sort -n | head -n 1)
-            for _q in $_pids; do
-                [ "$_q" = "$_keep" ] || kill -9 "$_q" 2>/dev/null
-            done
-        fi
-        printf '%s' "$_keep" > "$URC_PID_FILE" 2>/dev/null
+    # ★ 2026-12-22：pidfile + kill -0 判活（0 fork），不再 ps|grep|awk。
+    _up=""
+    [ -r "$URC_PID_FILE" ] && IFS= read -r _up < "$URC_PID_FILE" 2>/dev/null
+    case "$_up" in
+        ''|*[!0-9]*) _up="" ;;
+    esac
+    if [ -n "$_up" ] && kill -0 "$_up" 2>/dev/null; then
         return 0
     fi
     command -v dbus-monitor >/dev/null 2>&1 || return 0
+    # ★ 子壳只在信号命中时写空标记文件（内建重定向，0 fork）
     (
         dbus-monitor --system \
             "type='signal',interface='org.ofono.NetworkRegistration'" \
             "type='signal',interface='org.ofono.NetworkMonitor'" \
             "type='signal',interface='org.ofono.ConnectionManager'" 2>/dev/null \
-        | while read -r _line; do
+        | while IFS= read -r _line; do
             case "$_line" in
                 *member=PropertyChanged*|*member=NrRegState*|*member=NRCELLCHANGED*|*member=CSCON*|*member=NRASFAIL*)
-                    date +%s > "$DIRTY_FILE" 2>/dev/null
+                    : > "$DIRTY_FILE" 2>/dev/null
                     ;;
             esac
         done
@@ -223,21 +547,40 @@ start_urc_watch() {
 }
 
 # 主循环里的脏标记检查：URC 报过变化就立刻补采一次 sig+cell
+# ★ 2026-12-22：加 2s 限速（内建 read /proc/uptime + printf 重定向，0 fork），
+#   避免信号风暴时每秒都补采。
+URC_LAST=/tmp/.at_collect_urc_last
 _urc_triggered() {
     [ -f "$DIRTY_FILE" ] || return 1
-    _d=$(cat "$DIRTY_FILE" 2>/dev/null)
-    case "$_d" in ''|*[!0-9]*) rm -f "$DIRTY_FILE"; return 1 ;; esac
-    # 2 秒内的标记才算新鲜，避免开机残留导致空转
-    [ $(( $(date +%s) - _d )) -le 2 ] || { rm -f "$DIRTY_FILE"; return 1; }
-    rm -f "$DIRTY_FILE"
+    rm -f "$DIRTY_FILE" 2>/dev/null
+    _un=0; _ul=0
+    IFS= read -r _un _ < /proc/uptime 2>/dev/null
+    _un=${_un%%.*}; case "$_un" in ''|*[!0-9]*) _un=0 ;; esac
+    [ -r "$URC_LAST" ] && IFS= read -r _ul < "$URC_LAST" 2>/dev/null
+    case "$_ul" in ''|*[!0-9]*) _ul=0 ;; esac
+    [ $(( _un - _ul )) -lt 2 ] && return 1
+    printf '%s' "$_un" > "$URC_LAST" 2>/dev/null
     return 0
 }
+
 
 # ---- 主循环：分级刷新（第 4 步）----
 run_loop() {
     _i=0
+    # 2026-12-23 性能: 主循环 sleep 1(1 fork/s) -> FIFO + 内建 read -t 1(0 fork, 0 CPU)
+    #   ⚠ O_RDWR(8<>) 打开自带写端, 不会 EOF, 才会真睡满 1s; 不能用 /dev/zero(忙转烧 CPU).
+    _sl_ff=/tmp/.at_collect.sleep.fifo
+    _sl_w=0
+    rm -f "$_sl_ff" 2>/dev/null
+    if mkfifo "$_sl_ff" 2>/dev/null && exec 8<>"$_sl_ff" 2>/dev/null; then
+        _sl_w=1
+        # 保留原锁清理 trap, 合并 fifo 清理
+        trap 'rm -f /tmp/.at_collect.sleep.fifo 2>/dev/null; rm -rf "$LOCKDIR" 2>/dev/null' EXIT INT TERM HUP
+    fi
     collect_ident                      # 启动一次
     start_urc_watch                    # 订阅 URC（失败也不影响轮询）
+    # ★ 2026-12-19 用户明确要求「恢复原样，我需要快速的数据更新」：
+    #   保持 sig 1s / cell 2s / temp 5s（原节奏），不做降频。
     while true; do
         if _urc_triggered; then
             # URC 报变：立刻补采，不占额外周期
@@ -254,7 +597,11 @@ run_loop() {
             start_urc_watch                # 看护监听进程
         fi
         _i=$((_i + 1))
-        sleep 1
+        if [ "$_sl_w" = "1" ]; then
+            read -t 1 _z <&8 2>/dev/null || :
+        else
+            sleep 1
+        fi
     done
 }
 

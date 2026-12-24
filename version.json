@@ -1,8 +1,8 @@
 {
-  "version": "1.5.146",
+  "version": "1.5.147",
   "platform": "",
-  "released": "2026-12-22",
-  "note": "修断网自愈:新增wan_data_heal——断网时PDP context1 Active=true有IP有路由但ping全丢(实测17分钟不恢复,原pdp_ensure只在Active=false且无IP才动作,永不自愈)。改为断网已判(probe_fail>=3)时做Modem Online false->true射频重建(实测重激活context1无效,IP不变仍不通;Online重置后新IP+ping通+connected=2)。60s限速",
+  "released": "2026-12-24",
+  "note": "老机12-23全套优化与修复: 1)state.sh修fib_trie缩进判据(断网探针/wan_data_heal此前因_wanip永远为空从未触发); 2)common.sh首次纳入老机OTA清单(新lib依赖其零fork函数,缺它OTA机函数未定义); 3)性能: fyapp/ledw/smsfwd/pwrkeyd FIFO等待, atcollect快照未变跳过写盘+GetProperties缓存, atgate临时文件去子壳, state快照零fork, ledw空转修复; 4)老机AP交回connman管理(hotspot/clients/state/sz50d/dev.cgi); 5)WiFi/短信/U盘守护回归通过",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -32,12 +32,12 @@
     {
       "path": "/home/root/bin/atcollect",
       "url": "files/atcollect",
-      "sha256": "1b96828f8cc2c145963b04070794026856c901e53b03d72a2e4a37f6db756b8e"
+      "sha256": "0bea12740ed744475662e64730bd419c32b47d937509b7b5e0a012bf39fc2e89"
     },
     {
       "path": "/sbin/atgate",
       "url": "files/atgate",
-      "sha256": "261feeda6722f8ab6b21b1fa758ed5249c819518d2b35b83bef1655bd394c516"
+      "sha256": "023d8916d148e1da1da2da9d9e3ff6b849590bfb79e9d8a0a5c296464b97187d"
     },
     {
       "path": "/home/root/bin/atsnap",
@@ -52,12 +52,17 @@
     {
       "path": "/home/root/fyapp/lib/clients.sh",
       "url": "files/clients.sh",
-      "sha256": "a9cd66401414f65e7e4ffc50060231c9192a90911a333f7045840333c979f433"
+      "sha256": "3bbc4c81400d33cd3d9e320e5f67863d2f5c0658e63226945acfb1230cea2e1e"
     },
     {
       "path": "/home/root/fyapp/lib/cloud.sh",
       "url": "files/cloud.sh",
-      "sha256": "f0d12ef9c9c5e633944ca75567dc2edc4bcbb64258f2546477d3eeeb96ebca63"
+      "sha256": "98adb72eff472be2e705d5a8789e09100e7afdf3f8f14730986a4d433d87fcc9"
+    },
+    {
+      "path": "/home/root/fyapp/lib/common.sh",
+      "url": "files/common.sh",
+      "sha256": "48834464fd11a28e7c942f0f43179d013ddba8662b63b471226d647f6faf65d4"
     },
     {
       "path": "/usr/local/bin/cpu_tune.sh",
@@ -67,32 +72,32 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "0685f535caaa9208826418c0eecf5fcf0b3ac7077e998baf8eff278299fd0bfe"
+      "sha256": "d89e7b3f1e2039b8b94d7b1857cb1f6fa9f56e5a6a1c64a9eb820d4fc1e0014b"
     },
     {
       "path": "/home/root/fyapp/fyapp",
       "url": "files/fyapp",
-      "sha256": "c842127959388fcdcf629f17c82b89a87122c7231eee7e6b613123d7b6879d40"
+      "sha256": "4f072c7cea63c28d27b0c449d65df9e2cdd9120b1c0b1f9df41cdde10114f522"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
       "url": "files/hotspot.sh",
-      "sha256": "b3a64dad9167355ca06a6833593c57f152283d8d088065a0f733f787c094ccf6"
+      "sha256": "0dc38f67fbfdb598f716096ae2afa645ca81366ed2dd68382e7ca0837f7c7582"
     },
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "f298c140e1d452596740c36e3f0c5702ae8b2798ebcff6fe3117fa42dc6f74ca"
+      "sha256": "681ee78aac3606207699be404a655c4e1e6edbf093e58e98dfdfaa36c310aaea"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
       "url": "files/led.sh",
-      "sha256": "6a0c85b2ee3ca08a34c95e973ab96c2eebf928be1eac25fab05e7787d98e6bc1"
+      "sha256": "4ecf0ab50786eed475ed8c535cf09e5cde03f0dc80731bd7c6c531f35a7daf81"
     },
     {
       "path": "/home/root/fyapp/lib/ledw.sh",
       "url": "files/ledw.sh",
-      "sha256": "0bf95652012565a6bed7acc940012e789461a78ca9fe126f533358c55ae72dee"
+      "sha256": "d7b9643a24f0383b01f2f372692e13d9d62dfd1d838b0ad988c666d104fd108b"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
@@ -137,17 +142,17 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files/net.sh",
-      "sha256": "ad36f97da2cbc9f066c4ddb1529396ea46adbaaf98191e90e4488c88f5faf1ef"
+      "sha256": "d11958906b2b236d949b827ef2e0ae9581ae214667d247b4424971287d23a28b"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
       "url": "files/netenhance.sh",
-      "sha256": "7adb4e57f5af780912c444e2cfd1f968665a6f287f2bb19affef62950f723dd3"
+      "sha256": "cbf6908670d67f49cb7eb6f3c945540629188309dc1aa7804c7c6a5a1219075d"
     },
     {
       "path": "/usr/bin/pwrkeyd.sh",
       "url": "files/pwrkeyd.sh",
-      "sha256": "d17957880fc524d7e81b3bcb71a4729c35b8f9eb451bcacdbc4a7b211ac91bdc"
+      "sha256": "a265e0d80c97325991bec94ba2fba3c839b80de383fd207f7f1fd0d886c6f427"
     },
     {
       "path": "/webui/sms_cnmi_boot.sh",
@@ -167,12 +172,12 @@
     {
       "path": "/home/root/fyapp/smsfwd.sh",
       "url": "files/smsfwd.sh",
-      "sha256": "1a28ccceebb4fb8398ed87145f18036c934a8aa97c32355dc14af6358e4a34c3"
+      "sha256": "e6c4fb61e2428da23b67c3d78b08a12d2a2c63780fbd59cf5eb7e5daa1edb2c6"
     },
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files/state.sh",
-      "sha256": "5c642269cc2bcac1f6b98260a0b4924e9e14e8f9f7118b3381f83eb14db91f89"
+      "sha256": "ec2cd6a1890d4f08321b1f7c8d2b8064a16b64fe100c1dbeb59e263f18d1a761"
     },
     {
       "path": "/home/root/fyapp/lib/storage_fix.sh",
@@ -182,12 +187,12 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files/sz50d.sh",
-      "sha256": "d1cd92c8c0c270a7e86d20821268f0d491a08fdb6dbe3357756d9ce225b0b95a"
+      "sha256": "040a2aba19504ebd182b487dc22499907d4c48d7efd7122ee541e435df5620ae"
     },
     {
       "path": "/home/root/fyapp/lib/task.sh",
       "url": "files/task.sh",
-      "sha256": "47569e02b78ebe65c7f8438dea5facba3274ed8a6a7cd59308a048ade840dbe2"
+      "sha256": "ef10e171c4909c99a1420cf84c00382ec03ab32e7f6dc1eef47c859a0c886417"
     },
     {
       "path": "/home/root/bin/ttyd",
@@ -197,7 +202,7 @@
     {
       "path": "/home/root/fyapp/lib/web.sh",
       "url": "files/web.sh",
-      "sha256": "dac6a427af93c76b35600eec2cef9b6e2ed0d48f202830a18703616591af2781"
+      "sha256": "f958697abe45cf7a6d36f2433e2f0d4d8e1893b97f885d6edfcd737aee73bf16"
     },
     {
       "path": "/home/root/fyapp/ota.sh",

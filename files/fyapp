@@ -25,7 +25,7 @@ _fyapp_load_modules() {
 }
 _fyapp_load_modules
 
-INTERVAL=$(conf_get interval)
+_conf_get_raw interval; INTERVAL=$_CGV
 # 防御：值被写坏（如 conf 末行无换行导致粘连成 "5web_autostart=1"）时，
 # sleep 报错立即返回会让主循环变成全速忙循环，把 2 核 CPU 吃光、面板全线卡死。
 case "$INTERVAL" in
@@ -59,6 +59,11 @@ fyapp_loop() {
     #   原来 batt_ensure 挂在 _tick%12（60s）里，开机后要等最多60秒才生效，
     #   这段窗口默认全速充电，用户感知「重启后充电上限完全不生效」。
     module_call batt_ensure
+    # ★ 2026-12-19 存储优化固化：开机执行一次（幂等）。
+    #   原厂 atrouter 在无 PC 连接时每秒刷 4 条 user.err，占全部日志 97%
+    #   （1.5 小时写满 4MB×2 份）。刷机后 inittab/rc?.d 会回到原厂状态，
+    #   所以必须由守护重新应用。详见 lib/storage_fix.sh 顶部注释。
+    module_call storage_fix
     while true; do
         _tick=$((_tick + 1))
 
@@ -90,6 +95,12 @@ fyapp_loop() {
         # ★ 充电上限：每10s复核一次（sysfs 轻量读写），不再跟60s的task绑一起。
         #   从「不生效」到「生效」最长等待从60s降到10s。
         [ $((_tick % 2)) -eq 0 ] && module_call batt_ensure
+
+        # ★★★ 2026-12-19 重构（第二批）：网络侧动作统一调度（每 10s）。
+        #   原来这 5 件事全塞在 batt_ensure 里，而 sim_present_ensure / check_plmn
+        #   在主循环里**又被单独调一次** → 每轮跑两遍（各自有内部限速但白耗 fork）。
+        #   现在集中到 net_supervise 一处，各子函数仍保留自己的限速（安全）。
+        [ $((_tick % 2)) -eq 0 ] && module_call net_supervise
 
         # state: 全量（含 AT 信号段）每 10s；fast（只刷 sysfs 段）每 5s。
         # 「WiFi 开关 / 接入设备」这些用户点一下就盯着看的字段都在 sysfs 段，
@@ -133,7 +144,12 @@ fyapp_loop() {
             module_call web_collect sys
         fi
 
-        sleep "$INTERVAL"
+        # ★★ 2026-12-23 v6：FIFO 等待（0 fork）替代 sleep（1 fork/5s）
+        if [ "${_FY_FW:-0}" = "1" ]; then
+            read -t "$INTERVAL" _z <&8 2>/dev/null || :
+        else
+            sleep "$INTERVAL"
+        fi
     done
 }
 
@@ -152,36 +168,49 @@ atcollect_ensure() {
     #   会把它们全算进来 → 每拍都"发现 2~4 份"→ kill -9 掉 → 父循环继续 fork
     #   → 下拍又是"多份"。日志刷屏、AT 通道被反复打断（实测累计误杀 712 次）。
     #   修法：只认 **父进程**（PPID 为 1 或本脚本）——用 /proc/<pid>/stat 第 4 字段。
+    # ★★ 2026-12-23 v3：ps|grep|grep|awk + 每 pid awk + tr|grep + sort|head（~9 fork/拍）
+    #   → 内建扫 /proc/[0-9]*/cmdline 与 stat（0 fork）。只认 PPID=1 或本守护的父进程。
+    #   注：busybox 下子命令（$(atcmd ...) 等）的子进程 cmdline 沿用父进程，
+    #   所以必须校验 PPID，不能用 cmdline 命中数当份数。
     _me=$$
-    _pids=""
-    for _p in $(ps | grep '[a]tcollect --loop' | grep -v grep | awk '{print $1}'); do
-        _pp=$(awk '{print $4}' "/proc/$_p/stat" 2>/dev/null)
+    _pids=""; _n=0; _keep=""
+    for _pc in /proc/[0-9]*/cmdline; do
+        _p=${_pc#/proc/}; _p=${_p%/cmdline}
+        [ "$_p" = "$_me" ] && continue
+        # 注意：/proc/<pid>/cmdline 末尾是 NUL 不是换行，read 会返回非 0；
+        #   必须用 `|| :` 而不是 `|| continue`（否则 read 总是被判失败，永远漏掉）。
+        _cl=""
+        IFS= read -r _cl 2>/dev/null < "$_pc" || :
+        case "$_cl" in
+            *atcollect*--loop*) ;;
+            *) continue ;;
+        esac
+        _st=""; IFS= read -r _st 2>/dev/null < "/proc/$_p/stat" || :
+        # stat 第 2 字段 comm 可能含空格，从最后一个 ") " 之后再切字段
+        _st=${_st##*) }
+        set -- $_st
+        _pp=${2:-}
         case "$_pp" in ''|*[!0-9]*) continue ;; esac
         if [ "$_pp" = "$_me" ] || [ "$_pp" = "1" ]; then
-            _pids="$_pids $_p"
+            _pids="$_pids $_p"; _n=$((_n + 1))
+            if [ -z "$_keep" ] || [ "$_p" -lt "$_keep" ] 2>/dev/null; then _keep=$_p; fi
         fi
     done
-    _pids=$(printf '%s' "$_pids" | tr -s ' ' '\n' | grep .)
-    _n=$(printf '%s\n' "$_pids" | grep -c .)
     if [ "$_n" -ge 1 ]; then
         # 多于一份：保留 pid 最小的（最早启动），其余杀掉
         if [ "$_n" -gt 1 ]; then
-            _keep=$(printf '%s\n' "$_pids" | sort -n | head -n 1)
             for _q in $_pids; do
                 [ "$_q" = "$_keep" ] || kill -9 "$_q" 2>/dev/null
             done
             logw "AT 采集线程重复($_n 份)，已保留 $_keep"
-            _keep_p=$_keep
-        else
-            _keep_p=$_pids
         fi
-        printf '%s' "$_keep_p" > "$ATCOLLECT_PID" 2>/dev/null
+        printf '%s' "$_keep" > "$ATCOLLECT_PID" 2>/dev/null
         return 0
     fi
     rm -rf /tmp/.at_collect.lock.d 2>/dev/null
     "$ATCOLLECT" --loop >/dev/null 2>&1 &
     sleep 1
-    _p=$(cat /tmp/.at_collect.lock.d/pid 2>/dev/null)
+    _p=""; read -r _p 2>/dev/null < /tmp/.at_collect.lock.d/pid || :
     [ -n "$_p" ] && printf '%s' "$_p" > "$ATCOLLECT_PID" 2>/dev/null
     logi "AT 采集线程已拉起 (pid ${_p:-?})"
 }
@@ -286,7 +315,16 @@ case "$1" in
     web)     shift; web_cli "$@" ;;
     __daemon)
         echo $$ > "$FYAPP_PID"
-        trap 'rm -f "$FYAPP_PID"; exit 0' TERM INT
+        # ★★ 2026-12-23 v6：主循环等待 sleep "$INTERVAL"(每 5s 1 fork) →
+        #   FIFO + 内建 read -t（0 fork，同 sz50d/atcollect/ledw 已验证模式）。
+        #   O_RDWR(8<>) 打开自带写端，不会 EOF，才会真睡满；mkfifo 失败退回 sleep。
+        _FY_FF=/tmp/.fyapp_sleep.fifo
+        _FY_FW=0
+        rm -f "$_FY_FF" 2>/dev/null
+        if mkfifo "$_FY_FF" 2>/dev/null && exec 8<>"$_FY_FF" 2>/dev/null; then
+            _FY_FW=1
+        fi
+        trap 'rm -f "$FYAPP_PID" /tmp/.fyapp_sleep.fifo 2>/dev/null; exit 0' TERM INT
         logi "守护进程启动 (pid $$)"
         # 开机时 WiFi 芯片（sc2355）偶发枚举失败：驱动加载了但没有 wlan0，
         # connman 里也就没有 WiFi 技术项，热点再也起不来。启动时先补一次检测，

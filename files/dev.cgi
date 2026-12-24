@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/webui/busybox-aarch64 sh
 # dev.cgi —— 展锐「8080 高级后台」的替代实现，直接集成在 192.168.0.1 的 /webui 上
 #
 # 为什么用查询串路由：
@@ -74,7 +74,7 @@ _sim_cache_drop() { rm -f "$SIM_CACHE" "$SIM_STAMP" "$NET_CACHE" "$NET_STAMP" 2>
 #   这样这 3s 窗口里前端仍拿到**上一拍的完整数据**，只是稍旧；等真值算出来再覆盖。
 #   既不影响「写后看到新值」（TTL 立即过期，下一次请求就会重算），也不会有空窗。
 _sim_cache_soft_drop() {
-    _sd=$(date +%s 2>/dev/null); case "$_sd" in ''|*[!0-9]*) _sd=0 ;; esac
+    _epoch_nowv; _sd=$_EPOCH
     if [ -f "$SIM_CACHE" ]; then
         # 回退 1 小时：远超 SIM_TTL(10s)，下次请求必定重算，但内容还在
         printf '%s' "$(( _sd - 3600 ))" > "$SIM_STAMP" 2>/dev/null
@@ -122,11 +122,12 @@ _state_refresh_bg() {
 SWITCH_LOCK=/tmp/.devcg_sim_switching
 _sim_switch_busy() {
     [ -f "$SWITCH_LOCK" ] || return 1
-    _sb=$(cat "$SWITCH_LOCK" 2>/dev/null)
+    _sb=""; read -r _sb 2>/dev/null < "$SWITCH_LOCK" || :
     case "$_sb" in ''|*[!0-9]*) rm -f "$SWITCH_LOCK"; return 1 ;; esac
-    [ $(( $(date +%s) - _sb )) -lt 180 ] 2>/dev/null
+    _epoch_nowv
+    [ $(( _EPOCH - _sb )) -lt 180 ] 2>/dev/null
 }
-_sim_switch_begin() { date +%s > "$SWITCH_LOCK" 2>/dev/null; }
+_sim_switch_begin() { _epoch_nowv; printf '%s' "$_EPOCH" > "$SWITCH_LOCK" 2>/dev/null; }
 _sim_switch_end()   { rm -f "$SWITCH_LOCK"; _sim_cache_drop; }
 
 SYS_CACHE=/tmp/.devcg_sys.json
@@ -148,13 +149,78 @@ COLL_FORCE=0
 _snap_get() {
     [ "$COLL_FORCE" = 1 ] && return 1
     [ -f "$1" ] || return 1
-    _sg_ts=$(cat "$2" 2>/dev/null)
-    [ -n "$_sg_ts" ] || return 1
+    _sg_ts=""
+    read -r _sg_ts 2>/dev/null < "$2" || :
+    case "$_sg_ts" in ''|*[!0-9]*) return 1 ;; esac
     [ $(( $4 - _sg_ts )) -lt "$3" ] 2>/dev/null || return 1
     cat "$1"
 }
 # $1=快照文件 $2=整包 JSON $3=时间戳文件
-_snap_put() { printf '%s' "$2" > "$1"; date +%s > "$3"; }
+_snap_put() { printf '%s' "$2" > "$1"; _epoch_nowv; printf '%s' "$_EPOCH" > "$3"; }
+
+# ★ 2026-12-23 v3：零 fork 取当前 epoch（原来 $(date +%s) 每次 1 fork，
+#   api_network/api_get_state/_active_slot?/_snap_get 等每条请求都调）。
+#   内核 /proc/stat 的 btime(开机 epoch) + /proc/uptime(秒.百分秒) = 当前 epoch。
+#   每天重读一次 btime（_E_BT/_E_BTD），避免设备长时间运行漂移。
+_E_BT=""; _E_BTD=""
+_epoch_nowv() {
+    _en_d=""; read -r _en_d _en_rest 2>/dev/null < /proc/uptime || :
+    _en_d=${_en_d%%.*}
+    case "$_en_d" in ''|*[!0-9]*) _EPOCH=$(date +%s); return 0 ;; esac
+    if [ -z "$_E_BT" ] || [ "$_en_d" -lt "$_E_BTD" ] || [ $((_en_d - _E_BTD)) -ge 86400 ]; then
+        _en_b=""
+        while read -r _en_k _en_v _ 2>/dev/null; do
+            [ "$_en_k" = "btime" ] && { _en_b=$_en_v; break; }
+        done < /proc/stat
+        case "$_en_b" in ''|*[!0-9]*) _EPOCH=$(date +%s); return 0 ;; esac
+        _E_BT=$_en_b; _E_BTD=$_en_d
+    fi
+    _EPOCH=$((_E_BT + _en_d))
+}
+_epoch_now() { _epoch_nowv; printf '%s' "$_EPOCH"; }
+
+# AT 快照纯 shell 解析（仿 state.sh _at_snap_load，0 fork）
+# 结果放 _AS_TS/_AS_OK/_AS_NODE/_AS_CSQ/_AS_CEREG/_AS_CREG/_AS_CESQ/_AS_C5GREG/_AS_COPS
+_as_snap_sigv() {
+    _AS_OK=0; _AS_TS=0; _AS_NODE=""; _AS_CSQ=""; _AS_CEREG=""; _AS_CREG=""; _AS_CESQ=""
+    read -r _AS_TS 2>/dev/null < /tmp/.at_snap_sig.ts || :
+    case "$_AS_TS" in ''|*[!0-9]*) _AS_TS=0; return 1 ;; esac
+    _as_raw=""
+    read -r _as_raw 2>/dev/null < /tmp/.at_snap_sig.json || :
+    [ -n "$_as_raw" ] || return 1
+    _AS_OK=1
+    case "$_as_raw" in
+        *'"node":"'*) _as_t=${_as_raw#*'"node":"'}; _AS_NODE=${_as_t%%'"'*} ;;
+    esac
+    case "$_as_raw" in
+        *'"Csq":"'*) _as_t=${_as_raw#*'"Csq":"'}; _AS_CSQ=${_as_t%%'","'*} ;;
+        *'"Csq":'*)  _as_t=${_as_raw#*'"Csq":'};  _AS_CSQ=${_as_t%%,*} ;;
+    esac
+    _AS_CSQ=${_AS_CSQ//[!0-9]/}
+    case "$_as_raw" in
+        *'"Cereg":"'*) _as_t=${_as_raw#*'"Cereg":"'}; _AS_CEREG=${_as_t%%'","'*}; _AS_CEREG=${_AS_CEREG//\/} ;;
+    esac
+    case "$_as_raw" in
+        *'"Creg":"'*) _as_t=${_as_raw#*'"Creg":"'}; _AS_CREG=${_as_t%%'","'*}; _AS_CREG=${_AS_CREG//\/} ;;
+    esac
+    case "$_as_raw" in
+        *'"Cesq":"'*) _as_t=${_as_raw#*'"Cesq":"'}; _AS_CESQ=${_as_t%%'","'*}; _AS_CESQ=${_AS_CESQ//\/} ;;
+    esac
+    return 0
+}
+_as_snap_cellv() {
+    _AS_C5GREG=""; _AS_COPS=""
+    _as_raw=""
+    read -r _as_raw 2>/dev/null < /tmp/.at_snap_cell.json || :
+    [ -n "$_as_raw" ] || return 1
+    case "$_as_raw" in
+        *'"Cops":"'*)   _as_t=${_as_raw#*'"Cops":"'};   _AS_COPS=${_as_t%%'","'*}; _AS_COPS=${_AS_COPS//\/} ;;
+    esac
+    case "$_as_raw" in
+        *'"C5greg":"'*) _as_t=${_as_raw#*'"C5greg":"'}; _AS_C5GREG=${_as_t%%'","'*}; _AS_C5GREG=${_AS_C5GREG//\/} ;;
+    esac
+    return 0
+}
 
 # ---------------- 基础工具 ----------------
 
@@ -167,15 +233,33 @@ _snap_put() { printf '%s' "$2" > "$1"; date +%s > "$3"; }
 # 26 次、api/get/network 要调 10 次，光转义就占掉整个接口 15%~25% 的 fork 数。
 # 合进一个 awk 后降到 2 次（printf 子 shell + awk），实测 100 次调用 502 → 202 个
 # 进程，输出逐字节一致（含引号/反斜杠/多行/控制字符用例）。
+BS='\'
+NL='\n'
 _jesc() {
-    printf '%s' "$1" | awk 'BEGIN{ORS=""} {
-        if (NR > 1) printf "\\n"
-        gsub(/\r/, "")
-        gsub(/[\001-\011\013\014\016-\037]/, "")
-        gsub(/\\/, "\\\\")
-        gsub(/"/, "\\\"")
-        printf "%s", $0
-    }'
+    # ★★ 2026-12-23 v3：原来 printf|awk = 2 fork/次（api/get/sim 调 26 次、network 10 次）。
+    #   改纯 shell 参数展开（0 fork），输出与 awk 版逐字节一致（设备实测 13 用例）。
+    #   busybox ash 注意：${x//pat/rep} 的 rep 里反斜杠不折叠 → 借变量 BS、NL。
+    _j=$1
+    _j=${_j//$'\r'/}
+    case "$_j" in
+        *[[:cntrl:]]*) _j=$(printf '%s' "$_j" | tr -d '\001-\011\013\014\016-\037') ;;
+    esac
+    _j=${_j//$BS/$BS$BS}
+    _j=${_j//\"/\\\"}
+    _j=${_j//$'\n'/$NL}
+    printf '%s' "$_j"
+}
+# 零子壳版：结果放 _JE（调用点写 _jescv "$x"; ... "$_JE"）
+_jescv() {
+    _j=$1
+    _j=${_j//$'\r'/}
+    case "$_j" in
+        *[[:cntrl:]]*) _j=$(printf '%s' "$_j" | tr -d '\001-\011\013\014\016-\037') ;;
+    esac
+    _j=${_j//$BS/$BS$BS}
+    _j=${_j//\"/\\\"}
+    _j=${_j//$'\n'/$NL}
+    _JE=$_j
 }
 
 # 等后台子进程 $1 结束，最多约 4s。结束返回 0，超时返回 1。
@@ -210,19 +294,55 @@ _waitpid() {
     return 1
 }
 
-# 带超时的 AT 指令
-_atx() {
+# 带超时的 AT 指令（零子壳版：输出放 _ATXOUT）
+_atxv() {
     _o=/tmp/.devcg_at.$$
     "$ATCMD" "$1" >"$_o" 2>&1 &
     _p=$!
     _waitpid "$_p" || kill "$_p" 2>/dev/null
-    cat "$_o" 2>/dev/null
+    _ATXOUT=""
+    while IFS= read -r _axl || [ -n "$_axl" ]; do
+        _ATXOUT="${_ATXOUT}${_axl}"$'\n'
+    done < "$_o" 2>/dev/null
     rm -f "$_o"
 }
+_atx() { _atxv "$1"; printf '%s' "$_ATXOUT"; }
 
 # 取 AT 响应里某个 +XXX: 之后的第一行
 _atval() {
-    _atx "$1" | sed -n "s/.*$2: *//p" | sed -n '1p' | tr -d '\r'
+    # ★ 2026-12-23 v3：原 `_atx|sed|sed|tr` = 4 fork；改内建解析（1 fork，仅 _atx）。
+    _av_o=$(_atx "$1")
+    _av_r=""
+    while IFS= read -r _av_l; do
+        case "$_av_l" in
+            *"$2:"*)
+                _av_l=${_av_l#*"$2:"}
+                _av_l=${_av_l#"${_av_l%%[! ]*}"}
+                _av_r=${_av_l%$'\r'}
+                break
+                ;;
+        esac
+    done <<EOF
+$_av_o
+EOF
+    printf '%s' "$_av_r"
+}
+# 零子壳版：结果放 _ATV
+_atvalv() {
+    _atxv "$1"
+    _ATV=""
+    while IFS= read -r _av_l || [ -n "$_av_l" ]; do
+        case "$_av_l" in
+            *"$2:"*)
+                _av_l=${_av_l#*"$2:"}
+                _av_l=${_av_l#"${_av_l%%[! ]*}"}
+                _ATV=${_av_l%$'\r'}
+                break
+                ;;
+        esac
+    done <<EOF
+$_ATXOUT
+EOF
 }
 
 _out() {
@@ -255,14 +375,25 @@ _has_true() {
 #   独立于 api/get/sys（后者有 15s 快照缓存，做不了秒级曲线）。
 #   用独立状态文件 /tmp/.devcg_cpu_live，避免干扰 sys 接口的 EMA 采样节奏。
 api_get_cpu() {
-    _cs=$(awk '/^cpu /{t=0; for(i=2;i<=NF;i++) t+=$i; printf "%s %s", t, $5+$6; exit}' /proc/stat 2>/dev/null)
-    [ -n "$_cs" ] || { _ok '{"Cpu":0}'; return 0; }
-    _tt=${_cs%% *}; _ii=${_cs##* }
+    # ★ 2026-12-23 v3：原 awk×2（2 fork）+ /proc/stat 解析；改内建 read + 整数算术。
+    _tt=0; _ii=0; _seen=0
+    read -r _k _u _n _s _id _io _ir _si _st _g _gn 2>/dev/null < /proc/stat || :
+    if [ "$_k" = "cpu" ]; then
+        _tt=$(( ${_u:-0} + ${_n:-0} + ${_s:-0} + ${_id:-0} + ${_io:-0} + ${_ir:-0} + ${_si:-0} + ${_st:-0} + ${_g:-0} + ${_gn:-0} ))
+        _ii=$(( ${_id:-0} + ${_io:-0} ))
+        _seen=1
+    fi
+    [ "$_seen" = 1 ] || { _ok '{"Cpu":0}'; return 0; }
     _pt=0; _pi=0
     [ -f /tmp/.devcg_cpu_live ] && read -r _pt _pi < /tmp/.devcg_cpu_live
     _val=0
     if [ "$_tt" -gt "$_pt" ] 2>/dev/null; then
-        _val=$(awk -v d="$((_tt-_pt))" -v i="$((_ii-_pi))" 'BEGIN{p=(d-i)*100/d; if(p<0)p=0; if(p>100)p=100; printf "%.1f",p}')
+        # (d-i)*1000/d 取整 → 一位小数
+        _d=$(( _tt - _pt )); _di=$(( (_tt - _pt) - (_ii - _pi) ))
+        _val=$(( _di * 1000 / _d ))
+        [ "$_val" -lt 0 ] && _val=0
+        [ "$_val" -gt 1000 ] && _val=1000
+        _val="$(( _val / 10 )).$(( _val % 10 ))"
     fi
     printf '%s %s' "$_tt" "$_ii" > /tmp/.devcg_cpu_live
     _ok "{\"Cpu\":$_val}"
@@ -271,14 +402,22 @@ api_get_cpu() {
 api_sysinfo() {
     # CPU_TEMP：11 个 thermal zone 的毫摄氏度，顺序与 zone0..zone10 一致
     # THERMAL：同一批数据带 zone 名称，供「温度」页展示（CPU_TEMP 保持 8080 的数组契约）
+    # ★ 2026-12-23 v3：thermal/battery 循环原来每文件 2 个 $(cat|tr) 子壳
+    #   （11 zone × 2 + 28 属性 = 50 fork）；改内建 read + 参数展开（0 fork）。
+    #   battery 属性名大写用 tr 统一一次? 仅做 key 名，这里用内建 case 小写转大写表。
     _t=""
     _th=""
     for _i in 0 1 2 3 4 5 6 7 8 9 10; do
-        _v=$(cat /sys/class/thermal/thermal_zone$_i/temp 2>/dev/null | tr -dc '0-9-')
+        _v=""
+        read -r _v 2>/dev/null < "/sys/class/thermal/thermal_zone$_i/temp" || :
+        _v=${_v//[!0-9-]/}
         [ -n "$_v" ] || _v=0
-        _n=$(cat /sys/class/thermal/thermal_zone$_i/type 2>/dev/null | tr -d '\r\n')
+        _n=""
+        read -r _n 2>/dev/null < "/sys/class/thermal/thermal_zone$_i/type" || :
+        _n=${_n//$'\r'/}
+        _jescv "$_n"
         _t="$_t$_v,"
-        _th="$_th{\"Name\":\"$(_jesc "$_n")\",\"Temp\":$_v},"
+        _th="$_th{\"Name\":\"$_JE\",\"Temp\":$_v},"
     done
     _t=${_t%,}
     _th=${_th%,}
@@ -286,18 +425,53 @@ api_sysinfo() {
     _d="\"CPU_TEMP\":[$_t],\"THERMAL\":[$_th]"
     for _f in /sys/class/power_supply/battery/*; do
         [ -f "$_f" ] || continue
-        _k=$(basename "$_f" | tr 'a-z' 'A-Z')
-        case "$_k" in UEVENT|TYPE) continue ;; esac
-        _v=$(cat "$_f" 2>/dev/null | tr -d '\r\n')
+        _k=${_f##*/}
+        case "$_k" in uevent|type) continue ;; esac
+        _v=""
+        read -r _v 2>/dev/null < "$_f" || :
+        _v=${_v//$'\r'/}
         [ -n "$_v" ] || continue
+        case "$_k" in
+            capacity) _ku=CAPACITY ;;
+            capacity_level) _ku=CAPACITY_LEVEL ;;
+            charge_control_limit) _ku=CHARGE_CONTROL_LIMIT ;;
+            charge_counter) _ku=CHARGE_COUNTER ;;
+            charge_full) _ku=CHARGE_FULL ;;
+            charge_full_design) _ku=CHARGE_FULL_DESIGN ;;
+            constant_charge_current) _ku=CONSTANT_CHARGE_CURRENT ;;
+            current_avg) _ku=CURRENT_AVG ;;
+            current_max) _ku=CURRENT_MAX ;;
+            current_now) _ku=CURRENT_NOW ;;
+            cycle_count) _ku=CYCLE_COUNT ;;
+            health) _ku=HEALTH ;;
+            input_current_limit) _ku=INPUT_CURRENT_LIMIT ;;
+            online) _ku=ONLINE ;;
+            power) _ku=POWER ;;
+            present) _ku=PRESENT ;;
+            sprd_vote) _ku=SPRD_VOTE ;;
+            status) _ku=STATUS ;;
+            technology) _ku=TECHNOLOGY ;;
+            temp) _ku=TEMP ;;
+            time_to_full_now) _ku=TIME_TO_FULL_NOW ;;
+            voltage_avg) _ku=VOLTAGE_AVG ;;
+            voltage_max) _ku=VOLTAGE_MAX ;;
+            voltage_max_design) _ku=VOLTAGE_MAX_DESIGN ;;
+            voltage_now) _ku=VOLTAGE_NOW ;;
+            *) _ku=$(printf '%s' "$_k" | tr 'a-z' 'A-Z') ;;
+        esac
         case "$_v" in
-            *[!0-9-]*) _d="$_d,\"POWER_SUPPLY_$_k\":\"$(_jesc "$_v")\"" ;;
-            *)         _d="$_d,\"POWER_SUPPLY_$_k\":$_v" ;;
+            *[!0-9-]*) _jescv "$_v"; _d="$_d,\"POWER_SUPPLY_$_ku\":\"$_JE\"" ;;
+            *)         _d="$_d,\"POWER_SUPPLY_$_ku\":$_v" ;;
         esac
     done
 
-    _mt=$(awk '/^MemTotal:/{print $2*1024}' /proc/meminfo 2>/dev/null)
-    _mf=$(awk '/^MemAvailable:/{print $2*1024}' /proc/meminfo 2>/dev/null)
+    _mt=""; _mf=""
+    while read -r _mk _mv _mx 2>/dev/null || [ -n "$_mk" ]; do
+        case "$_mk" in
+            MemTotal:)     _mt=$(( ${_mv:-0} * 1024 )) ;;
+            MemAvailable:) _mf=$(( ${_mv:-0} * 1024 )) ;;
+        esac
+    done < /proc/meminfo
     [ -n "$_mt" ] && _d="$_d,\"totalram\":$_mt"
     [ -n "$_mf" ] && _d="$_d,\"freeram\":$_mf"
 
@@ -307,56 +481,60 @@ api_sysinfo() {
 # ---------------- 网络 / 基站 ----------------
 
 # 注册状态码 -> 文字
-_reg_text() {
+_reg_textv() {
     case "$1" in
-        0) echo "未注册，未搜索" ;;
-        1) echo "已注册（本地网）" ;;
-        2) echo "已搜索，未注册" ;;
-        3) echo "注册被拒" ;;
-        4) echo "未知" ;;
-        5) echo "已注册（漫游）" ;;
-        6) echo "已注册（仅短信）" ;;
-        8) echo "已注册（厂商扩展码）" ;;
-        "") echo "--" ;;
-        *) echo "状态$1" ;;
+        0) _RT="未注册，未搜索" ;;
+        1) _RT="已注册（本地网）" ;;
+        2) _RT="已搜索，未注册" ;;
+        3) _RT="注册被拒" ;;
+        4) _RT="未知" ;;
+        5) _RT="已注册（漫游）" ;;
+        6) _RT="已注册（仅短信）" ;;
+        8) _RT="已注册（厂商扩展码）" ;;
+        "") _RT="--" ;;
+        *) _RT="状态$1" ;;
     esac
 }
+_reg_text() { _reg_textv "$1"; printf '%s' "$_RT"; }
 
 # MCCMNC -> 运营商名
 # ★ 2026-12-15：补 46013（新机移动物联网卡实测PLMN，旧表没有→回退SPN显示"CMCC"）
-_op_name() {
+_op_namev() {
     case "$1" in
-        46000|46002|46004|46007|46008|46013|46014) echo "中国移动" ;;
-        46001|46006|46009) echo "中国联通" ;;
-        46003|46005|46011) echo "中国电信" ;;
-        46015) echo "中国广电" ;;
-        "") echo "--" ;;
-        *) echo "$1" ;;
+        46000|46002|46004|46007|46008|46013|46014) _ON="中国移动" ;;
+        46001|46006|46009) _ON="中国联通" ;;
+        46003|46005|46011) _ON="中国电信" ;;
+        46015) _ON="中国广电" ;;
+        "") _ON="--" ;;
+        *) _ON="$1" ;;
     esac
 }
+_op_name() { _op_namev "$1"; printf '%s' "$_ON"; }
 # SPN英文名 -> 中文（PLMN未收录时的兜底，双保险）
-_op_spn_cn() {
+_op_spn_cnv() {
     case "$1" in
-        CMCC|"CHINA MOBILE"|"China Mobile"|"中国移动") echo "中国移动" ;;
-        "CHINA UNICOM"|"China Unicom"|"中国联通") echo "中国联通" ;;
-        "CHINA TELECOM"|"China Telecom"|"中国电信") echo "中国电信" ;;
-        *) echo "$1" ;;
+        CMCC|"CHINA MOBILE"|"China Mobile"|"中国移动") _OSPN="中国移动" ;;
+        "CHINA UNICOM"|"China Unicom"|"中国联通") _OSPN="中国联通" ;;
+        "CHINA TELECOM"|"China Telecom"|"中国电信") _OSPN="中国电信" ;;
+        *) _OSPN="$1" ;;
     esac
 }
+_op_spn_cn() { _op_spn_cnv "$1"; printf '%s' "$_OSPN"; }
 
 # AcT -> 制式文案（3GPP TS 27.007 §7.3 <act>）
-_act_text() {
+_act_textv() {
     case "$1" in
-        0) echo "GSM" ;;
-        2) echo "UTRAN" ;;
-        3) echo "EDGE" ;;
-        7|9|10) echo "LTE" ;;
-        11|12) echo "NR" ;;
-        13) echo "LTE+NR" ;;
-        "") echo "--" ;;
-        *) echo "ACT$1" ;;
+        0) _ACTT="GSM" ;;
+        2) _ACTT="UTRAN" ;;
+        3) _ACTT="EDGE" ;;
+        7|9|10) _ACTT="LTE" ;;
+        11|12) _ACTT="NR" ;;
+        13) _ACTT="LTE+NR" ;;
+        "") _ACTT="--" ;;
+        *) _ACTT="ACT$1" ;;
     esac
 }
+_act_text() { _act_textv "$1"; printf '%s' "$_ACTT"; }
 
 # act + NR 在线佐证 -> 面板制式 key（前端 TECH 表认 lte / nr5g / lte_nr / umts / gsm）
 #   $1 = act（+CEREG? 上报，取不到时用 +COPS? 的 act）
@@ -379,33 +557,35 @@ _act_text() {
 # 2) act=13 只说明档位/能力选了 NSA，不等于 NR 真的在线：本机档位 131 在没有 NR
 #    覆盖时 +CEREG 也报 13，而 C5GREG 未注册、CSCON access=7、小区扫描全 0，
 #    实际跑的是 4G LTE，此时面板必须显示 4G。
-_tech_key() {
+_tech_keyv() {
     case "$1" in
         13)
-            case "$2" in 1|5) echo "lte_nr"; return ;; esac
-            case "$3" in 8) echo "lte_nr"; return ;; esac
-            [ "$4" = 1 ] && { echo "lte_nr"; return; }
-            echo "lte"
+            case "$2" in 1|5) _TK="lte_nr"; return ;; esac
+            case "$3" in 8) _TK="lte_nr"; return ;; esac
+            [ "$4" = 1 ] && { _TK="lte_nr"; return; }
+            _TK="lte"
             ;;
-        11|12) echo "nr5g" ;;
-        10|7|9) echo "lte" ;;
-        0|3) echo "gsm" ;;
-        2|4|5|6) echo "umts" ;;
-        *) echo "unknown" ;;
+        11|12) _TK="nr5g" ;;
+        10|7|9) _TK="lte" ;;
+        0|3) _TK="gsm" ;;
+        2|4|5|6) _TK="umts" ;;
+        *) _TK="unknown" ;;
     esac
 }
+_tech_key() { _tech_keyv "$1" "$2" "$3" "$4"; printf '%s' "$_TK"; }
 
 # 制式 key -> 面板文案
-_tech_label() {
+_tech_labelv() {
     case "$1" in
-        lte) echo "LTE" ;;
-        nr5g) echo "5G NR" ;;
-        lte_nr) echo "4G+5G" ;;
-        umts) echo "3G" ;;
-        gsm) echo "2G" ;;
-        *) echo "--" ;;
+        lte) _TL="LTE" ;;
+        nr5g) _TL="5G NR" ;;
+        lte_nr) _TL="4G+5G" ;;
+        umts) _TL="3G" ;;
+        gsm) _TL="2G" ;;
+        *) _TL="--" ;;
     esac
 }
+_tech_label() { _tech_labelv "$1"; printf '%s' "$_TL"; }
 
 # 签约信息：AT+CGEQOSRDP（3GPP 27.007 §10.1.23）
 # 厂商 8080 后端用的就是这个命令（二进制里可见 CGEQOSRDP / Qci 字样）。
@@ -419,47 +599,55 @@ _tech_label() {
 # 改为读 7/8：AMBR 是签约量（全网聚合上限），才是面板上「签约速率」该展示的值。
 # 单位 kbps，面板按 /1000 显示成 Mbps。
 _QOS_CACHE=/mnt/data/netenhance/qos.cache
-_cgeqosrdp() {
-    # $1=内部槽号（默认当前活动槽）：签约信息只对活动数据卡有意义
-    _slot=${1:-$(_active_slot)}
-    # ★★ 2026-12-21 修「无信号仍显示 QCI/签约速率」：
-    #   设备没注册(stat=2/0)时，AT+CGEQOSRDP 读不到且会回显缓存旧值，
-    #   或 modem 残留上次读数 → 面板显示陈旧 QCI/签约速率，误导以为还连着网。
-    #   ★ 开头就判注册态：只有已注册(stat=1/5)才继续读 QoS；否则返回空显示 '--'。
-    _qs=$(printf '%s' "$(_atval_slot "$_slot" 'AT+CEREG?' '+CEREG')" | cut -d, -f2 | tr -dc '0-9')
-    case "$_qs" in 1|5) ;; *) echo '{}'; return 0 ;; esac
-    _l=$(printf '%s' "$(_at_slot "$_slot" 'AT+CGEQOSRDP')" | grep -m1 '+CGEQOSRDP:' | sed 's/.*+CGEQOSRDP:[[:space:]]*//' | tr -d '\r" ')
+_cgeqosrdpv() {
+    # ★ 2026-12-23 v3b：结果放 _CQ（JSON），包装 _cgeqosrdp 保留给旧调用点。
+    if [ -n "${1:-}" ]; then _slot=$1; else _active_slotv; _slot=$_ACT_SLOT; fi
+    _atval_slotv "$_slot" 'AT+CEREG?' '+CEREG'
+    _reg=$_ASV
+    _oifs=$IFS; IFS=,
+    set -- $_reg
+    IFS=$_oifs
+    _qs=${2:-}
+    case "$_qs" in 1|5) ;; *) _CQ='{}'; return 0 ;; esac
     _q=''; _dl=''; _ul=''
-    if [ -n "$_l" ]; then
-        # 字段数校验：标准返回8字段(cid,QCI,GBR×2,MBR×2,AMBR×2)。
-        # 5G SA 下部分固件返回字段数不同/QCI位无效，读到的值不可信。
-        _nf=$(printf '%s' "$_l" | awk -F, '{print NF}')
-        case "$_nf" in ''|*[!0-9]*) _nf=0 ;; esac
-        if [ "$_nf" -ge 8 ]; then
-            _q=$(printf '%s' "$_l" | cut -d, -f2 | tr -dc '0-9')
-            _dl=$(printf '%s' "$_l" | cut -d, -f7 | tr -dc '0-9')
-            _ul=$(printf '%s' "$_l" | cut -d, -f8 | tr -dc '0-9')
+    _qo=/tmp/.devcg_qos.$$
+    _at_slot "$_slot" 'AT+CGEQOSRDP' > "$_qo" 2>/dev/null
+    _line=""
+    while IFS= read -r _l || [ -n "$_l" ]; do
+        case "$_l" in
+            *'+CGEQOSRDP:'*) _line=${_l#*'+CGEQOSRDP:'}; _line=${_line//$'\r'/}; _line=${_line//\"/}; _line=${_line// /}; break ;;
+        esac
+    done < "$_qo" 2>/dev/null
+    rm -f "$_qo"
+    if [ -n "$_line" ]; then
+        _oifs=$IFS; IFS=,
+        set -- $_line
+        IFS=$_oifs
+        if [ "$#" -ge 8 ]; then
+            _q=${2:-}; _dl=${7:-}; _ul=${8:-}
+            _q=${_q//[!0-9]/}; _dl=${_dl//[!0-9]/}; _ul=${_ul//[!0-9]/}
         fi
     fi
     if [ -n "$_q" ]; then
-        # 读成功：写缓存（签约参数稳定，切5G后 AT 无返回时回显）
         printf '%s,%s,%s\n' "$_q" "${_dl:-0}" "${_ul:-0}" > "$_QOS_CACHE" 2>/dev/null
     else
-        # ★ 2026-12-16：5G SA 下 AT+CGEQOSRDP 常无 EPS QoS 返回（网络侧行为），
-        #   回显上次 LTE 时读到的签约参数——QCI/AMBR 是签约量，本就稳定不变。
-        _cached=$(cat "$_QOS_CACHE" 2>/dev/null | head -n1 | tr -d '\r')
+        _cached=""
+        read -r _cached 2>/dev/null < "$_QOS_CACHE" || :
+        _cached=${_cached%$'\r'}
         case "$_cached" in
             *,*,*)
-                _q=$(printf '%s' "$_cached" | cut -d, -f1)
-                _dl=$(printf '%s' "$_cached" | cut -d, -f2)
-                _ul=$(printf '%s' "$_cached" | cut -d, -f3)
+                _oifs=$IFS; IFS=,
+                set -- $_cached
+                IFS=$_oifs
+                _q=${1:-}; _dl=${2:-}; _ul=${3:-}
                 ;;
-            *) echo '{}'; return 0 ;;
+            *) _CQ='{}'; return 0 ;;
         esac
     fi
-    [ -n "$_q" ] || { echo '{}'; return 0; }
-    echo "{\"Qci\":${_q},\"DL\":${_dl:-0},\"UL\":${_ul:-0}}"
+    [ -n "$_q" ] || { _CQ='{}'; return 0; }
+    _CQ="{\"Qci\":${_q},\"DL\":${_dl:-0},\"UL\":${_ul:-0}}"
 }
+_cgeqosrdp() { _cgeqosrdpv "$1"; printf '%s' "$_CQ"; }
 
 # CESQ 扩展信号（3GPP 27.007 §8.69）：fyapp 取 RSRP 用的就是 at+cesq。
 # 回显 9 字段（后 3 个是 Unisoc 的 NR 扩展）：
@@ -474,24 +662,34 @@ _cesq_vals() {
     # $1=内部槽号（默认当前活动槽）：CESQ 是每槽独立测量，必须发往活动槽
     _slot=${1:-$(_active_slot)}
     _l=$(_atval_slot "$_slot" 'at+cesq' '+CESQ')
-    _n=$(printf '%s' "$_l" | awk -F, '{print NF}')
-    _q=$(printf '%s' "$_l" | cut -d, -f5)
-    _r=$(printf '%s' "$_l" | cut -d, -f6)
-    _nq=''; _nr=''; _ns=''
-    if [ "$_n" -ge 9 ] 2>/dev/null; then
-        _nr=$(printf '%s' "$_l" | cut -d, -f7)
-        _nq=$(printf '%s' "$_l" | cut -d, -f8)
-        _ns=$(printf '%s' "$_l" | cut -d, -f9)
+    # ★ 2026-12-23 v3：原 awk×5 + cut×9（14 fork/次，api_network 每次必调）；
+    #   改纯 shell 逗号切字段 + 内建 printf %.2f（bb ash printf 支持浮点，实测）。
+    _oifs=$IFS; IFS=,
+    set -- $_l
+    IFS=$_oifs
+    _n=$#
+    _q=${5:-}; _r=${6:-}
+    _nr=''; _nq=''; _ns=''
+    if [ "$_n" -ge 9 ]; then
+        _nr=${7:-}; _nq=${8:-}; _ns=${9:-}
     fi
-    _cesq_q=$(awk -v v="$_q"  'BEGIN{ if(v==""||v==255) print "null"; else printf "%.2f", -19.5+v/2 }')
-    _cesq_r=$(awk -v v="$_r"  'BEGIN{ if(v==""||v==255) print "null"; else printf "%.2f", -140+v }')
-    _cesq_nr=$(awk -v v="$_nr" 'BEGIN{ if(v==""||v==255) print "null"; else printf "%.2f", -156+v }')
-    _cesq_nq=$(awk -v v="$_nq" 'BEGIN{ if(v==""||v==255) print "null"; else printf "%.2f", -43+v/2 }')
-    _cesq_ns=$(awk -v v="$_ns" 'BEGIN{ if(v==""||v==255) print "null"; else printf "%.2f", -23+v/2 }')
+    # 定点整数运算（值×2 存 _h，还原成两位小数），不 fork
+    case "$_q"  in ''|255|*[!0-9]*) _cesq_q=null  ;; *) _fmt2 $(( -39 + _q )); _cesq_q=$_F2 ;; esac
+    case "$_r"  in ''|255|*[!0-9]*) _cesq_r=null  ;; *) _fmt2 $(( (-140 + _r) * 2 )); _cesq_r=$_F2 ;; esac
+    case "$_nr" in ''|255|*[!0-9]*) _cesq_nr=null ;; *) _fmt2 $(( (-156 + _nr) * 2 )); _cesq_nr=$_F2 ;; esac
+    case "$_nq" in ''|255|*[!0-9]*) _cesq_nq=null ;; *) _fmt2 $(( -86 + _nq )); _cesq_nq=$_F2 ;; esac
+    case "$_ns" in ''|255|*[!0-9]*) _cesq_ns=null ;; *) _fmt2 $(( -46 + _ns )); _cesq_ns=$_F2 ;; esac
+}
+
+# 定点数值→两位小数文本（$1 = 值×2 的整数），结果放 _F2（不 fork）
+_fmt2() {
+    _h=$1
+    if [ "$_h" -lt 0 ]; then _sgn=-; _h=$(( -_h )); else _sgn=; fi
+    _F2="${_sgn}$(( _h / 2 )).$(( (_h % 2) * 5 ))0"
 }
 
 api_network() {
-    _now=$(date +%s)
+    _epoch_nowv; _now=$_EPOCH
     _b=$(_snap_get "$NET_CACHE" "$NET_STAMP" "$NET_TTL" "$_now") && { _out "$_b"; return 0; }
 
     # 本接口所有 AT 读取都必须跟随「当前活动数据卡」对应的 ril。
@@ -501,29 +699,36 @@ api_network() {
     # 实测两槽测量互相独立：同一时刻 /ril_0 CSQ=29、/ril_1 CSQ=37；
     # AT+SPQ4GNCELLEX 在 /ril_0 直接 error、在 /ril_1 才返回邻区表。
     # 所以先取活动槽，再一律用 _atval_slot / _at_slot 发往该槽的 ril。
-    _slot_now=$(_active_slot)
+    _active_slotv; _slot_now=$_ACT_SLOT
 
     # 优先 LTE/NR 的 CEREG，其次 GSM/UMTS 的 CGREG
-    _cereg=$(_atval_slot "$_slot_now" 'AT+CEREG?' '+CEREG')
-    _cgreg=$(_atval_slot "$_slot_now" 'AT+CGREG?' '+CGREG')
+    _atval_slotv "$_slot_now" 'AT+CEREG?' '+CEREG'; _cereg=$_ASV
+    _atval_slotv "$_slot_now" 'AT+CGREG?' '+CGREG'; _cgreg=$_ASV
     _line=$_cereg
     [ -n "$_line" ] || _line=$_cgreg
-    [ -n "$_line" ] || _line=$(_atval_slot "$_slot_now" 'AT+CREG?' '+CREG')
+    if [ -z "$_line" ]; then _atval_slotv "$_slot_now" 'AT+CREG?' '+CREG'; _line=$_ASV; fi
 
-    _stat=$(printf '%s' "$_line" | cut -d, -f2 | tr -dc '0-9')
-    _lac=$(printf '%s' "$_line" | cut -d, -f3 | tr -d '" ')
-    _ci=$(printf '%s' "$_line" | cut -d, -f4 | tr -d '" ')
-    _act=$(printf '%s' "$_line" | cut -d, -f5 | tr -dc '0-9')
+    # ★ 2026-12-23 v3b: 4×(printf|cut|tr) -> IFS=, 切字段 + 参数展开（0 fork）
+    _oifs=$IFS; IFS=,
+    set -- $_line
+    IFS=$_oifs
+    _stat=${2:-}; _stat=${_stat//[!0-9]/}
+    _lac=${3:-}; _lac=${_lac//\"/}; _lac=${_lac// /}
+    _ci=${4:-}; _ci=${_ci//\"/}; _ci=${_ci// /}
+    _act=${5:-}; _act=${_act//[!0-9]/}
 
     # 运营商：本机固件的 AT+COPS? 不可用——实测恒返回 +COPS: 0,0,"s",11，
     # 第 3 字段（网络名/PLMN）是垃圾值 "s"，直接采信面板就显示「s」。
     # 改走 ofono 的 NetworkRegistration：MCC/MNC 是驻留网的 PLMN（本机 460/00），
     # 一次 GetProperties 同时拿到 PLMN、网络名（CMCC）和注册状态，省掉 AT 往返。
     # 只有 ofono 未就绪（取不到 MCC）时才退回 AT+COPS?。
-    _regdump=$(_dbus "$(_ril_of "$_slot_now")" org.ofono.NetworkRegistration.GetProperties)
-    _op=$(_prop_of "$_regdump" MobileCountryCode)$(_prop_of "$_regdump" MobileNetworkCode)
-    _opofono=$(_prop_of "$_regdump" Name)
-    case "$(_prop_of "$_regdump" Status)" in
+    _ril_ofv "$_slot_now"
+    _dbusv "$_RIL" org.ofono.NetworkRegistration.GetProperties; _regdump=$_DBOUT
+    _prop_ofv "$_regdump" MobileCountryCode; _op=$_POV
+    _prop_ofv "$_regdump" MobileNetworkCode; _op=$_op$_POV
+    _prop_ofv "$_regdump" Name; _opofono=$_POV
+    _prop_ofv "$_regdump" Status
+    case "$_POV" in
         registered) _opstat=1 ;;
         roaming)    _opstat=5 ;;
         searching)  _opstat=2 ;;
@@ -539,18 +744,22 @@ api_network() {
         *)   _op='' ;;
     esac
     if [ -z "$_op" ]; then
-        _simdump=$(_dbus "$(_ril_of "$_slot_now")" org.ofono.SimManager.GetProperties)
-        _op=$(_prop_of "$_simdump" MobileCountryCode)$(_prop_of "$_simdump" MobileNetworkCode)
-        _opofono=$(_prop_of "$_simdump" ServiceProviderName)
+        _dbusv "$_RIL" org.ofono.SimManager.GetProperties; _simdump=$_DBOUT
+        _prop_ofv "$_simdump" MobileCountryCode; _op=$_POV
+        _prop_ofv "$_simdump" MobileNetworkCode; _op=$_op$_POV
+        _prop_ofv "$_simdump" ServiceProviderName; _opofono=$_POV
     fi
     if [ -z "$_op" ]; then
-        _cops=$(_atval_slot "$_slot_now" 'AT+COPS?' '+COPS')
-        _op=$(printf '%s' "$_cops" | cut -d, -f3 | tr -d '"')
-        _opstat=$(printf '%s' "$_cops" | cut -d, -f1 | tr -dc '0-9')
+        _atval_slotv "$_slot_now" 'AT+COPS?' '+COPS'; _cops=$_ASV
+        _oifs=$IFS; IFS=,
+        set -- $_cops
+        IFS=$_oifs
+        _op=${3:-}; _op=${_op//\"/}
+        _opstat=${1:-}; _opstat=${_opstat//[!0-9]/}
     fi
     # PLMN 优先映射成中文名（46000 → 中国移动）；未收录的 PLMN 用 ofono 报的网络名兜底
-    _opname=$(_op_name "$_op")
-    [ "$_opname" = "$_op" ] && [ -n "$_opofono" ] && _opname=$(_op_spn_cn "$_opofono")
+    _op_namev "$_op"; _opname=$_ON
+    if [ "$_opname" = "$_op" ] && [ -n "$_opofono" ]; then _op_spn_cnv "$_opofono"; _opname=$_OSPN; fi
 
     # ★ 2026-12-14 修「顶部与网络卡信号偶尔不同步」：
     #   本机 AT+CSQ 会返回非法值（实测 50~60，合法 0~31），旧代码只排 99，
@@ -558,38 +767,55 @@ api_network() {
     #   真值用 CESQ 的 LTE Rsrp（与 state.sh、Signal.Rsrp 同源同算法）。
     #   CSQ 严格限 0~31，仅作 CESQ 不可测时兜底。
     _cesq_vals "$_slot_now"     # 先算 CESQ，下面 _dbm/_pct 用其 _cesq_r
-    _csq=$(printf '%s' "$(_atval_slot "$_slot_now" 'AT+CSQ' '+CSQ')" | cut -d, -f1 | tr -dc '0-9')
+    _atval_slotv "$_slot_now" 'AT+CSQ' '+CSQ'
+    _oifs=$IFS; IFS=,
+    set -- $_ASV
+    IFS=$_oifs
+    _csq=${1:-}; _csq=${_csq//[!0-9]/}
     case "$_csq" in ''|99|[3-9][2-9]|[1-9][0-9][0-9]*) _csq="" ;; esac
+    # 2026-12-23 v3: 4 awk 子壳 -> 整数算术（dbm 向下取整，与 awk printf %d 一致）
     _dbm=null
     _pct=null
     if [ -n "$_cesq_r" ] && [ "$_cesq_r" != "null" ]; then
-        _dbm=$(awk -v d="$_cesq_r" 'BEGIN{printf "%d", d}')
-        _pct=$(awk -v d="$_cesq_r" 'BEGIN{p=(d+120)*100/40; if(p<0)p=0; if(p>100)p=100; printf "%d",p}')
+        _dbmi=${_cesq_r%%.*}
+        # C printf %d / awk printf %d 对负小数向零截断：-99.00 -> -99；-99.50 -> -99
+        _dbm=$_dbmi
+        _pct=$(( (_dbm + 120) * 100 / 40 ))
+        [ "$_pct" -lt 0 ] && _pct=0
+        [ "$_pct" -gt 100 ] && _pct=100
     elif [ -n "$_csq" ]; then
-        _dbm=$(awk -v r="$_csq" 'BEGIN{printf "%d", -113 + r * 2}')
-        _pct=$(awk -v r="$_csq" 'BEGIN{ p = r * 100 / 31; if (p > 100) p = 100; printf "%d", p }')
+        _dbm=$(( -113 + _csq * 2 ))
+        _pct=$(( _csq * 100 / 31 ))
+        [ "$_pct" -gt 100 ] && _pct=100
     fi
 
     # 服务小区（BAND / ARFCN / PCI / RSRP / RSRQ / SINR）：取自 _cells_json 的第一项，
     # 与「网络锁定」页邻区表里标 * 的那一行是同一份数据。_cells_json 里 NR 排在 4G 前面，
     # 所以有 NR 时第一项是 5G 小区，纯 LTE 时才是 4G 小区。
-    _cells=$(_cells_json "$_slot_now" 1)
-    _sc=$(printf '%s' "$_cells" | sed -n 's/^\[\({[^}]*}\).*/\1/p')
+    _cells_jsonv "$_slot_now" 1; _cells=$_CJ
+    _sc=""
+    case "$_cells" in
+        '[{'*) _sc=${_cells#'['}; _sc=${_sc%%'}'*}; _sc="$_sc}" ;;
+    esac
     [ -n "$_sc" ] || _sc=null
 
     # 制式判定：按 +CEREG? 的 act 映射，act=13 再补一条「NR 真的在线」佐证。
     # 完整理由见 _tech_key 上方的注释。
-    _nrstat=$(printf '%s' "$(_atval_slot "$_slot_now" 'AT+C5GREG?' '+C5GREG')" | cut -d, -f2 | tr -dc '0-9')
+    _atval_slotv "$_slot_now" 'AT+C5GREG?' '+C5GREG'
+    _oifs=$IFS; IFS=,
+    set -- $_ASV
+    IFS=$_oifs
+    _nrstat=${2:-}; _nrstat=${_nrstat//[!0-9]/}
     _has5g=0
     case "$_sc" in *'"Network":"5G"'*) _has5g=1 ;; esac
     _csacc=""
     if [ "$_act" = 13 ] && [ "$_has5g" = 0 ]; then
         case "$_nrstat" in
             1|5) ;;
-            *) _csacc=$(_cscon_access "$_slot_now") ;;
+            *) _cscon_accessv "$_slot_now"; _csacc=$_CA ;;
         esac
     fi
-    _tech=$(_tech_key "$_act" "$_nrstat" "$_csacc" "$_has5g")
+    _tech_keyv "$_act" "$_nrstat" "$_csacc" "$_has5g"; _tech=$_TK
     # act 取不到（无卡 / 未注册）时退回 NR 证据：C5GREG 已注册或服务小区是 5G
     if [ "$_tech" = "unknown" ]; then
         case "$_nrstat" in
@@ -604,8 +830,8 @@ api_network() {
     #   ① 两槽 SimManager Present 皆 false（无卡，最硬的判据）；
     #   ② stat 非 1/5 且非空（有卡但未注册 / 搜网中）。
     # stat 读空（AT 偶发失败）且确有卡时不动，维持原值防面板闪断。
-    _p0=$(_dbus_prop /ril_0 org.ofono.SimManager Present)
-    _p1=$(_dbus_prop /ril_1 org.ofono.SimManager Present)
+    _dbus_propv /ril_0 org.ofono.SimManager Present; _p0=$_DPV
+    _dbus_propv /ril_1 org.ofono.SimManager Present; _p1=$_DPV
     _no_sim=0
     { [ "$_p0" = "true" ] || [ "$_p1" = "true" ]; } || _no_sim=1
     _no_net=$_no_sim
@@ -635,17 +861,37 @@ api_network() {
     _anchor=null
     case "$_tech" in
         lte|lte_nr)
-            _a=$(printf '%s' "$_cells" | grep -o '{"Network":"4G"[^}]*}' | sed -n '1p')
-            if [ -n "$_a" ]; then
-                # 邻区表用 Band 拼 'B'+n，这里给 Anchor 直接补上 B 前缀
-                _anchor=$(printf '%s' "$_a" | sed 's/"Band":"\([0-9][0-9]*\)"/"Band":"B\1"/')
-            fi
+            # ★ 2026-12-23 v3b: grep|sed + printf|sed（4 fork）-> 纯 shell 截取首个 4G 项 + 补 B 前缀
+            case "$_cells" in
+                *'{"Network":"4G"'*)
+                    _a=${_cells#*'{"Network":"4G"'}
+                    _a='{"Network":"4G"'"${_a%%'}'*}"}
+                    case "$_a" in
+                        *'"Band":"'*)
+                            _ap=${_a%%'"Band":"'*}
+                            _aq=${_a#*'"Band":"'}
+                            _av=${_aq%%'"'*}
+                            _ar=${_aq#*'"'}
+                            case "$_av" in
+                                ''|*[!0-9]*) ;;
+                                *) _a="${_ap}\"Band\":\"B${_av}\"${_ar}" ;;
+                            esac
+                            ;;
+                    esac
+                    _anchor=$_a
+                    ;;
+            esac
             ;;
     esac
 
-    _data=$(printf '{"Network":[],"Technology":"%s","Cgeqosrdp":%s,"ServingCell":%s,"Anchor":%s,' \
-        "$_tech" "$(_cgeqosrdp "$_slot_now")" "$_sc" "$_anchor")
-    _data="$_data\"Reg\":{\"Status\":${_stat:-0},\"StatusText\":\"$(_jesc "$(_reg_text "${_stat:-0}")")\",\"Lac\":\"$(_jesc "$_lac")\",\"Ci\":\"$(_jesc "$_ci")\",\"Act\":\"${_act:-}\",\"ActText\":\"$(_act_text "$_act")\"},"
+    _cgeqosrdpv "$_slot_now"; _cq=$_CQ
+    # ★ 2026-12-23 v3b: printf 子壳 -> 字符串拼接（0 fork）
+    _data='{"Network":[],"Technology":"'"$_tech"'","Cgeqosrdp":'"$_cq"',"ServingCell":'"$_sc"',"Anchor":'"$_anchor"','
+    _reg_textv "${_stat:-0}"; _jescv "$_RT"; _j_rt=$_JE
+    _jescv "$_lac"; _j_lac=$_JE
+    _jescv "$_ci"; _j_ci=$_JE
+    _act_textv "$_act"; _jescv "$_ACTT"; _actt=$_JE
+    _data="$_data\"Reg\":{\"Status\":${_stat:-0},\"StatusText\":\"$_j_rt\",\"Lac\":\"$_j_lac\",\"Ci\":\"$_j_ci\",\"Act\":\"${_act:-}\",\"ActText\":\"$_actt\"},"
     # 未连接（无卡/未注册）时 CESQ/CSQ 同样是残值（实测无卡 NrRsrp=-91、Sinr=12.5），
     # 信号字段整体置 null，面板显示 --。
     if [ "$_no_net" = 1 ]; then
@@ -653,7 +899,9 @@ api_network() {
         _cesq_r=null; _cesq_q=null; _cesq_nr=null; _cesq_nq=null; _cesq_ns=null
     fi
     _data="$_data\"Signal\":{\"Csq\":${_csq:-0},\"Dbm\":$_dbm,\"Percent\":$_pct,\"Rsrp\":$_cesq_r,\"Rsrq\":$_cesq_q,\"NrRsrp\":$_cesq_nr,\"NrRsrq\":$_cesq_nq,\"NrSinr\":$_cesq_ns},"
-    _data="$_data\"Operator\":{\"Name\":\"$(_jesc "$_opname")\",\"Plmn\":\"$(_jesc "$_op")\",\"Status\":${_opstat:-0}}}"
+    _jescv "$_opname"; _j_opn=$_JE
+    _jescv "$_op"; _j_pl=$_JE
+    _data="$_data\"Operator\":{\"Name\":\"$_j_opn\",\"Plmn\":\"$_j_pl\",\"Status\":${_opstat:-0}}}"
 
     # ★★ 2026-12-18 用户明确要求：「网络信息的数据都不要显示旧数据」。
     #   原来这里采到空（ServingCell=null，即本次 AT 失败/切档中）会**直接返回
@@ -770,7 +1018,7 @@ api_update_apply() {
         #   否则用户永远卡在假running、无法自救（之前只看 run+done 就误锁死）。
         _stamp=$(cat /mnt/userdata/ota.start 2>/dev/null)
         case "$_stamp" in ''|*[!0-9]*) _stamp=0 ;; esac
-        _age=$(( $(date +%s) - _stamp ))
+        _epoch_nowv; _age=$(( _EPOCH - _stamp ))
         if [ "$_stamp" -gt 0 ] && [ "$_age" -lt 180 ]; then
             _ok '{"ok":false,"msg":"升级已在进行中，请勿重复点击"}'; return 0
         fi
@@ -808,7 +1056,7 @@ api_update_status() {
         # ★ 2026-12-14 修：设备重启后 ota.run 会残留（apply 写了 run 但被重启打断），
         #   旧逻辑只看 run 存在就判 running → 永远转圈。
         #   加超时：ota.log 最后更新超过 180s 视为残留，清理并判 failed。
-        _now=$(date +%s)
+        _epoch_nowv; _now=$_EPOCH
         # busybox stat 无 -c %Y，改读 apply 启动时写的纯数字时间戳文件。
         # ★ ota.start 不存在 = 旧版遗留的残留 run（旧apply没写时间戳）→ 直接判残留。
         _lm=$(cat /mnt/userdata/ota.start 2>/dev/null)
@@ -1223,8 +1471,21 @@ done
 
 # 取配置里 "<tag>|<类型>|<值>" 的值
 _cfg_val() {
+    # ★ 2026-12-23 v3：原 sed|sed（2 fork）；改内建按 "|" 取第 3 段（同 tag 取最后一行）。
     [ -n "$FY_CFG" ] || return 0
-    sed -n "s/^$1|\([^|]*\)|\(.*\)$/\2/p" "$FY_CFG" | sed -n '1p'
+    _cv_r=""
+    while IFS= read -r _cv_l || [ -n "$_cv_l" ]; do
+        _cv_l=${_cv_l%$'\r'}
+        case "$_cv_l" in
+            "$1|"*)
+                _cv_t=${_cv_l#"$1|"}
+                case "$_cv_t" in
+                    *'|'*) _cv_r=${_cv_t#*'|'} ;;
+                esac
+                ;;
+        esac
+    done < "$FY_CFG" 2>/dev/null
+    printf '%s' "$_cv_r"
 }
 
 # 从 modem 实时读某个卡槽的 IMEI（$1 = ofono 的 modem 路径）
@@ -1232,27 +1493,49 @@ _cfg_val() {
 # dbus-send 无有效输出 → 兜底走 /sbin/atcmd（直连 /dev/stty_lte1，绕过 ofono/rild）。
 # AT+CGSN 是 modem 级单值：本机双槽同 IMEI 869500071553167（固件行为，非 bug）。
 # atcmd 兜底也拿不到时返回空，由调用方退 Serial / cfg 记录值。
-_live_imei() {
+_live_imeiv() {
     _o=/tmp/.devcg_db.$$
     dbus-send --system --print-reply --dest=org.ofono "$1" \
         org.ofono.Modem.SendAtcmd string:"AT+SPIMEI?" >"$_o" 2>/dev/null &
     _p=$!
-    _waitpid "$_p" || kill "$_p" 2>/dev/null
-    _v=$(tr -d ' \r' < "$_o" | sed -n 's/^\([0-9]\{15\}\)$/\1/p' | sed -n '1p')
+    wait "$_p" 2>/dev/null
+    kill -0 "$_p" 2>/dev/null && kill "$_p" 2>/dev/null
+    # ★ 2026-12-23 v3：原 `tr|sed|sed` 3 个 fork；改内建扫 15 位纯数字行。
+    _v=""
+    while IFS= read -r _l || [ -n "$_l" ]; do
+        _l=${_l//$'\r'/}
+        _l=${_l// /}
+        case "$_l" in
+            *[!0-9]*|'') continue ;;
+        esac
+        [ ${#_l} -eq 15 ] && { _v=$_l; break; }
+    done < "$_o" 2>/dev/null
     rm -f "$_o"
     if [ -z "$_v" ]; then
-        _v=$(/sbin/atcmd 'AT+CGSN' 2>/dev/null | tr -d ' \r' | sed -n 's/^\([0-9]\{15\}\)$/\1/p' | sed -n '1p')
+        /sbin/atcmd 'AT+CGSN' 2>/dev/null > "$_o"
+        while IFS= read -r _l || [ -n "$_l" ]; do
+            _l=${_l//$'\r'/}
+            _l=${_l// /}
+            case "$_l" in
+                *[!0-9]*|'') continue ;;
+            esac
+            [ ${#_l} -eq 15 ] && { _v=$_l; break; }
+        done < "$_o" 2>/dev/null
+        rm -f "$_o"
     fi
-    printf '%s' "$_v"
+    _LIVE_IMEI=$_v
 }
+_live_imei() { _live_imeiv "$1"; printf '%s' "$_LIVE_IMEI"; }
 
 api_siminfo() {
-    _i0=$(_live_imei /ril_0)
-    _i1=$(_live_imei /ril_1)
+    _live_imeiv /ril_0; _i0=$_LIVE_IMEI
+    _live_imeiv /ril_1; _i1=$_LIVE_IMEI
     # ofono 没起来 / 单 modem 机型时退回配置里的记录值，别把面板刷成空
     [ -n "$_i0" ] || _i0=$(_cfg_val cfg_common_imei0)
     [ -n "$_i1" ] || _i1=$(_cfg_val cfg_common_imei1)
-    _ok "{\"Imei0\":\"$(_jesc "$_i0")\",\"Imei1\":\"$(_jesc "$_i1")\"}"
+    _jescv "$_i0"; _j_i0=$_JE
+    _jescv "$_i1"; _j_i1=$_JE
+    _ok "{\"Imei0\":\"$_j_i0\",\"Imei1\":\"$_j_i1\"}"
 }
 
 # 就地把 "<tag>|<类型>|<值>" 的值换成新值。
@@ -1316,7 +1599,29 @@ _res() {
 
 # fyapp.conf 读取（dev.cgi 是独立 CGI，不加载 common.sh）
 _conf_get() {
-    sed -n "s/^[[:space:]]*$1[[:space:]]*=//p" /home/root/fyapp/fyapp.conf 2>/dev/null | tail -n 1 | tr -d '\r'
+    # ★ 2026-12-23 v3：原 sed|tail|tr（3 fork）；改内建读 /home/root/fyapp/fyapp.conf
+    #   取最后一个匹配键的值（同 tail -n 1 语义）。
+    _cg_r=""
+    while IFS= read -r _cg_l || [ -n "$_cg_l" ]; do
+        _cg_l=${_cg_l%$'\r'}
+        _cg_l=${_cg_l#"${_cg_l%%[![:space:]]*}"}
+        case "$_cg_l" in
+            "$1="*) _cg_r=${_cg_l#*=} ;;
+            "$1 "[!0-9A-Za-z_]*'='*) _cg_t=${_cg_l#*=}; _cg_r=$_cg_t ;;
+        esac
+    done < /home/root/fyapp/fyapp.conf 2>/dev/null
+    printf '%s' "$_cg_r"
+}
+_conf_getv() {
+    _cg_r=""
+    while IFS= read -r _cg_l || [ -n "$_cg_l" ]; do
+        _cg_l=${_cg_l%$'\r'}
+        _cg_l=${_cg_l#"${_cg_l%%[![:space:]]*}"}
+        case "$_cg_l" in
+            "$1="*) _cg_r=${_cg_l#*=} ;;
+        esac
+    done < /home/root/fyapp/fyapp.conf 2>/dev/null
+    _CGV=$_cg_r
 }
 
 # fyapp.conf 写入（同键只留一行）
@@ -1382,47 +1687,49 @@ _save_body() {
 # ★ 2026-12-22：改用 shell 内建 wait 精确等待。原 _waitpid 靠 kill -0 空转 + sleep 兜底，
 #   busybox 的 sleep 不支持小数（sleep 0.02 实测 1 秒）→ 一旦进兜底就白等 1 秒。
 #   dbus-send 自带 --reply-timeout=4000，最坏也会自行退出，无需轮询。
-_dbus() {
+_dbusv() {
+    # 零子壳版：结果放 _DBOUT（原 $(...) 会为整个 dbus 输出再 fork 一次）
     _o=/tmp/.devcg_db.$$
     dbus-send --system --print-reply --reply-timeout=4000 --dest=org.ofono "$@" >"$_o" 2>&1 &
     _p=$!
     wait "$_p" 2>/dev/null
     kill -0 "$_p" 2>/dev/null && kill "$_p" 2>/dev/null
-    cat "$_o" 2>/dev/null
+    _DBOUT=""
+    while IFS= read -r _db_l || [ -n "$_db_l" ]; do
+        _DBOUT="${_DBOUT}${_db_l}"$'\n'
+    done < "$_o" 2>/dev/null
     rm -f "$_o"
 }
+_dbus() { _dbusv "$@"; printf '%s' "$_DBOUT"; }
 
 # 同 _dbus，但可以指定更长的 reply-timeout（毫秒）。给 RadioSettings.SetProperty 用：
 # 它是慢操作，实测设 'NSA only' 要 4s 出头，用 _dbus 那 4s 上限会被 _waitpid kill 掉、
 # 回一个 NoReply —— 其实已经设成功了（2026-09-27 回归实测）。默认等待跟着 timeout 走。
-_dbus_t() {
+_dbus_tv() {
     _t=$1; shift
     _o=/tmp/.devcg_db.$$
     dbus-send --system --print-reply --reply-timeout="$_t" --dest=org.ofono "$@" >"$_o" 2>&1 &
     _p=$!
-    # ★★ 2026-12-22 修「Web 偶发慢 2 秒」—— 这是 Web 加载慢的**根本原因**。
-    #   原实现用 `kill -0` + `sleep 0.1` 轮询等后台 dbus-send 结束：
-    #       while ...; do kill -0 $_p || break; sleep 0.1; i=$((i+1)); done
-    #   但 **busybox 的 sleep 不支持小数**：实测 `sleep 0.1` 实际耗时 **1 秒**
-    #   （循环跑 1 轮就花 1s）。于是每次走到这个循环就白等 ≥1 秒；
-    #   api_network 里 _active_slot + _cells_json 各一次 → 偶发 2.2 秒。
-    #
-    #   正解：用 shell 内建 `wait`。它精确返回子进程结束，零轮询、零 sleep。
-    #   超时保护：dbus-send 自己带 --reply-timeout，最坏也会自行退出；
-    #   为防极端挂死，wait 后再对残留进程补一次 kill。
+    # ★★ 2026-12-22 修「Web 偶发慢 2 秒」—— 用 shell 内建 wait 精确等待（busybox
+    #   sleep 不支持小数，sleep 0.1 实际 1 秒，旧轮询白等 ≥1s）。
     wait "$_p" 2>/dev/null
     kill -0 "$_p" 2>/dev/null && kill "$_p" 2>/dev/null
-    cat "$_o" 2>/dev/null
+    _DBOUT=""
+    while IFS= read -r _db_l || [ -n "$_db_l" ]; do
+        _DBOUT="${_DBOUT}${_db_l}"$'\n'
+    done < "$_o" 2>/dev/null
     rm -f "$_o"
 }
+_dbus_t() { _dbus_tv "$@"; printf '%s' "$_DBOUT"; }
 
 # 内部槽号(1/2) -> ofono 节点
 # 内部槽号是「固件口径」，只在本文件内部用：内部1 = /ril_0、内部2 = /ril_1。
 # 依据：厂商 AT+SPIMEI 上报码 0=固件卡一、1=固件卡二；受控写实验证明 码0 落 /ril_0、
 # 码1 落 /ril_1。
-_ril_of() {
-    case "$1" in 2) echo /ril_1 ;; *) echo /ril_0 ;; esac
+_ril_ofv() {
+    case "$1" in 2) _RIL=/ril_1 ;; *) _RIL=/ril_0 ;; esac
 }
+_ril_of() { _ril_ofv "$1"; printf '%s' "$_RIL"; }
 
 # 面板对外槽号 <-> 内部槽号。
 # 【2026-09-27 更正】：对外槽号与内部槽号**直接对应** —— 卡槽1 = 内部1 = /ril_0、
@@ -1438,29 +1745,92 @@ _ext_slot() {
 # 字符串型属性在 dbus 回包里是 `variant string "xxx"`，这里把外层引号一并去掉，
 # 否则 Serial / Revision 这类值会带着 " 被塞进 JSON（前端显示成 \"xxx\"）。
 _dbus_prop() {
-    _dbus "$1" "$2.GetProperties" | awk -v k="$3" '
-        $1 == "string" && $2 == "\"" k "\"" {
-            getline
-            sub(/^[[:space:]]*variant[[:space:]]*[a-zA-Z]*[[:space:]]*/, "")
-            sub(/[[:space:]]*$/, "")
-            gsub(/^"|"$/, "")
-            print; exit
-        }'
+    # ★ 2026-12-23 v3：原 `_dbus | awk`（awk 1 fork/属性）；改走 _dbus + 内建 _prop_of。
+    _prop_of "$(_dbus "$1" "$2.GetProperties")" "$3"
 }
 
 # 从「一次 GetProperties 的原始回包」里取某个键，避免每取一个属性就发一次 dbus。
 # 用法：_dump=$(_dbus /ril_0 org.ofono.Modem.GetProperties); _prop_of "$_dump" Serial
 # 本机 /ril_0 的 Modem 接口有 Online / Serial / Revision 等多个键，
 # 原来分开取要发 3 次 dbus（每次都有轮询起步价），现在 1 次搞定。
+# ★ 2026-12-23 v3：原 awk 1 fork/次（api_network 8~10 次、api_get_sim ~8 次）；
+#   改纯 shell 逐行状态机：`string "<k>"` 的下一行 `variant <type> <value>` 为值。
 _prop_of() {
-    printf '%s' "$1" | awk -v k="$2" '
-        $1 == "string" && $2 == "\"" k "\"" {
-            getline
-            sub(/^[[:space:]]*variant[[:space:]]*[a-zA-Z]*[[:space:]]*/, "")
-            sub(/[[:space:]]*$/, "")
-            gsub(/^"|"$/, "")
-            print; exit
-        }'
+    _po_k=$2; _po_r=""; _po_hit=0
+    _po_ifs=$IFS; IFS=$'\n'
+    for _po_l in $1; do
+        if [ "$_po_hit" = 0 ]; then
+            case "$_po_l" in
+                *"string \"$_po_k\""*)
+                    # 精确：该行 trim 后应为 string "<k>"
+                    _po_t=${_po_l#"${_po_l%%[![:space:]]*}"}
+                    _po_t=${_po_t%"${_po_t##*[![:space:]]}"}
+                    [ "$_po_t" = "string \"$_po_k\"" ] && _po_hit=1
+                    ;;
+            esac
+        else
+            case "$_po_l" in
+                *variant*)
+                    _po_v=${_po_l#*variant}
+                    _po_v=${_po_v#"${_po_v%%[![:space:]]*}"}
+                    case "$_po_v" in
+                        *' '*) _po_v=${_po_v#* } ;;
+                        *) _po_v="" ;;
+                    esac
+                    _po_v=${_po_v#"${_po_v%%[![:space:]]*}"}
+                    _po_v=${_po_v%"${_po_v##*[![:space:]]}"}
+                    case "$_po_v" in
+                        \"*\") _po_v=${_po_v#\"}; _po_v=${_po_v%\"} ;;
+                    esac
+                    _po_r=$_po_v
+                    break
+                    ;;
+            esac
+        fi
+    done
+    IFS=$_po_ifs
+    printf '%s' "$_po_r"
+}
+
+# 零子壳版：值放 _DPV（调用点 `_dbus_propv <node> <iface> <key>; _v=$_DPV`）
+_dbus_propv() {
+    _dbusv "$1" "$2.GetProperties"
+    _prop_ofv "$_DBOUT" "$3"
+    _DPV=$_POV
+}
+_prop_ofv() {
+    _po_k=$2; _POV=""; _po_hit=0
+    _po_ifs=$IFS; IFS=$'\n'
+    for _po_l in $1; do
+        if [ "$_po_hit" = 0 ]; then
+            case "$_po_l" in
+                *"string \"$_po_k\""*)
+                    _po_t=${_po_l#"${_po_l%%[![:space:]]*}"}
+                    _po_t=${_po_t%"${_po_t##*[![:space:]]}"}
+                    [ "$_po_t" = "string \"$_po_k\"" ] && _po_hit=1
+                    ;;
+            esac
+        else
+            case "$_po_l" in
+                *variant*)
+                    _po_v=${_po_l#*variant}
+                    _po_v=${_po_v#"${_po_v%%[![:space:]]*}"}
+                    case "$_po_v" in
+                        *' '*) _po_v=${_po_v#* } ;;
+                        *) _po_v="" ;;
+                    esac
+                    _po_v=${_po_v#"${_po_v%%[![:space:]]*}"}
+                    _po_v=${_po_v%"${_po_v##*[![:space:]]}"}
+                    case "$_po_v" in
+                        \"*\") _po_v=${_po_v#\"}; _po_v=${_po_v%\"} ;;
+                    esac
+                    _POV=$_po_v
+                    break
+                    ;;
+            esac
+        fi
+    done
+    IFS=$_po_ifs
 }
 
 # 往指定卡槽发 AT。
@@ -1480,91 +1850,160 @@ _at_slot() {
 }
 
 # 取指定卡槽某条 AT 响应里 +XXX: 之后的内容
-_atval_slot() {
-    # ★ 2026-12-18 AT 通道优化（用户 10 步方案 第1步：切断 Web 直连 AT）
-    #   这些高频只读查询（CEREG/CSQ/C5GREG/COPS）由 atcollect 常驻采集线程
-    #   按 1~2s 节拍落到 /tmp/.at_snap_*.json。这里先命中快照，命中就不碰串口，
-    #   面板刷新再快也不会增加 AT 压力；快照过期/缺失才回退直连（保持可用性）。
+_atval_slotv() {
+    # ★ 2026-12-18 AT 通道优化：高频只读（CEREG/CSQ/C5GREG/COPS）先读 atcollect 快照。
+    # ★ 2026-12-23 v3：快照命中路径原来是 `sed|sed` + `sed 's/\"//g'` 共 3 fork/次
+    #   （api_network 一次请求调 5~6 次 = 15+ fork）；改纯 shell 解析（0 fork）。
     _as_kind=""
     case "$2" in
         'AT+CEREG?'|'AT+CREG?'|'AT+CGREG?') _as_kind=sig ;;
         'AT+CSQ')                           _as_kind=sig ;;
+        'at+cesq'|'AT+CESQ')                _as_kind=sig ;;
         'AT+C5GREG?')                       _as_kind=cell ;;
         'AT+COPS?')                         _as_kind=cell ;;
     esac
     if [ -n "$_as_kind" ]; then
-        # 快照只对「当前活动槽」有效：它是跟随 GetDataCard 采的
-        if [ "$1" = "$(_active_slot)" ]; then
-            _as_ts=$(cat "/tmp/.at_snap_$_as_kind.ts" 2>/dev/null)
-            case "$_as_ts" in
-                ''|*[!0-9]*) ;;
-                *)
-                    if [ $(( $(date +%s) - _as_ts )) -le 6 ]; then
-                        # 注意：快照里 AT 回包自带转义引号（\"950D00\"），
-                        # 不能用 "(\"" 这种贪婪匹配——会在第一个 \" 处截断成 "2,1,\"。
-                        # 统一用「取到下一个 ,\"<下一个键> 为止」的方式还原原值。
-                        case "$_as_kind:$2" in
-                            sig:'AT+CEREG?')  _as_hit=$(sed -n 's/.*"Cereg":"//p' /tmp/.at_snap_sig.json 2>/dev/null | sed 's/","Creg.*//') ;;
-                            sig:'AT+CREG?')   _as_hit=$(sed -n 's/.*"Creg":"//p' /tmp/.at_snap_sig.json 2>/dev/null | sed 's/","st.*//') ;;
-                            sig:'AT+CSQ')     _as_hit=$(sed -n 's/.*"Csq":\([0-9]*\).*/\1/p' /tmp/.at_snap_sig.json 2>/dev/null) ;;
-                            cell:'AT+C5GREG?') _as_hit=$(sed -n 's/.*"C5greg":"//p' /tmp/.at_snap_cell.json 2>/dev/null | sed 's/","Band.*//') ;;
-                            cell:'AT+COPS?')   _as_hit=$(sed -n 's/.*"Cops":"//p' /tmp/.at_snap_cell.json 2>/dev/null | sed 's/","C5greg.*//') ;;
-                            *) _as_hit="" ;;
-                        esac
-                        # 还原转义引号：快照存的是 \" ，AT 原值应是 "
-                        _as_hit=$(printf '%s' "$_as_hit" | sed 's/\\"/"/g')
-                        if [ -n "$_as_hit" ]; then
-                            printf '%s' "$_as_hit"
-                            return 0
-                        fi
-                    fi
-                    ;;
+        # 快照是 atcollect 按「当前活动槽」采的：先看 sig/cell 快照里的 node 是否就是
+        # 本次请求的槽（快照无 node 时才问 _active_slot）。这样热路径 0 fork。
+        _as_node=""
+        if [ "$_as_kind" = sig ]; then
+            _as_snap_sigv
+            _as_node=$_AS_NODE
+        else
+            _as_cell_raw=""
+            read -r _as_cell_raw 2>/dev/null < /tmp/.at_snap_cell.json || :
+            case "$_as_cell_raw" in
+                *'"node":"'*) _as_t=${_as_cell_raw#*'"node":"'}; _as_node=${_as_t%%'"'*} ;;
             esac
         fi
+        [ -n "$_as_node" ] || _as_node=$(_ril_of "$(_active_slot)")
+        if [ "$_as_node" = "$(_ril_of "$1")" ]; then
+            if [ "$_as_kind" = sig ]; then
+                case "$_as_ts" in ''|*[!0-9]*) _as_fresh=0 ;; *) _as_fresh=1 ;; esac
+                if [ "$_as_fresh" = 1 ] && [ "$_AS_OK" = 1 ]; then
+                    _epoch_nowv
+                    if [ $(( _EPOCH - _as_ts )) -le 6 ]; then
+                        case "$2" in
+                            'AT+CEREG?') _as_hit=$_AS_CEREG ;;
+                            'AT+CREG?')  _as_hit=$_AS_CREG ;;
+                            'AT+CGREG?') _as_hit=$_AS_CREG; [ -n "$_as_hit" ] || _as_hit=$_AS_CEREG ;;
+                            'AT+CSQ')    _as_hit=$_AS_CSQ ;;
+                            'at+cesq'|'AT+CESQ') _as_hit=$_AS_CESQ ;;
+                            *) _as_hit="" ;;
+                        esac
+                        if [ -n "$_as_hit" ]; then _ASV=$_as_hit; return 0; fi
+                    fi
+                fi
+            else
+                _epoch_nowv
+                _as_ts=0
+                read -r _as_ts 2>/dev/null < /tmp/.at_snap_cell.ts || :
+                case "$_as_ts" in ''|*[!0-9]*) _as_fresh=0 ;; *) _as_fresh=1 ;; esac
+                if [ "$_as_fresh" = 1 ] && [ $(( _EPOCH - _as_ts )) -le 6 ]; then
+                    _as_snap_cellv
+                    case "$2" in
+                        'AT+C5GREG?') _as_hit=$_AS_C5GREG ;;
+                        'AT+COPS?')   _as_hit=$_AS_COPS ;;
+                        *) _as_hit="" ;;
+                    esac
+                    if [ -n "$_as_hit" ]; then _ASV=$_as_hit; return 0; fi
+                fi
+            fi
+        fi
     fi
-    _at_slot "$1" "$2" | sed -n "s/.*$3: *//p" | sed -n '1p' | tr -d '\r'
+    # 回退直连 AT：原来 `atgate | sed | sed | tr` 4 fork；改内建（只剩 atgate 1 fork）
+    _ATSLOT_OUT=""
+    _as_o=/tmp/.devcg_atv.$$
+    _at_slot "$1" "$2" > "$_as_o" 2>/dev/null
+    _av_r=""
+    while IFS= read -r _av_l || [ -n "$_av_l" ]; do
+        case "$_av_l" in
+            *"$3:"*)
+                _av_l=${_av_l#*"$3:"}
+                _av_l=${_av_l#"${_av_l%%[! ]*}"}
+                _av_r=${_av_l%$'\r'}
+                break
+                ;;
+        esac
+    done < "$_as_o" 2>/dev/null
+    rm -f "$_as_o"
+    _ASV=$_av_r
+}
+_atval_slot() {
+    _atval_slotv "$1" "$2" "$3"
+    printf '%s' "$_ASV"
 }
 
 # 取某槽 +CSCON? 的 access（第 3 字段）。
 # NSA/ENDC 下本机 modem 会回**两行**：实测 `+CSCON: 4,1,7,4,0`（LTE 腿 access=7）
 # 与 `+CSCON: 4,1,8,5,0`（ENDC access=8）。只取首行会把 ENDC 误判成纯 LTE
 # （卡槽卡的制式就显示成「LTE」而不是「4G+5G」），所以只要有一行是 8 就按 8 算。
-_cscon_access() {
-    _v=$(_at_slot "$1" 'AT+CSCON?' | tr -d '\r' | sed -n 's/.*+CSCON: *//p' | cut -d, -f3 | tr -dc '0-9\n')
-    if printf '%s\n' "$_v" | grep -qx 8; then
-        echo 8
-    else
-        printf '%s\n' "$_v" | sed -n '1p'
-    fi
+_cscon_accessv() {
+    # ★ 2026-12-23 v3b：结果放 _CA；包装 _cscon_access 保留。
+    _cf=/tmp/.devcg_cscon.$$
+    _at_slot "$1" 'AT+CSCON?' > "$_cf" 2>/dev/null
+    _ca_first=""; _ca_eight=0
+    while IFS= read -r _l || [ -n "$_l" ]; do
+        case "$_l" in
+            *'+CSCON:'*)
+                _l=${_l#*'+CSCON:'}
+                _oifs=$IFS; IFS=,
+                set -- $_l
+                IFS=$_oifs
+                _a=${3:-}
+                _a=${_a//[!0-9]/}
+                [ -n "$_ca_first" ] || _ca_first=$_a
+                [ "$_a" = "8" ] && _ca_eight=1
+                ;;
+        esac
+    done < "$_cf" 2>/dev/null
+    rm -f "$_cf"
+    if [ "$_ca_eight" = 1 ]; then _CA=8; else _CA=$_ca_first; fi
 }
+_cscon_access() { _cscon_accessv "$1"; printf '%s' "$_CA"; }
 
 # 取某槽 AT 响应里第一行长数字串（AT+CIMI 这类没有 +XXX: 前缀）
-_atdigits_slot() {
-    _at_slot "$1" "$2" | tr -dc '0-9\n' | sed -n 's/^\([0-9]\{5,\}\)$/\1/p' | sed -n '1p'
+_atdigits_slotv() {
+    # ★ 2026-12-23 v3b：结果放 _ADIG；包装 _atdigits_slot 保留。
+    _df=/tmp/.devcg_atd.$$
+    _at_slot "$1" "$2" > "$_df" 2>/dev/null
+    _ADIG=""
+    while IFS= read -r _ad_l || [ -n "$_ad_l" ]; do
+        _ad_l=${_ad_l//$'\r'/}
+        case "$_ad_l" in ''|*[!0-9]*) continue ;; esac
+        [ ${#_ad_l} -ge 5 ] && { _ADIG=$_ad_l; break; }
+    done < "$_df" 2>/dev/null
+    rm -f "$_df"
 }
+_atdigits_slot() { _atdigits_slotv "$1" "$2"; printf '%s' "$_ADIG"; }
 
 # 卡槽制式文案：与 api_network 的 _tech 用同一套判据（理由见 _tech_key 上方注释）
 # 用 +CEREG? 而不是 +CREG?：后者是 CS 域，LTE/NSA 下恒为「仅紧急呼叫」(stat=8)。
-_slot_tech_text() {
-    # CEREG 一次回包取两样：f2=EPS 注册状态、f5=接入制式（AcT）。
-    # ★ 注册状态必须用 CEREG 而不是 CREG：5G SA 只有分组域、没有电路域，
-    #   modem 的 +CREG 会回**非标准 stat=8 且 LAC 全 0**。实测卡2（5G SA 在线）：
-    #     AT+CREG?  → +CREG: 2,8,"0000","004A1002",11     ← stat=8 不在 27.007 里
-    #     AT+CEREG? → +CEREG: 2,1,"2600D8","004A1002",11  ← stat=1 才是真已注册
-    #   拿 CREG 当「状态」会把一张正常上网的卡显示成「未知」。
-    _cre=$(printf '%s' "$(_atval_slot "$1" 'AT+CEREG?' '+CEREG')")
-    _ca=$(printf '%s' "$_cre" | cut -d, -f5 | tr -dc '0-9')
-    _ps=$(printf '%s' "$_cre" | cut -d, -f2 | tr -dc '0-9')
-    _ns=$(printf '%s' "$(_atval_slot "$1" 'AT+C5GREG?' '+C5GREG')" | cut -d, -f2 | tr -dc '0-9')
+_slot_tech_textv() {
+    # 2026-12-23 v3: 原来 5 条 cut/tr 子壳；改纯 shell 切字段，结果放 _STT
+    _atval_slotv "$1" 'AT+CEREG?' '+CEREG'; _cre=$_ASV
+    _oifs=$IFS; IFS=,
+    set -- $_cre
+    IFS=$_oifs
+    _ca=${5:-}; _ca=${_ca//[!0-9]/}
+    _ps=${2:-}; _ps=${_ps//[!0-9]/}
+    _atval_slotv "$1" 'AT+C5GREG?' '+C5GREG'
+    _oifs=$IFS; IFS=,
+    set -- $_ASV
+    IFS=$_oifs
+    _ns=${2:-}; _ns=${_ns//[!0-9]/}
     _ac=""
     if [ "$_ca" = 13 ]; then
         case "$_ns" in
             1|5) ;;
-            *) _ac=$(_cscon_access "$1") ;;
+            *) _cscon_accessv "$1"; _ac=$_CA ;;
         esac
     fi
-    printf '%s|%s' "$(_tech_label "$(_tech_key "$_ca" "$_ns" "$_ac" "")")" "$_ps"
+    _tech_keyv "$_ca" "$_ns" "$_ac" ""
+    _tech_labelv "$_TK"
+    _STT="${_TL}|${_ps}"
 }
+_slot_tech_text() { _slot_tech_textv "$1"; printf '%s' "$_STT"; }
 
 # 卡槽 IMEI：以 modem 实时上报为准（AT+SPIMEI?，与 api_siminfo 同一来源）。
 # 坑：ofono 的 Modem.Serial 只在 ofonod 启动时读一次，之后用 AT+SPIMEI= 改写**不会更新**。
@@ -1572,8 +2011,9 @@ _slot_tech_text() {
 # api_set_imei 的比对就永远失败 → 报「写入返回： OK（当前读回 <旧值>）」，
 # 用户看到的就是「改串没反应/无法使用」。所以实时值优先，取不到（modem 忙/无响应）才退回 Serial。
 _slot_imei() {
-    _v=$(_live_imei "$(_ril_of "$1")")
-    [ -n "$_v" ] || _v=$(_dbus_prop "$(_ril_of "$1")" org.ofono.Modem Serial)
+    _ril_ofv "$1"
+    _live_imeiv "$_RIL"; _v=$_LIVE_IMEI
+    [ -n "$_v" ] || { _dbus_propv "$_RIL" org.ofono.Modem Serial; _v=$_DPV; }
     printf '%s' "$_v"
 }
 
@@ -1582,52 +2022,54 @@ _slot_imei() {
 # 2026-09-23 机身标签定版口径）。
 # 不再首选 AT+SPCONFIGSIMSLOT?（见下）：拿它当首选会和 GetDataCard 打架。
 # 也不再拿 SPIMEI 比对兜底：两槽 IMEI 可能相同。
-_active_slot() {
-    # GetDataCard 会在「改完档位正在 CFUN 复位重选」的窗口里读空/超时，而这正是前端
-    # 20s 后回读的时刻。原来的兜底直接看 Present，双卡时 /ril_0 先判、必然返回槽1 ——
-    # 于是槽2 刚设成 5G 的机器被画成「活动槽=槽1」，模式取槽1 的值（槽1 为了让出 NR
-    # 被 RIL 压成 3），面板就显示「仅 4G」，而机器实际是所选档位
-    # （2026-09-27 用户反馈：切完网络模式界面偶尔跳回仅4G）。
-    # 所以：先重试 + 放宽超时，实在读不到再按下面的兜底顺序判。
+_active_slotv() {
+    # ★ 2026-12-23 v3：加零子壳版（结果放 _ACT_SLOT），并把 GetDataCard 的
+    #   `sed|sed` 改内建（原来每轮 2 fork）。
     _i=0
     while [ "$_i" -lt 3 ]; do
-        _p=$(_dbus_t 8000 / org.ofono.Manager.GetDataCard \
-             | sed -n 's/^[[:space:]]*object path "\(.*\)"$/\1/p' | sed -n '1p')
+        _dbus_tv 8000 / org.ofono.Manager.GetDataCard
+        _p=""
+        while IFS= read -r _l || [ -n "$_l" ]; do
+            _l=${_l#"${_l%%[![:space:]]*}"}
+            case "$_l" in
+                'object path "'*) _p=${_l#*'object path "'}; _p=${_p%\"}; break ;;
+            esac
+        done <<EOF
+$_DBOUT
+EOF
         case "$_p" in
-            */ril_0) echo 1; return 0 ;;
-            */ril_1) echo 2; return 0 ;;
+            */ril_0) _ACT_SLOT=1; return 0 ;;
+            */ril_1) _ACT_SLOT=2; return 0 ;;
         esac
         _i=$((_i + 1))
         [ "$_i" -lt 3 ] && sleep 2
     done
-    # 兜底1：上次真的设过的数据卡（切卡/改档时写进 fyapp.conf，开机由 v510_startup_shell.sh
-    # 回放）。它比 Present 可靠：双卡时两槽 Present 都是 true，Present 分不出谁在跑数据。
-    case "$(_conf_get netmode_ril)" in
-        /ril_0) echo 1; return 0 ;;
-        /ril_1) echo 2; return 0 ;;
+    _conf_getv netmode_ril
+    case "$_CGV" in
+        /ril_0) _ACT_SLOT=1; return 0 ;;
+        /ril_1) _ACT_SLOT=2; return 0 ;;
     esac
-    # 兜底2：只有**单卡**时 Present=true 的那槽才必然是数据槽；两槽都有卡时不能用它。
-    _p0=$(_dbus_prop /ril_0 org.ofono.SimManager Present)
-    _p1=$(_dbus_prop /ril_1 org.ofono.SimManager Present)
-    [ "$_p0" = "true" ] && [ "$_p1" != "true" ] && { echo 1; return 0; }
-    [ "$_p1" = "true" ] && { echo 2; return 0; }
-    # 以上全落空 = 两槽都没卡。此时没有"数据卡"可问，退到 NV mux：
-    # 切卡就是写它（16777731=内部槽1、66051=内部槽2），实测回读跟着写变，
-    # 所以无卡时它如实反映"modem 现在通到哪个槽"，面板据此标活动槽。
-    # 只放在最后一层兜底：有卡可见时仍以 GetDataCard / Present 为准，不会来回横跳。
-    case "$(_atval 'AT+SPCONFIGSIMSLOT?' '+SPCONFIGSIMSLOT' | tr -dc '0-9')" in
-        16777731) echo 1; return 0 ;;
-        66051)    echo 2; return 0 ;;
+    _dbus_propv /ril_0 org.ofono.SimManager Present; _p0=$_DPV
+    _dbus_propv /ril_1 org.ofono.SimManager Present; _p1=$_DPV
+    [ "$_p0" = "true" ] && [ "$_p1" != "true" ] && { _ACT_SLOT=1; return 0; }
+    [ "$_p1" = "true" ] && { _ACT_SLOT=2; return 0; }
+    _atvalv 'AT+SPCONFIGSIMSLOT?' '+SPCONFIGSIMSLOT'
+    case "${_ATV//[!0-9]/}" in
+        16777731) _ACT_SLOT=1; return 0 ;;
+        66051)    _ACT_SLOT=2; return 0 ;;
     esac
-    # 连 NV 也读不到：返回 0（无活动槽）。
-    echo 0
+    _ACT_SLOT=0
+}
+_active_slot() {
+    _active_slotv
+    printf '%s' "$_ACT_SLOT"
 }
 
 # 活动槽缓存版（3s TTL）：锁频/锁小区一次要读 4 个掩码，每次 _active_slot 都要
 # 3 次 GetDataCard 重试（含 sleep 2）太慢。这里缓存 3 秒，切卡后自然过期。
 _act_slot() {
     _f=/tmp/.devcg_actslot
-    _now=$(date +%s)
+    _epoch_nowv; _now=$_EPOCH
     if [ -s "$_f" ]; then
         _v=$(sed -n '1p' "$_f" 2>/dev/null)
         _ts=$(sed -n '2p' "$_f" 2>/dev/null)
@@ -1645,42 +2087,68 @@ _act_slot() {
 # AT+SPTESTMODE 的 mode 码表（厂商 fyapp 的权威表，strings fyapp.bin）
 # 注意：131/134/135/137 都是「SA/NSA 都允许」，**码表里没有 NSA 专属档**，
 # 所以「仅 NSA」不能用 sptestmode 表达，只能走 ofono 的 TechnologyPreference（见 _tech_pref）。
-_netmode_name() {
+_netmode_namev() {
     case "$1" in
-        1)   echo "仅 4G TD-LTE" ;;
-        2)   echo "仅 4G FDD-LTE" ;;
-        3)   echo "仅 4G（TDD+FDD）" ;;
-        4)   echo "4G/3G/2G" ;;
-        5)   echo "4G TDD/3G/2G" ;;
-        6)   echo "4G TDD+FDD/3G/2G" ;;
-        7)   echo "4G TDD/3G TD/2G" ;;
-        8)   echo "4G TDD+FDD/3G TD/2G" ;;
-        9)   echo "4G TDD+FDD/3G TD+W/2G" ;;
-        10)  echo "仅 2G GSM" ;;
-        11)  echo "仅 3G WCDMA" ;;
-        12)  echo "仅 3G TD-SCDMA" ;;
-        13)  echo "3G TD+W 双模" ;;
-        14)  echo "3G WCDMA+2G" ;;
-        21)  echo "4G+2G" ;;
-        24)  echo "4G+3G" ;;
-        128) echo "仅 5G SA" ;;
-        131) echo "5G+4G（SA/NSA）" ;;
-        134) echo "5G+4G+3G+2G" ;;
-        135) echo "5G+4G+3G(TD)+2G" ;;
-        137) echo "5G+4G+3G+2G（全）" ;;
-        255) echo "3G/2G 双模" ;;
-        900) echo "仅 NSA（5G+4G）" ;;
-        "")  echo "--" ;;
-        *)   echo "模式$1" ;;
+        1)   _NMNAME="仅 4G TD-LTE" ;;
+        2)   _NMNAME="仅 4G FDD-LTE" ;;
+        3)   _NMNAME="仅 4G（TDD+FDD）" ;;
+        4)   _NMNAME="4G/3G/2G" ;;
+        5)   _NMNAME="4G TDD/3G/2G" ;;
+        6)   _NMNAME="4G TDD+FDD/3G/2G" ;;
+        7)   _NMNAME="4G TDD/3G TD/2G" ;;
+        8)   _NMNAME="4G TDD+FDD/3G TD/2G" ;;
+        9)   _NMNAME="4G TDD+FDD/3G TD+W/2G" ;;
+        10)  _NMNAME="仅 2G GSM" ;;
+        11)  _NMNAME="仅 3G WCDMA" ;;
+        12)  _NMNAME="仅 3G TD-SCDMA" ;;
+        13)  _NMNAME="3G TD+W 双模" ;;
+        14)  _NMNAME="3G WCDMA+2G" ;;
+        21)  _NMNAME="4G+2G" ;;
+        24)  _NMNAME="4G+3G" ;;
+        128) _NMNAME="仅 5G SA" ;;
+        131) _NMNAME="5G+4G（SA/NSA）" ;;
+        134) _NMNAME="5G+4G+3G+2G" ;;
+        135) _NMNAME="5G+4G+3G(TD)+2G" ;;
+        137) _NMNAME="5G+4G+3G+2G（全）" ;;
+        255) _NMNAME="3G/2G 双模" ;;
+        900) _NMNAME="仅 NSA（5G+4G）" ;;
+        "")  _NMNAME="--" ;;
+        *)   _NMNAME="模式$1" ;;
     esac
 }
+_netmode_name() { _netmode_namev "$1"; printf '%s' "$_NMNAME"; }
 
 # 读 ofono 的技术偏好 TechnologyPreference（modem 级，不是卡槽级）。
 # 这是唯一能表达「仅 NSA」的地方：设成 "NSA only" 后实测 CEREG act=13、CSCON access=8。
-_tech_pref() {
-    _dbus "$(_ril_of "${1:-1}")" org.ofono.RadioSettings.GetProperties 2>/dev/null \
-        | sed -n '/string "TechnologyPreference"/{n;s/.*string "\(.*\)".*/\1/p;}'
+_tech_prefv() {
+    # 2026-12-23 v3: dbus|sed 2 fork -> _dbusv + 内建取 TechnologyPreference 的下一行值
+    _ril_ofv "${1:-1}"
+    _dbusv "$_RIL" org.ofono.RadioSettings.GetProperties 2>/dev/null
+    _TP=""
+    _tph=0
+    while IFS= read -r _l || [ -n "$_l" ]; do
+        if [ "$_tph" = 0 ]; then
+            case "$_l" in
+                *'string "TechnologyPreference"'*) _tph=1 ;;
+            esac
+        else
+            case "$_l" in
+                *'variant'*)
+                    _v=${_l#*variant}
+                    _v=${_v#*string }
+                    _v=${_v# }
+                    _v=${_v#\"}
+                    _v=${_v%\"}
+                    _TP=$_v
+                    break
+                    ;;
+            esac
+        fi
+    done <<EOF
+$_DBOUT
+EOF
 }
+_tech_pref() { _tech_prefv "$1"; printf '%s' "$_TP"; }
 
 # 设技术偏好（原厂选网的唯一入口）。
 # 1) 设完必须 CFUN 复位才会重新附着，否则会一直 CEREG stat=0（无服务）；
@@ -1694,15 +2162,17 @@ _set_tech_pref() {
 }
 
 # TechPref 名 → mode 码（_pref_of_mode 的逆）
-_mode_of_pref() {
+_mode_of_prefv() {
     case "$1" in
-        "NSA only")                       echo 900 ;;
-        "NR 5G only")                     echo 128 ;;
-        "NR 5G/LTE auto")                 echo 131 ;;
-        "NR 5G/LTE/GSM/WCDMA auto")       echo 134 ;;
-        "LTE only")                       echo 3 ;;
+        "NSA only")                       _MP=900 ;;
+        "NR 5G only")                     _MP=128 ;;
+        "NR 5G/LTE auto")                 _MP=131 ;;
+        "NR 5G/LTE/GSM/WCDMA auto")       _MP=134 ;;
+        "LTE only")                       _MP=3 ;;
+        *) _MP="" ;;
     esac
 }
+_mode_of_pref() { _mode_of_prefv "$1"; printf '%s' "$_MP"; }
 
 # 当前两个槽的 mode 码，回显 "m1 m2"
 # 【WiFi6 新机适配】无 atcmd（新机只有 ofono DBus），AT+SPTESTMODE? 读不到 →
@@ -1711,29 +2181,26 @@ _mode_of_pref() {
 # 所以优先从各槽 ofono RadioSettings.TechnologyPreference 反推 mode；
 # AT 仅作老机（有 atcmd）兜底。
 _netmode_pair() {
-    _nm1=$(_tech_pref 1)
-    _nm2=$(_tech_pref 2)
+    _tech_prefv 1; _nm1=$_TP
+    _tech_prefv 2; _nm2=$_TP
     _m1=$(_mode_of_pref "$_nm1")
     _m2=$(_mode_of_pref "$_nm2")
     if [ -n "$_m1" ] || [ -n "$_m2" ]; then
         [ -n "$_m1" ] || _m1=3
         [ -n "$_m2" ] || _m2=3
-        printf '%s %s' "$_m1" "$_m2"
+        _NM_PAIR="$_m1 $_m2"
         return 0
     fi
     # 老机兜底：AT+SPTESTMODE?
-    _nm=$(_atval 'AT+SPTESTMODE?' '+SPTESTMODE')
-    # 字段顺序按 atcmd 的视角：atcmd 写死 /ril_0 = 卡槽1（机身标签定版口径），
-    # 所以字段1 是槽1、字段2 是槽2。
-    _m1=$(printf '%s' "$_nm" | cut -d, -f1 | tr -dc '0-9')
-    _m2=$(printf '%s' "$_nm" | cut -d, -f2 | tr -dc '0-9')
+    _atvalv 'AT+SPTESTMODE?' '+SPTESTMODE'; _nm=$_ATV
+    _oifs=$IFS; IFS=,
+    set -- $_nm
+    IFS=$_oifs
+    _m1=${1:-}; _m1=${_m1//[!0-9]/}
+    _m2=${2:-}; _m2=${_m2//[!0-9]/}
     [ -n "$_m1" ] || _m1=131
-    # 字段2 = 卡槽2 的档位，**0 是非法值**：ofono 设 TechnologyPreference 时会把字段2 改成 0，
-    # 拿它去写 `AT+SPTESTMODE=<mode>,0` 会直接 error（实测「写入返回：error（回读 134,0）」）。
-    # 所以 0/空一律兜底成 1。
     case "$_m2" in ''|0) _m2=1 ;; esac
-    # 统一按「物理槽1 物理槽2」的顺序输出，调用方直接 set -- 取 $1=槽1 $2=槽2
-    printf '%s %s' "$_m1" "$_m2"
+    _NM_PAIR="$_m1 $_m2"
 }
 
 # ---------------- ICCID（无卡时只有厂商配置有值） ----------------
@@ -1743,22 +2210,38 @@ for _c in /mnt/data/fy/config/iccidcfg /mnt/userdata/data/fy/config/iccidcfg; do
     [ -f "$_c" ] && { ICCID_CFG=$_c; break; }
 done
 
-_iccid_cfg() {
+_iccid_cfgv() {
+    # ★ 2026-12-23 v3b：原 sed|sed|tr 3 fork；改内建读 ICCID_CFG 取 "<tag>|<类型>|<值>" 第 3 段首行。
+    _CV=""
     [ -n "$ICCID_CFG" ] || return 0
-    sed -n "s/^$1|\([^|]*\)|\(.*\)$/\2/p" "$ICCID_CFG" | sed -n '1p' | tr -d '\r'
+    while IFS= read -r _iv_l || [ -n "$_iv_l" ]; do
+        _iv_l=${_iv_l%$'\r'}
+        case "$_iv_l" in
+            "$1|"*)
+                _iv_t=${_iv_l#*|}
+                case "$_iv_t" in
+                    *'|'*) _CV=${_iv_t#*|} ;;
+                    *) _CV="" ;;
+                esac
+                return 0
+                ;;
+        esac
+    done < "$ICCID_CFG" 2>/dev/null
 }
+_iccid_cfg() { _iccid_cfgv "$1"; printf '%s' "$_CV"; }
 
 # 槽1 用 isim（内置卡）、槽2 用 esim2，取不到再互相兜底
-_slot_iccid_cfg() {
+_slot_iccid_cfgv() {
     if [ "$1" = "2" ]; then
-        _a=$(_iccid_cfg cfg_iccid_loc_esim2)
-        [ -n "$_a" ] || _a=$(_iccid_cfg cfg_iccid_loc_isim2)
+        _iccid_cfgv cfg_iccid_loc_esim2
+        [ -n "$_CV" ] || _iccid_cfgv cfg_iccid_loc_isim2
     else
-        _a=$(_iccid_cfg cfg_iccid_loc_isim)
-        [ -n "$_a" ] || _a=$(_iccid_cfg cfg_iccid_loc_esim)
+        _iccid_cfgv cfg_iccid_loc_isim
+        [ -n "$_CV" ] || _iccid_cfgv cfg_iccid_loc_esim
     fi
-    printf '%s' "$_a"
+    _SIC=$_CV
 }
+_slot_iccid_cfg() { _slot_iccid_cfgv "$1"; printf '%s' "$_SIC"; }
 
 # ---------------- 系统信息 ----------------
 
@@ -1879,7 +2362,7 @@ _bat_json() {
 }
 
 api_get_sys() {
-    _now=$(date +%s)
+    _epoch_nowv; _now=$_EPOCH
     _b=$(_snap_get "$SYS_CACHE" "$SYS_STAMP" "$SYS_TTL" "$_now") && { _out "$_b"; return 0; }
 
     # 系统编译时间：/proc/version 的 "#1 SMP PREEMPT <时间>" 段
@@ -1977,11 +2460,12 @@ api_set_batt() {
 # ---------------- 状态快照 ----------------
 
 api_get_state() {
-    # /tmp/fyapp_state.json 是 fyapp 守护进程写的裸快照，本身没有 Code/Error/Data 外壳。
-    # 前端 api() 是先判 j.Code !== 0 再取 j.Data，裸 JSON 会被判成「接口返回异常」
-    # 整个丢掉，表现就是首页里取自 state 的项全变 --（电池被判成「无电池」、
-    # 温度 / WiFi 状态 / 接入设备数同样归零）。这里补上统一外壳。
-    _v=$(cat /tmp/fyapp_state.json 2>/dev/null)
+    # ★ 2026-12-23 v3：$(cat) → 内建 read（0 fork）
+    _v=""
+    while IFS= read -r _l || [ -n "$_l" ]; do
+        _v="${_v}${_l}"$'\n'
+    done < /tmp/fyapp_state.json 2>/dev/null
+    _v=${_v%$'\n'}
     [ -n "$_v" ] || { _err 1001 "状态尚未采集（fyapp 守护进程可能未运行）"; return 0; }
     _ok "$_v"
 }
@@ -1989,16 +2473,17 @@ api_get_state() {
 # ---------------- 双卡：信息 / 切卡 / 飞行 / 改串 / 网络模式 ----------------
 
 api_get_sim() {
-    _now=$(date +%s)
+    _epoch_nowv; _now=$_EPOCH
     # 切卡进行中不读快照：那段窗口是中间态，读了面板会显示「仅4G」(见 SWITCH_LOCK 说明)
     if ! _sim_switch_busy; then
         _b=$(_snap_get "$SIM_CACHE" "$SIM_STAMP" "$SIM_TTL" "$_now") && { _out "$_b"; return 0; }
     fi
 
     # _active_slot 给的是内部槽号；对外槽号与内部槽号直接对应（见 _ext_slot）
-    _acti=$(_active_slot)
-    _act=$(_ext_slot "$_acti")
-    set -- $(_netmode_pair)
+    _active_slotv; _acti=$_ACT_SLOT
+    _act=$_acti
+    _netmode_pair
+    set -- $_NM_PAIR
     _m1=$1
     _m2=$2
 
@@ -2010,7 +2495,7 @@ api_get_sim() {
         # 先查 Present（SimManager 一次 dbus）：空槽走快速路径，省掉 IMEI/ICCID/制式
         # 等所有 AT 与 dbus。单卡用户每刷一次 SIM 页少跑 ~11 条 AT + 3 次 dbus，
         # 实测接口从 1.2s 降到 ~0.4s，点击不再卡。
-        _present=$(_dbus_prop "$_ril" org.ofono.SimManager Present)
+        _dbus_propv "$_ril" org.ofono.SimManager Present; _present=$_DPV
         # 【2026-10-25】ofono 链不可用（stub rild）→ 兜底 AT+CPIN?（直连，与射频无关）
         [ -n "$_present" ] || {
             case "$(/sbin/atcmd 'AT+CPIN?' 2>/dev/null)" in
@@ -2020,13 +2505,13 @@ api_get_sim() {
             esac
         }
         # Modem 接口的 Online（飞行态判据）一次 GetProperties 取到
-        _mdump=$(_dbus "$_ril" org.ofono.Modem.GetProperties)
-        _online=$(_prop_of "$_mdump" Online)
+        _dbusv "$_ril" org.ofono.Modem.GetProperties; _mdump=$_DBOUT
+        _prop_ofv "$_mdump" Online; _online=$_POV
         # 【2026-10-25】stub rild 下 ofono 的 Modem 视图是僵尸：Powered/Online 永远 false、
         # 不随射频更新（实测 AT+CFUN?=1、CREG 已注册 LTE，这里仍报 false）。非空的 stale
         # false 会骗过下面 [ -n "$_online" ] 兜底条件 → 面板显示「飞行模式/不在线」。
         # Powered=false 即陈旧标记（真 modem 通电时 ofono 报 true），清空改信 AT。
-        [ "$(_prop_of "$_mdump" Powered)" = "false" ] && _online=""
+        _prop_ofv "$_mdump" Powered; [ "$_POV" = "false" ] && _online=""
         # 【2026-10-25】ofono 链不可用 → 兜底 AT+CFUN?（+CFUN:1=online / 0=飞行）
         [ -n "$_online" ] || {
             case "$(/sbin/atcmd 'AT+CFUN?' 2>/dev/null)" in
@@ -2041,8 +2526,8 @@ api_get_sim() {
             # 原来直接用 Serial——那是 ofonod 启动时的快照，改串后永远不变，
             # 无卡时面板「当前 IMEI」就一直停在旧串号（2026-09-23 用户反馈）。
             # 读不到才退回 Serial。其余字段留空维持空槽快速路径。
-            _imei=$(_live_imei "$_ril")
-            [ -n "$_imei" ] || _imei=$(_prop_of "$_mdump" Serial)
+            _live_imeiv "$_ril"; _imei=$_LIVE_IMEI
+            [ -n "$_imei" ] || { _prop_ofv "$_mdump" Serial; _imei=$_POV; }
             # 全链失败（ofono 死 + atcmd 无回包）时退回配置记录值，与 api_siminfo
             # 同源（cfg_common_imei0/1）；cfg 是旧串，仅优于面板显示 "--"
             [ -n "$_imei" ] || _imei=$(_cfg_val cfg_common_imei$((_s - 1)))
@@ -2059,8 +2544,8 @@ api_get_sim() {
         else
             # IMEI 以实时值为准（理由见 _slot_imei 上方注释）：Serial 是 ofonod 启动时的
             # 快照，改串后不更新，会让面板一直显示旧串号
-            _imei=$(_live_imei "$_ril")
-            [ -n "$_imei" ] || _imei=$(_prop_of "$_mdump" Serial)
+            _live_imeiv "$_ril"; _imei=$_LIVE_IMEI
+            [ -n "$_imei" ] || { _prop_ofv "$_mdump" Serial; _imei=$_POV; }
             # 全链失败（ofono 死 + atcmd 无回包）时退回配置记录值，与 api_siminfo
             # 同源（cfg_common_imei0/1）；cfg 是旧串，仅优于面板显示 "--"
             [ -n "$_imei" ] || _imei=$(_cfg_val cfg_common_imei$((_s - 1)))
@@ -2070,28 +2555,40 @@ api_get_sim() {
             # tr -dc '0-9' 会把字母当分隔符截断，实时读取必然为空。
             # 配置里的登记值只在没卡时兜底（厂商 eSIM 场景），换自己的卡后
             # 登记值就是旧卡，优先信 ofono。
-            _simd=$(_dbus "$_ril" org.ofono.SimManager.GetProperties)
-            _live_cc=$(_prop_of "$_simd" CardIdentifier)
+            _dbusv "$_ril" org.ofono.SimManager.GetProperties; _simd=$_DBOUT
+            _prop_ofv "$_simd" CardIdentifier; _live_cc=$_POV
             _cc=$_live_cc
-            [ -n "$_cc" ] || _cc=$(_slot_iccid_cfg "$_s")
-            _imsi=$(_atdigits_slot "$_s" 'AT+CIMI')
+            [ -n "$_cc" ] || { _slot_iccid_cfgv "$_s"; _cc=$_SIC; }
+            _atdigits_slotv "$_s" 'AT+CIMI'; _imsi=$_ADIG
 
             # 运营商：AT+COPS? 在本机固件上返回垃圾值（实测槽1 "s"、槽2 "0"），
             # 面板会直接显示这个垃圾串。改从 ofono SimManager 取卡内签约 PLMN
             # （MCC+MNC，槽1 实测 460/07），取不到再用 IMSI 前 5 位推（IMSI 必以 MCC+MNC 开头）。
             # 顺带省掉一次 AT 往返（复用上面的 _simd，不再单独发 dbus）。
-            _plmn=$(_prop_of "$_simd" MobileCountryCode)$(_prop_of "$_simd" MobileNetworkCode)
+            _prop_ofv "$_simd" MobileCountryCode; _plmn=$_POV
+            _prop_ofv "$_simd" MobileNetworkCode; _plmn=$_plmn$_POV
             if [ -z "$_plmn" ]; then
-                _plmn=$(printf '%s' "$_imsi" | tr -dc '0-9' | cut -c1-5)
+                _plmn=${_imsi:0:5}
+                _plmn=${_plmn//[!0-9]/}
                 [ ${#_plmn} -ge 5 ] || _plmn=""
             fi
             # PLMN 优先映射中文名；未收录的 PLMN 用卡里写的运营商名兜底
-            _opn=$(_op_name "$_plmn")
-            [ "$_opn" = "$_plmn" ] && _opn=$(_op_spn_cn "$(_prop_of "$_simd" ServiceProviderName)")
+            _op_namev "$_plmn"; _opn=$_ON
+            if [ "$_opn" = "$_plmn" ]; then
+                _prop_ofv "$_simd" ServiceProviderName
+                _op_spn_cnv "$_POV"; _opn=$_OSPN
+            fi
             [ -n "$_opn" ] || _opn=--
-            _creg=$(_atval_slot "$_s" 'AT+CREG?' '+CREG')
-            _rstat=$(printf '%s' "$_creg" | cut -d, -f2 | tr -dc '0-9')
-            _csq=$(printf '%s' "$(_atval_slot "$_s" 'AT+CSQ' '+CSQ')" | cut -d, -f1 | tr -dc '0-9')
+            _atval_slotv "$_s" 'AT+CREG?' '+CREG'
+            _oifs=$IFS; IFS=,
+            set -- $_ASV
+            IFS=$_oifs
+            _rstat=${2:-}; _rstat=${_rstat//[!0-9]/}
+            _atval_slotv "$_s" 'AT+CSQ' '+CSQ'
+            _oifs=$IFS; IFS=,
+            set -- $_ASV
+            IFS=$_oifs
+            _csq=${1:-}; _csq=${_csq//[!0-9]/}
             # ★ 2026-12-18 用户 10 步方案 第4步「IMEI/ICCID/型号启动读一次」同理：
             #   本机号码(AT+CNUM)属于静态签约信息，卡不换就不会变。原来每 2s 采一次，
             #   实测几分钟内 158 次全是这条，是 AT 通道最大的浪费点。
@@ -2107,11 +2604,12 @@ api_get_sim() {
             _numkey="simnum_${_s}_${_numcc}"
             _numnegkey="simnumneg_${_s}_${_numcc}"
             if [ -n "$_numcc" ]; then
-                _num=$(_conf_get "$_numkey" 2>/dev/null)
+                _conf_getv "$_numkey"; _num=$_CGV
                 # 负缓存有效期判断
-                _numneg=$(_conf_get "$_numnegkey" 2>/dev/null)
+                _conf_getv "$_numnegkey"; _numneg=$_CGV
                 case "$_numneg" in ''|*[!0-9]*) _numneg=0 ;; esac
-                if [ "$_numneg" -gt 0 ] && [ $(( $(date +%s) - _numneg )) -lt 300 ]; then
+                _epoch_nowv
+                if [ "$_numneg" -gt 0 ] && [ $(( _EPOCH - _numneg )) -lt 300 ]; then
                     # 负缓存仍有效：这一拍不再发 AT
                     [ -n "$_num" ] || _num=""
                     _num_skip=1
@@ -2122,8 +2620,13 @@ api_get_sim() {
                 _num_skip=0
             fi
             if [ "$_num_skip" != "1" ] && [ -z "$_num" ]; then
-                _num=$(_atval_slot "$_s" 'AT+CNUM' '+CNUM' | cut -d, -f2 | tr -d '"')
-                _num=$(printf '%s' "$_num" | tr -dc '0-9+')
+                _atval_slotv "$_s" 'AT+CNUM' '+CNUM'
+                _oifs=$IFS; IFS=,
+                set -- $_ASV
+                IFS=$_oifs
+                _num=${2:-}
+                _num=${_num//\"/}
+                _num=${_num//[!0-9+]/}
                 if [ -n "$_numcc" ]; then
                     if [ -n "$_num" ]; then
                         # ① 拿到号码：永久缓存 + 清掉负缓存
@@ -2131,13 +2634,13 @@ api_get_sim() {
                         _conf_set "$_numnegkey" 0 2>/dev/null
                     else
                         # ② 没拿到：只记时间戳，300s 后自动重试
-                        _conf_set "$_numnegkey" "$(date +%s)" 2>/dev/null
+                        _epoch_nowv; _conf_set "$_numnegkey" "$_EPOCH" 2>/dev/null
                     fi
                 fi
             fi
             # _slot_tech_text 回 "制式|PS注册态"：PS 注册态来自 +CEREG，是 5G SA 下
             # 唯一可信的“有没有网”判据（_rstat 用的 +CREG 在 SA 下会回非标准 8）。
-            _tech_all=$(_slot_tech_text "$_s")
+            _slot_tech_textv "$_s"; _tech_all=$_STT
             _tech_text=${_tech_all%%|*}
             _psreg=${_tech_all##*|}
             # 老固件 / 回包不带 stat 时退回 CREG，至少不比原来差
@@ -2160,15 +2663,28 @@ api_get_sim() {
         _isact=false
         [ "$_acti" = "$_s" ] && _isact=true
 
-        _arr="$_arr{\"Slot\":$(_ext_slot "$_s"),\"Active\":$_isact,\"Flight\":$_isfly,\"Online\":\"$(_jesc "$_online")\",\"Present\":\"$(_jesc "$_present")\",\"Imei\":\"$(_jesc "$_imei")\",\"Iccid\":\"$(_jesc "$_cc")\",\"IccidLive\":\"$(_jesc "$_live_cc")\",\"Imsi\":\"$(_jesc "$_imsi")\",\"Phone\":\"$(_jesc "$_num")\",\"Operator\":\"$(_jesc "$_opn")\",\"Plmn\":\"$(_jesc "$_plmn")\",\"Reg\":\"${_rstat:-}\",\"PsReg\":\"${_psreg:-}\",\"ActText\":\"$(_jesc "$_tech_text")\",\"Csq\":\"${_csq:-}\",\"NetMode\":\"${_m:-}\",\"NetModeName\":\"$(_jesc "$(_netmode_name "$_m")")\"},"
+        # 2026-12-23 v3: 11 处 $(_jesc) 子壳 -> _jescv 内建（0 fork）
+        _jescv "$_online"; _j_on=$_JE
+        _jescv "$_present"; _j_pr=$_JE
+        _jescv "$_imei"; _j_im=$_JE
+        _jescv "$_cc"; _j_cc=$_JE
+        _jescv "$_live_cc"; _j_lc=$_JE
+        _jescv "$_imsi"; _j_si=$_JE
+        _jescv "$_num"; _j_nm=$_JE
+        _jescv "$_opn"; _j_op=$_JE
+        _jescv "$_plmn"; _j_pl=$_JE
+        _jescv "$_tech_text"; _j_tt=$_JE
+        _netmode_namev "$_m"; _jescv "$_NMNAME"; _j_mn=$_JE
+        _arr="$_arr{\"Slot\":$_s,\"Active\":$_isact,\"Flight\":$_isfly,\"Online\":\"$_j_on\",\"Present\":\"$_j_pr\",\"Imei\":\"$_j_im\",\"Iccid\":\"$_j_cc\",\"IccidLive\":\"$_j_lc\",\"Imsi\":\"$_j_si\",\"Phone\":\"$_j_nm\",\"Operator\":\"$_j_op\",\"Plmn\":\"$_j_pl\",\"Reg\":\"${_rstat:-}\",\"PsReg\":\"${_psreg:-}\",\"ActText\":\"$_j_tt\",\"Csq\":\"${_csq:-}\",\"NetMode\":\"${_m:-}\",\"NetModeName\":\"$_j_mn\"},"
     done
 
     # 【2026-10-25】TechPref 回退：stub rild 下 /ril_0 的 RadioSettings 直接 UnknownMethod，
     # _tech_pref 返回空 → 面板把活动槽画成「None」。空时退回 conf 里记的档位，再不行按自动。
-    _tp=$(_tech_pref "$_acti")
-    [ -n "$_tp" ] || _tp=$(_conf_get netmode_pref)
+    _tech_prefv "$_acti"; _tp=$_TP
+    _conf_getv netmode_pref; [ -n "$_tp" ] || _tp=$_CGV
     [ -n "$_tp" ] || _tp="NR 5G/LTE auto"
-    _body="{\"Code\":0,\"Error\":\"\",\"Data\":{\"ActiveSlot\":$_act,\"TechPref\":\"$(_jesc "$_tp")\",\"Slots\":[${_arr%,}]}}"
+    _jescv "$_tp"; _j_tp=$_JE
+    _body="{\"Code\":0,\"Error\":\"\",\"Data\":{\"ActiveSlot\":$_act,\"TechPref\":\"$_j_tp\",\"Slots\":[${_arr%,}]}}"
     # 切卡进行中不写快照：否则把中间态固化下来，切完面板会先显示「仅4G」(见 SWITCH_LOCK 说明)
     if ! _sim_switch_busy; then
         # ★ 2026-12-18 空值保护（修「切网络模式后 SIM 信息消失」）：
@@ -2176,10 +2692,14 @@ api_get_sim() {
         #   若旧快照里明明有卡，说明这是中间态而不是真拔卡，此时**不覆盖**快照，
         #   直接沿用旧值返回，面板就不会闪成空。
         #   判据：新结果里两槽 Present 都是 false，且旧快照里至少有一槽 true。
-        _new_has=$(printf '%s' "$_body" | grep -c '"Present":"true"')
-        if [ "${_new_has:-0}" = "0" ] && [ -s "$SIM_CACHE" ]; then
-            _old_has=$(grep -c '"Present":"true"' "$SIM_CACHE" 2>/dev/null)
-            case "$_old_has" in ''|*[!0-9]*) _old_has=0 ;; esac
+        # ★ 2026-12-23 v3b: 2×grep -c 子壳 -> 内建 case 命中（只需要「有没有」，0 fork）
+        _new_has=0
+        case "$_body" in *'"Present":"true"'*) _new_has=1 ;; esac
+        if [ "$_new_has" = 0 ] && [ -s "$SIM_CACHE" ]; then
+            _old_body=""
+            IFS= read -r _old_body 2>/dev/null < "$SIM_CACHE" || :
+            _old_has=0
+            case "$_old_body" in *'"Present":"true"'*) _old_has=1 ;; esac
             if [ "$_old_has" -gt 0 ]; then
                 # 保留旧快照与时间戳，本次直接回旧值（下一次请求继续尝试重算）
                 _out "$(cat "$SIM_CACHE" 2>/dev/null)"
@@ -2888,42 +3408,44 @@ _cells_win_merge() {
 
 # 输出小区数组 JSON，NR 在前、4G 在后（api_network 用首项判「NR 是否在线」）。
 # 数值都是 0.01 倍：-11168 -> -111.68 dBm
-_cells_json() {
-    # $1=内部槽号（默认当前活动槽）：小区测量按槽独立读取（见 CELL_CACHE_PREFIX 注释）
-    _slot=${1:-$(_active_slot)}
+_cells_jsonv() {
+    # ★ 2026-12-23 v3b：结果放 _CJ；去掉 cat 子壳与 _active_slot 子壳，包装 _cells_json 保留。
+    if [ -n "${1:-}" ]; then _slot=$1; else _active_slotv; _slot=$_ACT_SLOT; fi
     _cc=${CELL_CACHE_PREFIX}_${_slot}.json
     _csf=${CELL_STAMP_PREFIX}_${_slot}
-    _now=$(date +%s)
-    _ts=$(cat "$_csf" 2>/dev/null)
+    _epoch_nowv; _now=$_EPOCH
+    _ts=""
+    read -r _ts 2>/dev/null < "$_csf" || :
+    _ts=${_ts%$'\r'}
+    case "$_ts" in ''|*[!0-9]*) _ts="" ;; esac
     if [ "$CELL_FRESH" = 0 ] && [ -f "$_cc" ] && [ -n "$_ts" ]; then
-        [ $((_now - _ts)) -lt "$CELL_TTL" ] && { cat "$_cc"; return 0; }
+        if [ $((_now - _ts)) -lt "$CELL_TTL" ]; then
+            _CJ=""
+            IFS= read -r _CJ 2>/dev/null < "$_cc" || :
+            return 0
+        fi
     fi
-
-    # $2=fast(1=首页快速模式:邻区只采1次;0/空=锁定页完整模式:4次重试)
     _nr=$(_nr_cells_json "$_slot" "${2:-0}")
-    # NR 数组为空时（纯 LTE / 无 NR 覆盖）4G 首项才是服务小区
     case "$_nr" in
         ''|'[]') _lte=$(_lte_cells_json "$_slot" 1) ;;
         *)       _lte=$(_lte_cells_json "$_slot" 0) ;;
     esac
-
-    # ★2026-12-17：合并 10s 滑动窗口（最近 10 秒刷新过的小区都保留在列表里），
-    #   不再直接用本轮结果覆盖；新扫到的排前、旧的最多保留 10 秒。
-    _now=$(date +%s)
+    _epoch_nowv; _now=$_EPOCH
     _o=$(_cells_win_merge "$_slot" "$_now" "$_nr" "$_lte")
-
-    # ★ 2026-12-15 修「频段经常更新不出来」：AT 偶发失败会采到空 []，
-    #   旧逻辑把空结果写缓存并刷新时间戳 → 接下来 TTL 内(5s)全是空，
-    #   叠加 net 缓存 8s，用户感知连续 8 秒频段为空。改为：
-    #   空结果不写缓存、不更新时间戳，保留上一次有效值；下次请求立刻重采。
     if [ "$_o" = "[]" ]; then
-        [ -f "$_cc" ] && cat "$_cc" || printf '[]'
+        if [ -f "$_cc" ]; then
+            _CJ=""
+            IFS= read -r _CJ 2>/dev/null < "$_cc" || :
+        else
+            _CJ='[]'
+        fi
         return 0
     fi
     printf '%s' "$_o" > "$_cc"
     printf '%s' "$_now" > "$_csf"
-    printf '%s' "$_o"
+    _CJ=$_o
 }
+_cells_json() { _cells_jsonv "$@"; printf '%s' "$_CJ"; }
 
 # 5G 小区：AT+SPENGMD=0,14,2 的回显是 11 组「按小区排列」的数组，实测语义：
 #   组1=Band  组2=ARFCN  组3=PCI  组4=RSRP  组5=RSRQ  组6=SINR
@@ -3130,12 +3652,22 @@ api_cell_scan() {
     # （Band41/PCI302），面板邻区列表就"凭空有小区"（2026-09-23 用户反馈）。
     # 先查 CEREG/CGREG 的 stat，非 1/5 直接回空并清缓存。stat 读空（AT 偶发失败）
     # 不动，维持原逻辑防闪断。与 api_network 一样，AT 必须发往当前活动槽的 ril。
-    _slot_now=$(_active_slot)
+    _active_slotv; _slot_now=$_ACT_SLOT
     # 锁定状态与会话无关：哪怕已脱网（锁了不存在的小区）也要回给前端，
     # 用户正是靠这条才看得出「我锁的是 1350/176，现在根本没驻留」。
     _locks=$(_cell_locks_json)
-    _st=$(printf '%s' "$(_atval_slot "$_slot_now" 'AT+CEREG?' '+CEREG')" | cut -d, -f2 | tr -dc '0-9')
-    [ -n "$_st" ] || _st=$(printf '%s' "$(_atval_slot "$_slot_now" 'AT+CGREG?' '+CGREG')" | cut -d, -f2 | tr -dc '0-9')
+    _atval_slotv "$_slot_now" 'AT+CEREG?' '+CEREG'
+    _oifs=$IFS; IFS=,
+    set -- $_ASV
+    IFS=$_oifs
+    _st=${2:-}; _st=${_st//[!0-9]/}
+    if [ -z "$_st" ]; then
+        _atval_slotv "$_slot_now" 'AT+CGREG?' '+CGREG'
+        _oifs=$IFS; IFS=,
+        set -- $_ASV
+        IFS=$_oifs
+        _st=${2:-}; _st=${_st//[!0-9]/}
+    fi
     case "$_st" in
         1|5|'') ;;
         *)
@@ -3144,7 +3676,7 @@ api_cell_scan() {
             return 0
             ;;
     esac
-    _cells=$(_cells_json "$_slot_now")
+    _cells_jsonv "$_slot_now"; _cells=$_CJ
     if [ "$_cells" = "[]" ]; then
         _ok "{\"Cells\":[],\"Locks\":$_locks,\"Msg\":\"本次扫描没有数据：设备无 SIM / 无信号时 modem 不返回邻区\"}"
     else
@@ -3170,7 +3702,7 @@ _cell_sel() {
 # （这台机器只有 2 核，AT 通道还只有一条，能省就省）。锁/解锁后会主动 rm 掉。
 _cell_locks_json() {
     _f=/tmp/.devcg_locks.json
-    _now=$(date +%s)
+    _epoch_nowv; _now=$_EPOCH
     if [ -s "$_f" ]; then
         _ts=$(sed -n '1p' "$_f" 2>/dev/null)
         _j=$(sed -n '2p' "$_f" 2>/dev/null)
@@ -3408,6 +3940,35 @@ _wifi6_is_new() {
     [ -f "$_HAP6" ] && ! command -v atcmd >/dev/null 2>&1
 }
 
+# ★★ 2026-12-23 方案 A：老机 AP 交回 connman/wpa_supplicant（与参考机一致）。
+#   判据：connmanctl + wpa_cli + connman settings 都在（老机）。
+#   此模式下 wifi 实际参数看 wpa_cli status + fyapp.conf/settings，不能再读
+#   历史残留的 /var/run/fyapp_hostapd.conf（里面 channel=36 会误导面板）。
+_wifi_cm_mode() {
+    if [ -x /usr/bin/connmanctl ] || command -v connmanctl >/dev/null 2>&1; then
+        if [ -x /usr/sbin/wpa_cli ] || command -v wpa_cli >/dev/null 2>&1; then
+            [ -f "$HS_SETTINGS" ] && return 0
+        fi
+    fi
+    return 1
+}
+
+_wpa_status() {
+    if [ -x /usr/sbin/wpa_cli ]; then
+        /usr/sbin/wpa_cli -i wlan0 status 2>/dev/null < /dev/null
+    elif command -v wpa_cli >/dev/null 2>&1; then
+        wpa_cli -i wlan0 status 2>/dev/null < /dev/null
+    fi
+}
+
+_cm_ctl() {
+    if [ -x /usr/bin/connmanctl ]; then
+        /usr/bin/connmanctl "$@" < /dev/null 2>&1
+    elif command -v connmanctl >/dev/null 2>&1; then
+        connmanctl "$@" < /dev/null 2>&1
+    fi
+}
+
 # 当前频段生效的 hostapd 配置（5G=compat / 2.4G=hostapd_2g）
 _wifi6_active_conf() {
     _mc=$(_conf_get hotspot_mode)
@@ -3470,7 +4031,21 @@ api_wifi_info() {
     #   面板读不到真实SSID/密码(用户报「WiFi账号被改/显示不出来」)。
     #   SSID 持久源是 /var/lib/connman/settings 的 Tethering.Identifier，
     #   hotspot.sh 据此生成 /var/run/fyapp_hostapd.conf 供 hostapd 实际使用。
-    if ! _wifi6_is_new; then
+    if _wifi_cm_mode; then
+        # 方案 A：老机实际生效参数从 wpa_cli status 取（freq/ssid），密码/模式/隐藏/
+        # 最大连接/ACL 从 fyapp.conf 回退 settings（_wifi_conf 已实现）。
+        _hssid=""; _hpass=""; _hhide=""; _hmax=""; _hchan=""; _hfreq=""
+        _wst=$(_wpa_status)
+        _hssid=$(printf '%s\n' "$_wst" | sed -n 's/^ssid=//p' | tail -n 1)
+        _hfreq=$(printf '%s\n' "$_wst" | sed -n 's/^freq=//p' | tail -n 1 | tr -dc '0-9')
+        if [ -n "$_hfreq" ]; then
+            if [ "$_hfreq" -ge 5000 ] 2>/dev/null; then
+                _hchan=$(( (_hfreq - 5000) / 5 ))
+            elif [ "$_hfreq" -ge 2412 ] 2>/dev/null; then
+                _hchan=$(( (_hfreq - 2407) / 5 ))
+            fi
+        fi
+    elif ! _wifi6_is_new; then
         _HAP=/var/run/fyapp_hostapd.conf
         [ -f "$_HAP" ] || _HAP=/etc/hostapd.conf
     elif [ "$_hmode_conf" = "2.4G" ] || [ "$_hmode_conf" = "2.4" ]; then
@@ -3480,13 +4055,15 @@ api_wifi_info() {
         _HAP=/mnt/data/hostapd_compat.conf
         [ -f "$_HAP" ] || _HAP=/mnt/data/hostapd_5g.conf
     fi
-    _hssid=$(sed -n 's/^ssid=//p' "$_HAP" 2>/dev/null | tail -n 1)
-    _hpass=$(sed -n 's/^wpa_passphrase=//p' "$_HAP" 2>/dev/null | tail -n 1)
-    _hhide=$(sed -n 's/^ignore_broadcast_ssid=//p' "$_HAP" 2>/dev/null | tail -n 1 | tr -dc '0-9')
-    _hmax=$(sed -n 's/^max_num_sta=//p' "$_HAP" 2>/dev/null | tail -n 1 | tr -dc '0-9')
-    # 实际运行信道/频段：hostapd_cli 的状态最权威（ACS 选完后的值）
-    _hchan=$(hostapd_cli -p /mnt/data -i wlan0 status 2>/dev/null | sed -n 's/^channel=//p' | tail -n 1 | tr -dc '0-9')
-    _hfreq=$(hostapd_cli -p /mnt/data -i wlan0 status 2>/dev/null | sed -n 's/^freq=//p' | tail -n 1 | tr -dc '0-9')
+    if ! _wifi_cm_mode; then
+        _hssid=$(sed -n 's/^ssid=//p' "$_HAP" 2>/dev/null | tail -n 1)
+        _hpass=$(sed -n 's/^wpa_passphrase=//p' "$_HAP" 2>/dev/null | tail -n 1)
+        _hhide=$(sed -n 's/^ignore_broadcast_ssid=//p' "$_HAP" 2>/dev/null | tail -n 1 | tr -dc '0-9')
+        _hmax=$(sed -n 's/^max_num_sta=//p' "$_HAP" 2>/dev/null | tail -n 1 | tr -dc '0-9')
+        # 实际运行信道/频段：hostapd_cli 的状态最权威（ACS 选完后的值）
+        _hchan=$(hostapd_cli -p /mnt/data -i wlan0 status 2>/dev/null | sed -n 's/^channel=//p' | tail -n 1 | tr -dc '0-9')
+        _hfreq=$(hostapd_cli -p /mnt/data -i wlan0 status 2>/dev/null | sed -n 's/^freq=//p' | tail -n 1 | tr -dc '0-9')
+    fi
 
     _ssid=$(_wifi_conf hotspot_ssid Identifier)
     _pwd=$(_wifi_conf hotspot_pass Passphrase)
@@ -3521,11 +4098,17 @@ api_wifi_info() {
 
     # 期望信道以本地配置为准：热点关闭时 connman 会把信道清零
     [ -n "$_ech" ] || { if [ "$_mode" = "5G" ]; then _ech=$_ch5; else _ech=$_ch2; fi; }
+    if [ -z "$_ech" ] && _wifi_cm_mode; then
+        _ech=$(_conf_get hotspot_channel); _ech=$(printf '%s' "$_ech" | tr -dc '0-9')
+    fi
     [ -n "$_ech" ] || _ech=0
 
     # 期望带宽（MHz）：0=自动/默认；本程序按频段与信道自动收敛
     _ebw=$(_conf_get hotspot_bandwidth)
     _ebw=$(printf '%s' "$_ebw" | tr -dc '0-9')
+    if [ -z "$_ebw" ] && _wifi_cm_mode; then
+        if [ "$_mode" = "5G" ]; then _ebw=80; else _ebw=20; fi
+    fi
 
     _auto=$(_conf_get hotspot_autostart)
     [ "$_auto" = "0" ] && _auto=false || _auto=true
@@ -4140,8 +4723,13 @@ api_dhcp_get() {
     # ★ 2026-10-25: 面板 DHCP 页一直显示"起始/结束"为空 —— 因为 fyapp.conf 里根本
     #   没有 dhcp_pool(只在用户改过时才写)，而实际生效的是运行时生成的 udhcpd 配置。
     #   缺哪段就从运行配置回退，保证面板看到的与真实下发的地址池一致(不会误导排障)。
-    [ -n "$_s" ] || _s=$(sed -n 's/^start[[:space:]]\+//p' /var/run/fyapp_udhcpd.conf 2>/dev/null | tail -n 1 | tr -d '\r')
-    [ -n "$_e" ] || _e=$(sed -n 's/^end[[:space:]]\+//p' /var/run/fyapp_udhcpd.conf 2>/dev/null | tail -n 1 | tr -d '\r')
+    # ★★ 2026-12-23 方案 A：connman 接管时 DHCP 由 connmand 出，旧 udhcpd.conf 是残留
+    #   （里面的 start/end 可能已被用户改过、与 connman 实际下发不一致），connman 模式
+    #   不回退读它；地址池真值来自 Tethering.DHCP / dhcp_pool（上面已取）。
+    if ! _wifi_cm_mode; then
+        [ -n "$_s" ] || _s=$(sed -n 's/^start[[:space:]]\+//p' /var/run/fyapp_udhcpd.conf 2>/dev/null | tail -n 1 | tr -d '\r')
+        [ -n "$_e" ] || _e=$(sed -n 's/^end[[:space:]]\+//p' /var/run/fyapp_udhcpd.conf 2>/dev/null | tail -n 1 | tr -d '\r')
+    fi
     _ok "{\"Ip\":\"$(_jesc "$_ip")\",\"Mask\":\"$(_jesc "$_mask")\",\"Start\":\"$(_jesc "$_s")\",\"End\":\"$(_jesc "$_e")\",\"Ttl\":\"$(_jesc "$_ttl")\"}"
 }
 
@@ -4503,8 +5091,31 @@ force_40mhz=1
         sed -i "s#^[[:space:]]*TetheringPassphrase[[:space:]]*=.*#  TetheringPassphrase = #" /mnt/data/fy/config/wifiinfo 2>/dev/null
         _did="$_did wifiinfo(SSID/密码) "
     }
-    [ -f /var/lib/wifi/hostapd.deny ] && { : > /var/lib/wifi/hostapd.deny; _did="${_did}黑名单 "; }
-    [ -f /var/lib/wifi/hostapd.accept ] && { : > /var/lib/wifi/hostapd.accept; _did="${_did}白名单 "; }
+    # ★★ 2026-12-23 方案 A：connman 的名单文件由 connmanctl 维护（带两行 # 注释头），
+    #   直接 `: >` 会丢注释头且内存 ACL 未同步（下次 connmanctl 操作又会把旧 MAC 写回）。
+    #   connman 模式逐条 connmanctl 移除并保留注释头；旧 hostapd 模式保持原样清空。
+    if _wifi_cm_mode; then
+        for _af in deny accept; do
+            _tf=/var/lib/wifi/hostapd.$_af
+            [ -f "$_tf" ] || continue
+            if [ "$_af" = "deny" ]; then _cm_ctl TetheringAclMode 0 >/dev/null 2>&1; else _cm_ctl TetheringAclMode 1 >/dev/null 2>&1; fi
+            while IFS= read -r _al || [ -n "$_al" ]; do
+                case "$_al" in ''|\#*) continue ;; esac
+                _am=${_al%% *}; _am=$(printf '%s' "$_am" | tr 'A-Z' 'a-z')
+                case "$_am" in ??:??:??:??:??:??) ;; *) continue ;; esac
+                if [ "$_af" = "deny" ]; then _cm_ctl BlackListRemove "$_am" >/dev/null 2>&1
+                else _cm_ctl WhiteListRemove "$_am" >/dev/null 2>&1; fi
+            done < "$_tf"
+            # 兜底：仅保留 # 注释行（若 connman 未清干净）
+            sed -i '/^#/!d' "$_tf" 2>/dev/null
+            [ "$_af" = "deny" ] && _did="${_did}黑名单 " || _did="${_did}白名单 "
+        done
+        # 复位后 ACL 模式回到出厂默认 blacklist（上面为删 accept 临时切过 whitelist）
+        _cm_ctl TetheringAclMode 0 >/dev/null 2>&1
+    else
+        [ -f /var/lib/wifi/hostapd.deny ] && { : > /var/lib/wifi/hostapd.deny; _did="${_did}黑名单 "; }
+        [ -f /var/lib/wifi/hostapd.accept ] && { : > /var/lib/wifi/hostapd.accept; _did="${_did}白名单 "; }
+    fi
     # 热点配置（SSID/密码/频段/信道/带宽/最大连接数/ACL/DHCP 池）全部存在 fyapp.conf，
     # 上面删掉 fyapp.conf 即已复位，无需再动 connman。
     _did="${_did}DHCP/热点配置 "
@@ -4746,7 +5357,7 @@ fi
 # 没人用就完全不采集。必须写 epoch 而不是 touch —— touch 出来的是 0 字节空文件，
 # 读到的最近请求时间就是空，采集器会把「有人用」误判成「没人用」永远不采（已踩坑）。
 if [ "$CGI_MODE" = 1 ]; then
-    date +%s > "$REQ_STAMP" 2>/dev/null
+    _epoch_nowv; printf '%s' "$_EPOCH" > "$REQ_STAMP" 2>/dev/null
 fi
 
 case "$QUERY_STRING" in
