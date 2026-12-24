@@ -1,8 +1,8 @@
 {
-  "version": "1.5.149",
+  "version": "1.5.150",
   "platform": "",
   "released": "2026-12-24",
-  "note": "修复NSA指示灯:state.sh CSCON多行解析(任一行access=8)+禁用不可靠快照快路;led.sh NSA下4G+5G双绿(原厂SA仍只5G绿)",
+  "note": "纯4G断网最终根因修复(netmode_zero_heal)同步+dev.cgi对齐稳定机空闲槽恒0",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -72,7 +72,7 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "601572eece35867ba4ddcf7055988354557f6440787d6fd86083d7685de00a34"
+      "sha256": "4bc37081d732c338a697f648f1f1e8e171f6063aeab573089ba354e3a6642655"
     },
     {
       "path": "/home/root/fyapp/fyapp",
@@ -87,7 +87,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "ca6b1da8779123046bff9495fcb1327523b52e7a5486e54f62f7c44ac4ddb8eb"
+      "sha256": "b7a4a77b54e5d04735a6121dd0b56bba44ab6efc217cc95d71145aadc293b070"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
@@ -142,7 +142,7 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files/net.sh",
-      "sha256": "6e35530cfb7dfb7da813acf563a3dafefad073e0e813aa4dbe005f9b68b582f1"
+      "sha256": "5b9b2965089407b7beac9b53cbd24cb83bcd484e26a7fac2abb9e659898b9d31"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
