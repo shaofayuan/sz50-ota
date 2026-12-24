@@ -916,7 +916,8 @@ netmode_zero_heal() {
     _epoch_now; _now=$_EP
     _chk=""; read -r _chk 2>/dev/null < "$NETMODE_CHK_TS" || :
     case "$_chk" in ''|*[!0-9]*) _chk=0 ;; esac
-    [ $((_now - _chk)) -ge 60 ] 2>/dev/null || return 0
+    # 10s 检查节拍（与 net_supervise 同拍；稳态 0,x 不写 AT，零额外开销）
+    [ $(($_now - _chk)) -ge 10 ] 2>/dev/null || return 0
     printf '%s\n' "$_now" > "$NETMODE_CHK_TS" 2>/dev/null
     _np=$(/sbin/atcmd 'AT+SPTESTMODE?' 2>/dev/null)
     case "$_np" in
@@ -928,43 +929,47 @@ netmode_zero_heal() {
     [ -n "$_np" ] || return 0
     _n1=${_np%%,*}; _n1=${_n1//[!0-9]/}
     case "$_np" in *,*) _n2=${_np#*,}; _n2=${_n2%%,*}; _n2=${_n2//[!0-9]/} ;; *) _n2="" ;; esac
-    # ★★ 2026-12-24 修复「只有4G基站时断网」最终根因：
-    #   只有**数据卡槽**档位=0 才是需要纠正的非法值；非数据卡槽(让位槽)=0 是合法的
-    #   「不启用搜网」态（与稳定机一致）。原来把任一槽=0 都当非法、按默认 131,3 写回
-    #   → 把非数据槽1 从 0 拉成 131(带NR搜网)，在纯4G覆盖下槽1反复搜网失败与槽2
-    #   争抢射频/基带，周期性打断槽2 的 PDP 用户面(实测双向对照100%复现)。
-    #   故这里只认数据卡槽的 0，另一槽为 0 一律放行不纠正。
     _dz=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null)
     case "$_dz" in *'"/ril_1"'*) _dslot=2 ;; *) _dslot=1 ;; esac
     case "$_dslot" in
-        1) case "$_n1" in 0) ;; *) return 0 ;; esac ;;
-        *) case "$_n2" in 0) ;; *) return 0 ;; esac ;;
+        1) _data=$_n1; _idle=$_n2 ;;
+        *) _data=$_n2; _idle=$_n1 ;;
     esac
+    # ★★ 2026-12-24 用户定「非数据槽恒 0，切模式只写当前数据卡」(对齐稳定机 0,3 稳态)：
+    #   老机 RIL 在 SetProperty TechnologyPreference 时会把非数据槽写成让位值 1/3/131
+    #   (如切 NSA 后 1,131)。纯4G覆盖下非数据槽一旦非0就反复搜网争抢射频/基带，
+    #   打断数据槽 PDP 用户面 → ping 100% 丢包但 CEREG/CGATT/CGACT/路由全正常(假在线)。
+    #   双向对照坐实唯一变量=非数据槽是否0：0,131/0,3/0,900 稳定，1,131/3,3/131,3 必断。
+    #   故守护无条件把非数据槽保持为 0(不启用搜网)，数据槽档位保持用户所选不变
+    #   (不重启射频、不动NV、不破坏 NSA/SA 语义)。稳态 0,x 时 _idle=0 直接返回，零写。
+    _need=0
+    if [ -n "$_idle" ] && [ "$_idle" != 0 ]; then
+        _need=1
+    fi
+    # 数据槽=0(非法，搜不到网)→ 按 conf 恢复，非数据槽仍恒 0
+    if [ -z "$_data" ] || [ "$_data" = 0 ]; then
+        _conf_get_raw netmode_pref; _pref=$_CGV
+        case "$_pref" in
+            "NR 5G only")                  _mode=128 ;;
+            "NR 5G/LTE/GSM/WCDMA auto")    _mode=134 ;;
+            "NSA only")                    _mode=900 ;;
+            "LTE only")                    _mode=3 ;;
+            *)                             _mode=131 ;;
+        esac
+        _data=$_mode
+        _need=1
+    fi
+    [ "$_need" = 1 ] || return 0
+    # 写操作限速 10s（与检查同拍，稳态不写；仅 RIL 刚把非数据槽改非0 时写一次）
     _last=""; read -r _last 2>/dev/null < "$NETMODE_HEAL_MARK" || :
     case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-    [ $((_now - _last)) -lt 60 ] 2>/dev/null && return 0
+    [ $(($_now - _last)) -ge 10 ] 2>/dev/null || return 0
     printf '%s\n' "$_now" > "$NETMODE_HEAL_MARK" 2>/dev/null
-    # 按配置的目标档位纠正；无配置默认 131,3
-    _conf_get_raw netmode_pref; _pref=$_CGV
-    # ★ 按数据卡槽决定让位对：数据卡槽=目标码，另一槽=3让位。
-    #   写死131,3会在数据卡是槽2时把它压成仅4G(用户报障根因)。
-    _dc=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null)
-    case "$_dc" in *'"/ril_1"'*) _slot=2 ;; *) _slot=1 ;; esac
-    case "$_pref" in
-        "NR 5G only")                  _mode=128 ;;
-        "NR 5G/LTE/GSM/WCDMA auto")    _mode=134 ;;
-        "NSA only")                    _mode=900 ;;
-        "LTE only")                    _mode=3 ;;
-        *)                             _mode=131 ;;
-    esac
-    if [ "$_mode" = 3 ]; then
-        case "$_slot" in 1) _pair='3,131' ;; *) _pair='131,3' ;; esac
-    else
-        case "$_slot" in 1) _pair="$_mode,3" ;; *) _pair="3,$_mode" ;; esac
-    fi
+    case "$_dslot" in 1) _pair="$_data,0" ;; *) _pair="0,$_data" ;; esac
     /sbin/atcmd "AT+SPTESTMODE=$_pair" >/dev/null 2>&1
-    logi "网络档位自愈: 读到0, 数据卡槽$_slot 写回 $_pair"
+    logi "非数据槽归0: 数据槽$_dslot 档位$_data -> $_pair"
 }
+
 
 # 充电上限（2026-12-15 简化）：只设 batt_chg_max（默认100）。
 # 达到上限 → 写 constant_charge_current=0 停充（USB 直供电）；
