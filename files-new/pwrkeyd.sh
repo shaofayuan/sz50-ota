@@ -213,11 +213,9 @@ mkdir -p "$RUNDIR" 2>/dev/null
 # 注意: 每条日志后 sync —— PMIC 硬复位是"拔电", ubifs 未 commit(默认约 5s)的
 #       日志会整条丢掉, 上一次排障就是被这个坑到. 调试期必须开 LOG_SYNC.
 log() {
-    local _u _ts
+    local _u
     read _u _ < /proc/uptime 2>/dev/null
-    # 2026-12-23 性能: $(date) 子壳 -> bash 内建 strftime(0 fork)
-    printf -v _ts '%(%F %T)T' -1 2>/dev/null || _ts=$(date '+%F %T')
-    printf '[%s u=%s] %s\n' "$_ts" "${_u/./}" "$*"
+    printf '[%s u=%s] %s\n' "$(date '+%F %T')" "${_u/./}" "$*"
     [ "$LOG_SYNC" = "1" ] && sync 2>/dev/null
     return 0
 }
@@ -352,29 +350,21 @@ is_running() {
 # 只认 cmdline 以 "dd" 开头、且(命令行写了 event0 或 fd0 指向 event0)的进程 ——
 # 这样就不会把 "某条 shell 的命令行里恰好写了 event0 字样" 误算进来(踩过一次).
 count_evdev_readers() {
-    # 2026-12-23 性能: 原来每个 /proc/<pid> 一个 tr 子壳(+ readlink), 实测单次
-    #   ~290 fork（心跳每 30s 一次, 把整机 fork 抬高一截）。改为全内建:
-    #     · /proc/<pid>/comm 内建 read 判 "dd"（0 fork）; 非 dd 直接跳过
-    #     · cmdline 内建 read（0 fork）
-    #     · fd0 用 bash 内建 [ -ef ] 判与 $EVDEV 同 inode（替代 readlink）
-    #   结果同时放全局 _CEV_N, 调用方可免 $( ) 子壳.
-    local _p _c _n=0
+    local _p _c _l _n=0
     for _p in /proc/[0-9]*; do
-        _c=""
-        IFS= read -r _c 2>/dev/null < "$_p/comm" || :
-        [ "$_c" = "dd" ] || continue
-        _c=""
-        IFS= read -r _c 2>/dev/null < "$_p/cmdline" || :
+        # 进程可能在 glob 展开后、读之前就退出了 => 重定向报错. 必须把整条赋值的
+        # stderr 一起丢掉(只在 tr 上加 2>/dev/null 挡不住 shell 自己的重定向报错).
+        _c=$( { tr -d '\000' < "$_p/cmdline"; } 2>/dev/null )
         case "$_c" in
             dd*event0*) _n=$((_n + 1)) ;;   # 老写法: dd if=<event0>
             dd*)
                 # 新写法用常开 fd (dd bs=24 count=1 <&3, 见 run_loop): cmdline 里
                 # 不再有 event0, 只能看它的 fd0 指向哪 —— 指向 event0 才算读者.
-                if [ "$_p/fd/0" -ef "$EVDEV" ] 2>/dev/null; then _n=$((_n + 1)); fi
+                _l=$( { readlink "$_p/fd/0"; } 2>/dev/null )
+                case "$_l" in *event0) _n=$((_n + 1)) ;; esac
                 ;;
         esac
     done
-    _CEV_N=$_n
     printf '%s' "$_n"
 }
 
@@ -683,30 +673,13 @@ resetfire_timer() {
 #   (a) 守护早就死了/被杀了, 还是
 #   (b) 守护活着且正在读事件, 只是没到触发条件.
 heartbeat_loop() {
-    local _me=$1 _n _ts _z _w=0 _hb_s=${HB_SEC:-30} _ff=/tmp/.pwrkeyd_hb.fifo
-    case "$_hb_s" in ''|*[!0-9]*) _hb_s=30 ;; esac
-    [ "$_hb_s" -ge 1 ] 2>/dev/null || _hb_s=5
-    # 2026-12-23 性能: 用 FIFO + bash 内建 read -t 代替 sleep(1 fork/30s);
-    #   ⚠ 不能用 /dev/zero —— read -t 在 /dev/zero 上立刻返回空串 => 100% 忙转烧 CPU.
-    #   O_RDWR 打开(exec 9<>)自己持有写端, 不会 EOF, 才会真正睡满 _hb_s.
-    rm -f "$_ff" 2>/dev/null
-    if mkfifo "$_ff" 2>/dev/null && exec 9<>"$_ff" 2>/dev/null; then
-        _w=1
-        trap 'rm -f /tmp/.pwrkeyd_hb.fifo 2>/dev/null' EXIT
-        trap 'rm -f /tmp/.pwrkeyd_hb.fifo 2>/dev/null; exit 0' TERM INT
-    fi
+    local _me=$1 _n
     while [ -d "/proc/$_me" ]; do
-        if [ "$_w" = "1" ]; then
-            read -t "$_hb_s" _z <&9 2>/dev/null || :
-        else
-            sleep "$_hb_s" 2>/dev/null || sleep 5
-        fi
+        sleep "$HB_SEC" 2>/dev/null || sleep 5
         [ -d "/proc/$_me" ] || break
-        count_evdev_readers >/dev/null 2>&1; _n=$_CEV_N
-        printf -v _ts '%(%F %T)T' -1 2>/dev/null || _ts=$(date '+%F %T')
-        raw "[$_ts] [hb] daemon=$_me alive readers=$_n"
+        _n=$(count_evdev_readers)
+        raw "[$(date '+%F %T')] [hb] daemon=$_me alive readers=$_n"
     done
-    if [ "$_w" = "1" ]; then exec 9<&- 2>/dev/null; rm -f "$_ff" 2>/dev/null; fi
 }
 
 # ============================== 电源路径门控 ================================
@@ -715,18 +688,15 @@ heartbeat_loop() {
 # 目的: 拔插充电器会在 event0 上注入伪 KEY_POWER, 变化后 CHG_GUARD_SEC 秒内
 #       收到的电源键事件一律忽略, 避免被误判成长按关机.
 pp_state() {
-    # 2026-12-23 性能: 2x$(cat) 子壳（每 1s 一次 = ~4 fork/s）-> 内建 read(0 fork)
-    local _u="" _c=""
-    IFS= read -r _u 2>/dev/null < /sys/class/power_supply/usb/online || :
-    IFS= read -r _c 2>/dev/null < /sys/class/power_supply/sgm4154x-charger/online || :
-    _PPS="$_u$_c"
+    _u=$(cat /sys/class/power_supply/usb/online 2>/dev/null)
+    _c=$(cat /sys/class/power_supply/sgm4154x-charger/online 2>/dev/null)
     printf '%s%s' "$_u" "$_c"
 }
 
 chg_guard_hold() {          # return 0 = 命中门控, 应忽略本次按键
     [ "$CHG_GUARD_SEC" -gt 0 ] 2>/dev/null || return 1
     [ -f "$PPFILE" ] || return 1
-    _last=""; IFS= read -r _last 2>/dev/null < "$PPFILE" || :
+    _last=$(cat "$PPFILE" 2>/dev/null)
     case "$_last" in ''|*[!0-9]*) return 1 ;; esac
     _now=$(cs_now)
     _d=$((_now - _last))
@@ -766,26 +736,15 @@ chg_guard_hold() {          # return 0 = 命中门控, 应忽略本次按键
 }
 
 powerpath_loop() {
-    local _me=$1 _cur _prev _z _w=0 _ff=/tmp/.pwrkeyd_pp.fifo
-    pp_state >/dev/null 2>&1; _prev=$_PPS
+    local _me=$1 _cur _prev
+    _prev=$(pp_state)
     # v1.11: 启动时不再无条件写 PPFILE —— 那会让开机瞬间平白多一段门控期,
     #        而开机宽限(GRACE_SEC)已经覆盖了那段时间。
     rm -f "$PPGUARDHITS" 2>/dev/null
-    # 2026-12-23 性能: sleep 1 外部进程(1 fork/s) -> FIFO + 内建 read -t 1(0 fork, 0 CPU)
-    rm -f "$_ff" 2>/dev/null
-    if mkfifo "$_ff" 2>/dev/null && exec 9<>"$_ff" 2>/dev/null; then
-        _w=1
-        trap 'rm -f /tmp/.pwrkeyd_pp.fifo 2>/dev/null' EXIT
-        trap 'rm -f /tmp/.pwrkeyd_pp.fifo 2>/dev/null; exit 0' TERM INT
-    fi
     while [ -d "/proc/$_me" ]; do
-        if [ "$_w" = "1" ]; then
-            read -t 1 _z <&9 2>/dev/null || :
-        else
-            sleep 1 2>/dev/null || sleep 2
-        fi
+        sleep 1 2>/dev/null || sleep 2
         [ -d "/proc/$_me" ] || break
-        pp_state >/dev/null 2>&1; _cur=$_PPS
+        _cur=$(pp_state)
         if [ "$_cur" != "$_prev" ]; then
             _prev="$_cur"
             rm -f "$PPGUARDHITS" 2>/dev/null
@@ -800,7 +759,6 @@ powerpath_loop() {
             fi
         fi
     done
-    if [ "$_w" = "1" ]; then exec 9<&- 2>/dev/null; rm -f "$_ff" 2>/dev/null; fi
 }
 
 # ============================== 主循环 ======================================
@@ -910,8 +868,7 @@ run_loop() {
             if chg_guard_hold; then
                 # 刚拔电: 判为充电器拔出产生的伪按键, 完全当作没发生
                 _down=0
-                _h=""; IFS= read -r _h 2>/dev/null < "$PPGUARDHITS" || :
-                _h=${_h%% *}
+                _h=$(cat "$PPGUARDHITS" 2>/dev/null | awk '{print $1}')
                 case "$_h" in ''|*[!0-9]*) _h=0 ;; esac
                 printf '%s %s\n' "$((_h + 1))" "$_now" > "$PPGUARDHITS" 2>/dev/null
                 log "IGNORE 拔电伪电源键(第 $((_h + 1))/${CHG_GUARD_MAXHITS} 次, 节奏识别命中)"

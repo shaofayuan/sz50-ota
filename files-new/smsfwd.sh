@@ -26,12 +26,7 @@ LOCK=/tmp/.smsfwd.lock
 LOG=/tmp/smsfwd.log
 SLEEP=20
 
-_log() {
-  # 2026-12-23 性能: $(date) 子壳 -> bash 内建 strftime (0 fork)
-  local _ts
-  printf -v _ts '%(%m-%d %H:%M:%S)T' -1 2>/dev/null || _ts=$(date '+%m-%d %H:%M:%S')
-  echo "$_ts smsfwd: $*" >> "$LOG" 2>/dev/null
-}
+_log() { echo "$(date '+%m-%d %H:%M:%S') smsfwd: $*" >> "$LOG" 2>/dev/null; }
 
 ril_of() { case "$1" in 2) echo /ril_1 ;; *) echo /ril_0 ;; esac; }
 
@@ -66,26 +61,11 @@ _fwd_http() {  # $1=peer $2=text $3=time $4=slot
   else _log "http forward FAIL slot=$4 -> $TARGET (curl rc=$_code: $_r)"; return 1; fi
 }
 
-# 读 smsfwd.conf 三个键到全局 _CF_EN/_CF_TT/_CF_TG（内建 read，0 fork）
-_sms_conf_read() {
-  _CF_EN=""; _CF_TT=""; _CF_TG=""
-  [ -f "$CONF" ] || return 0
-  local _ln _v
-  while IFS= read -r _ln || [ -n "$_ln" ]; do
-    _ln=${_ln%$'\r'}
-    case "$_ln" in
-      enabled=*)     _CF_EN=${_ln#enabled=} ;;
-      target_type=*) _CF_TT=${_ln#target_type=} ;;
-      target=*)      _CF_TG=${_ln#target=} ;;
-    esac
-  done < "$CONF" 2>/dev/null
-}
-
 fwd_once() {
   [ -f "$CONF" ] || return 0
-  # 2026-12-23 性能: 3×(sed|tail|tr)=9 fork/20s（即便 enabled=0 也照跑）-> 内建 read
-  _sms_conf_read
-  ENABLED=$_CF_EN; TTYPE=$_CF_TT; TARGET=$_CF_TG
+  ENABLED=$(sed -n 's/^enabled=//p' "$CONF" 2>/dev/null | tail -n1 | tr -d '\r')
+  TTYPE=$(sed -n 's/^target_type=//p' "$CONF" 2>/dev/null | tail -n1 | tr -d '\r')
+  TARGET=$(sed -n 's/^target=//p' "$CONF" 2>/dev/null | tail -n1 | tr -d '\r')
   [ "$ENABLED" = "1" ] || return 0
   [ -n "$TTYPE" ] || return 0
   [ -n "$TARGET" ] || return 0
@@ -135,24 +115,10 @@ case "${1:-}" in
       sleep 0.2
     done
     trap 'rmdir "$LOCK" 2>/dev/null' EXIT INT TERM
-    # 2026-12-23: 启动日志 2×(sed|tail) -> 内建读
-    _sms_conf_read
-    _log "daemon start (target_type=$_CF_TT, enabled=$_CF_EN)"
-    # 2026-12-23 性能: sleep $SLEEP(1 fork/20s) -> FIFO + 内建 read -t (0 fork, 0 CPU)
-    _sf_ff=/tmp/.smsfwd.sleep.fifo
-    _SF_W=0
-    rm -f "$_sf_ff" 2>/dev/null
-    if mkfifo "$_sf_ff" 2>/dev/null && exec 8<>"$_sf_ff" 2>/dev/null; then
-      _SF_W=1
-      trap 'rmdir "$LOCK" 2>/dev/null; rm -f /tmp/.smsfwd.sleep.fifo 2>/dev/null' EXIT INT TERM
-    fi
+    _log "daemon start (target_type=$(sed -n 's/^target_type=//p' "$CONF" 2>/dev/null | tail -n1), enabled=$(sed -n 's/^enabled=//p' "$CONF" 2>/dev/null | tail -n1))"
     while true; do
       fwd_once
-      if [ "$_SF_W" = "1" ]; then
-        read -t "$SLEEP" _z <&8 2>/dev/null || :
-      else
-        sleep $SLEEP
-      fi
+      sleep $SLEEP
     done
     ;;
 esac

@@ -2,7 +2,7 @@
   "version": "1.5.147",
   "platform": "new",
   "released": "2026-12-24",
-  "note": "老机12-23全套优化与修复: 1)state.sh修fib_trie缩进判据(断网探针/wan_data_heal此前因_wanip永远为空从未触发); 2)common.sh首次纳入老机OTA清单(新lib依赖其零fork函数,缺它OTA机函数未定义); 3)性能: fyapp/ledw/smsfwd/pwrkeyd FIFO等待, atcollect快照未变跳过写盘+GetProperties缓存, atgate临时文件去子壳, state快照零fork, ledw空转修复; 4)老机AP交回connman管理(hotspot/clients/state/sz50d/dev.cgi); 5)WiFi/短信/U盘守护回归通过",
+  "note": "本版为老机(WiFi5)专项: state.sh fib_trie缩进判据修复+common.sh首次纳入OTA清单+全套零fork/AP交回connman。新机(WiFi6)仅跟随版本号(index.html)，脚本保持1.5.146未改动(老机专项改动待新机实测后再移植)。",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -92,7 +92,7 @@
     {
       "path": "/usr/bin/pwrkeyd.sh",
       "url": "files-new/pwrkeyd.sh",
-      "sha256": "a265e0d80c97325991bec94ba2fba3c839b80de383fd207f7f1fd0d886c6f427"
+      "sha256": "d17957880fc524d7e81b3bcb71a4729c35b8f9eb451bcacdbc4a7b211ac91bdc"
     },
     {
       "path": "/usr/bin/charge",
@@ -117,7 +117,7 @@
     {
       "path": "/sbin/atgate",
       "url": "files-new/atgate",
-      "sha256": "023d8916d148e1da1da2da9d9e3ff6b849590bfb79e9d8a0a5c296464b97187d"
+      "sha256": "f9eb246e0053338dde133a10724bec91530cf31b7be0cf691795ee4e2574127b"
     },
     {
       "path": "/sbin/atcmd",
@@ -187,7 +187,7 @@
     {
       "path": "/home/root/fyapp/smsfwd.sh",
       "url": "files-new/smsfwd.sh",
-      "sha256": "e6c4fb61e2428da23b67c3d78b08a12d2a2c63780fbd59cf5eb7e5daa1edb2c6"
+      "sha256": "1a28ccceebb4fb8398ed87145f18036c934a8aa97c32355dc14af6358e4a34c3"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
