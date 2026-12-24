@@ -1,8 +1,8 @@
 {
-  "version": "1.5.153",
+  "version": "1.5.154",
   "platform": "",
   "released": "2026-12-24",
-  "note": "修流量统计反复归零:累计文件原子写+读半行校验+落盘节流60s->10s+fresh立即落盘",
+  "note": "插电时指示灯自动点亮且不熄灭(ledw插电解除关灯/空闲熄灭标志)",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -87,7 +87,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "e2a45d93de71eaa8a5ccd3541ddec8c83b82d4f867d35204af200aa614ad22e4"
+      "sha256": "6d6d383a01609a09148eebd13fb37d446edfab7ba32150ac92caf99dfb048a20"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
@@ -97,7 +97,7 @@
     {
       "path": "/home/root/fyapp/lib/ledw.sh",
       "url": "files/ledw.sh",
-      "sha256": "d7b9643a24f0383b01f2f372692e13d9d62dfd1d838b0ad988c666d104fd108b"
+      "sha256": "a85e587c30546e78a4d98e0d113a8f63d176455bb3cc0339bfc846df131e4255"
     },
     {
       "path": "/mnt/data/netenhance/adblock.conf",
