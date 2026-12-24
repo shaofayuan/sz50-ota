@@ -870,29 +870,28 @@ state_hotspot() {
 # 于是「今日流量」最多滞后 5 分钟，看着像没在工作。
 # 改法：vnstat 只当**锚点**（每跨天 / 每次重启锚一次），实时数值走 /proc/net/dev 的
 # 上行接口计数器 —— 10 秒粒度，且计数器被重启清零、或上行接口换名时会自动重锚。
-TRAFFIC_ANCHOR=/tmp/.fyapp_traffic_anchor
+# ★★ 2026-12-24 流量统计重构（用户报障：不用重启射频，今日流量也会归 0）：
+#   旧实现把「当天 0 点时的内核计数器值」当锚点（_brx/_btx），只在跨天/计数器
+#   回退时重锚；而 PDP 重建 / sipa 接口重挂 / RIL 重载都会让 /proc/net/dev 的
+#   sipa_eth0 计数器从 0 重新计（13:59:21->13:59:31 实测 142,675,528 -> 0），
+#   触发重锚后 _brx=_lrx-0 归零，已累计的今日流量被整段抹掉；且无 vnstat 时
+#   「月锚点=日锚点」→ rx_month 恒等于 rx_today，一并归零。
+#   新模型：**单调累计**。持久保存 (day, mon, today_rx/tx, month_rx/tx,
+#   上次计数器 last_rx/last_tx)；每拍只取「计数器差值 Δ」累加：
+#     · Δ>=0 → 正常累加；Δ<0（计数器清零/接口重建）→ 本轮 Δ=0，但**不清零已累计值**；
+#     · 跨天只清 today（month 继续累计）；跨月才清 month；
+#     · 接口短暂消失（切档/重建瞬态）→ 跳过本轮，保留累计值，不回退、不重置；
+#     · 只有面板「清空统计」(api/traffic/reset) 才显式清零。
+#   持久化：每拍写 /tmp（内存），/mnt/data 每 60s 落盘一次（减少 flash 写入，
+#   重启最多丢 60s 增量，已累计值不丢）。
+TRAFFIC_ACC_TMP=/tmp/.fyapp_traffic_acc
+TRAFFIC_ACC_DB=/mnt/data/traffic_acc
+TRAFFIC_ACC_TS=/tmp/.fyapp_traffic_acc_ts
 
 state_traffic() {
     S_RX_TODAY=0; S_TX_TODAY=0; S_RX_MONTH=0; S_TX_MONTH=0
 
-    # ★★ 2026-12-18 修「流量统计不准 / 数值乱跳」（用户报障）：
-    #   实测新机 **web 根是 /srv/www**（老机才是 /webui），而且**根本没有 vnstat**。
-    #   旧代码写死 `/webui/traffic.ini` 与 `/webui/vnstat`，在新机双双落空，于是：
-    #     · 流量上限（liuliang）永远读到空 → 限速/断网功能形同虚设
-    #     · vnstat 当日/当月值恒 0 → `S_RX_MONTH` 退化等于 `S_RX_TODAY`（月=日）
-    #     · 每次重锚时 `_brx = _lrx - 0 = 当前值` → 今日流量瞬间归零，
-    #       而重锚触发条件（跨天/接口变化/计数器回退）在切档时频繁命中，
-    #       于是面板数字一会儿大一会儿小，看起来"统计有问题"。
-    #   修法：① 路径自适应（两个根都找）；② 无 vnstat 时用**日界锚点**——
-    #     把「今天 0 点时的计数器值」持久化到 /mnt/data（重启不丢），
-    #     这样即使没有 vnstat，"今日" 也是真正从 0 点开始算，且不会因重锚清零。
-    # ★★ 2026-12-18 关键：web 根判定不能只看目录存在！
-    #   实测老机 **/srv/www 也存在**（是旧的残目录），但真正的面板根是 /webui
-    #   （vnstat 在 /webui/vnstat、traffic.ini 在 /webui/traffic.ini）。
-    #   我上一版按 `/srv/www /webui` 顺序试目录 → 老机误选 /srv/www →
-    #   vnstat 找不到、traffic.ini 读不到 → 月流量退化成等于今日、限额丢成 0。
-    #   正确判据：**哪个根下真的有 vnstat 就用哪个**；都没有再按 traffic.ini 判断；
-    #   实在都没有才用目录顺序兜底（新机两个文件都没有，只能兜底）。
+    # 流量限额（liuliang）：web 根自适应 + /mnt/data 兜底（保持原语义）
     _webroot=""
     for _wr in /webui /srv/www /www; do
         [ -x "$_wr/vnstat" ] && { _webroot=$_wr; break; }
@@ -907,9 +906,7 @@ state_traffic() {
             [ -d "$_wr" ] && { _webroot=$_wr; break; }
         done
     fi
-
     S_TRAFFIC_LIMIT=""
-    # ★★ 2026-12-23 v3：sed|tail|tr 3 fork ×2 文件 → 内建读（0 fork）
     if [ -n "$_webroot" ] && [ -f "$_webroot/traffic.ini" ]; then
         _raw_get_into "$_webroot/traffic.ini" liuliang
         S_TRAFFIC_LIMIT=${_XV//[!0-9.]/}
@@ -921,159 +918,103 @@ state_traffic() {
     [ -n "$S_TRAFFIC_LIMIT" ] || S_TRAFFIC_LIMIT=0
 
     _uif_get; _uif=$_UIF
-    [ -n "$_uif" ] || return 0
+    _today_ymd; _tday=$_TDAY; _tmon=$_TMON
 
-    # vnstat 的当日 / 当月累计（取不到就按 0，下面的"日界锚点"会兜住）
-    _vd_rx=0; _vd_tx=0; _vm_rx=0; _vm_tx=0
-    _vs_bin=""
-    [ -n "$_webroot" ] && [ -x "$_webroot/vnstat" ] && _vs_bin="$_webroot/vnstat"
-    if [ -n "$_vs_bin" ]; then
-        _raw=$("$_vs_bin" -i "$_uif" 2>/dev/null)
-        # ★★ 2026-12-23 v3：原实现每拍 2 次 awk 子壳 + 2 次 cut 子壳（共 ~6 fork）。
-        #   改为纯 shell 内建解析（0 fork）：按行找 tomorrow/today 行/当月行，
-        #   字段格式 "  today | 1.23 MiB | 4.56 MiB |"（表头已有 | 去掉后按空白切）。
-        if [ -n "$_raw" ]; then
-            _vmon=${_TMON:-}
-            [ -n "$_vmon" ] || { _today_ymd; _vmon=$_TMON; }
-            _sv_raw=$_raw; _sv_today=0; _sv_mon=0
-            while [ -n "$_sv_raw" ]; do
-                _vline=${_sv_raw%%$'\n'*}
-                case "$_sv_raw" in *$'\n'*) _sv_raw=${_sv_raw#*$'\n'} ;; *) _sv_raw="" ;; esac
-                _vline=${_vline%$'\r'}
-                _vln=${_vline//|/ }
-                set -- $_vln
-                case "${1:-}" in
-                    today)
-                        if [ "$_sv_today" = 0 ]; then
-                            _vn1=${2:-}; _vn1=${_vn1//[!0-9.]/}; _vu1=${3:-}
-                            _vn2=${4:-}; _vn2=${_vn2//[!0-9.]/}; _vu2=${5:-}
-                            _vnstat_to_bytes "$_vn1" "$_vu1"; _vd_rx=$_VB_S
-                            _vnstat_to_bytes "$_vn2" "$_vu2"; _vd_tx=$_VB_S
-                            _sv_today=1
-                        fi
-                        ;;
-                    "$_vmon")
-                        if [ "$_sv_mon" = 0 ]; then
-                            _vn1=${2:-}; _vn1=${_vn1//[!0-9.]/}; _vu1=${3:-}
-                            _vn2=${4:-}; _vn2=${_vn2//[!0-9.]/}; _vu2=${5:-}
-                            _vnstat_to_bytes "$_vn1" "$_vu1"; _vm_rx=$_VB_S
-                            _vnstat_to_bytes "$_vn2" "$_vu2"; _vm_tx=$_VB_S
-                            _sv_mon=1
-                        fi
-                        ;;
-                esac
-                [ "$_sv_today" = 1 ] && [ "$_sv_mon" = 1 ] && break
-            done
-        fi
-    fi
-    case "$_vd_rx" in ''|*[!0-9]*) _vd_rx=0 ;; esac
-    case "$_vd_tx" in ''|*[!0-9]*) _vd_tx=0 ;; esac
-    case "$_vm_rx" in ''|*[!0-9]*) _vm_rx=0 ;; esac
-    case "$_vm_tx" in ''|*[!0-9]*) _vm_tx=0 ;; esac
-
-    # 实时计数器：上行接口在 /proc/net/dev 里的第 2 列(rx) / 第 10 列(tx)
-    # ★★ 2026-12-23 v3：awk 子壳（2 fork）→ 内建 read（0 fork）
+    # 实时计数器（上行接口 /proc/net/dev 第 2/10 列）；接口缺失时保持 0 但不影响累计
     _lrx=0; _ltx=0
-    while read -r _dn _drx _dp _de _dd _df _dfr _dco _dcm _dtx _dr; do
-        _dn=${_dn%:}
-        if [ "$_dn" = "$_uif" ]; then
-            _lrx=$_drx; _ltx=$_dtx; break
-        fi
-    done < /proc/net/dev 2>/dev/null
+    if [ -n "$_uif" ]; then
+        while read -r _dn _drx _dp _de _dd _df _dfr _dco _dcm _dtx _dr; do
+            _dn=${_dn%:}
+            if [ "$_dn" = "$_uif" ]; then _lrx=$_drx; _ltx=$_dtx; break; fi
+        done < /proc/net/dev 2>/dev/null
+    fi
     case "$_lrx" in ''|*[!0-9]*) _lrx=0 ;; esac
     case "$_ltx" in ''|*[!0-9]*) _ltx=0 ;; esac
 
-    # 基准 = 当天 0 点时的计数器值（= 当前 - vnstat 当日值）。
-    # 跨天 / 换上行接口 / 计数器被重启清零，都要重锚一次。
-    # ★★ 2026-12-18 修「今日流量乱跳 / 无故清零」：
-    #   锚点原来只存 /tmp（重启即丢），且无 vnstat 时 `_brx=_lrx-0=当前值`，
-    #   于是每次重锚都把已累计的流量抹掉。切档/重建 PDP 时 uplink_if 会短暂为空
-    #   或换接口 → 频繁重锚 → 面板数字忽大忽小。
-    #   修法：① 锚点同时落 /mnt/data（持久，重启不丢）；
-    #     ② 重锚时**不回退到 0**，而是保留已有锚点（除非确实跨天/计数器回退）；
-    #     ③ 无 vnstat 时，今日=当前-锚点，锚点只在"跨天"或"计数器变小"时重置。
-    # ★★ 2026-12-23 v3：date +%Y-%m-%d 每拍 1 fork → 按天缓存（0 fork，跨天才 fork）
-    _today_ymd; _tday=$_TDAY
-    _bday=""; _bif=""; _brx=""; _btx=""
-    for _af in "$TRAFFIC_ANCHOR" /mnt/data/traffic_anchor; do
+    # 读累计态（先 /tmp 后 /mnt/data）
+    _ad=""; _am=""; _atrx=""; _attx=""; _amrx=""; _amtg=""; _alrx=""; _altx=""
+    for _af in "$TRAFFIC_ACC_TMP" "$TRAFFIC_ACC_DB"; do
         [ -s "$_af" ] || continue
-        # ★★ 2026-12-23 v3：set -- $(cat) 每拍 1 fork ×2 文件 → 内建 read（0 fork）
-        _bday=""; _bif=""; _brx=""; _btx=""
-        read -r _bday _bif _brx _btx 2>/dev/null < "$_af" || :
-        _bday=${_bday%$'\r'}
-        [ -n "$_bday" ] && break
+        read -r _ad _am _atrx _attx _amrx _amtg _alrx _altx 2>/dev/null < "$_af" || :
+        _ad=${_ad%$'\r'}
+        [ -n "$_ad" ] && break
     done
-    _re=0
-    # 跨天才重锚（接口变化**不再**触发重锚：切档时 uplink 会短暂变化，
-    # 那时若重锚就会把当天已走的流量清零，这正是数字乱跳的主因）
-    [ "$_bday" = "$_tday" ] || _re=1
-    case "$_brx" in ''|*[!0-9-]*) _re=1 ;; esac
-    case "$_btx" in ''|*[!0-9-]*) _re=1 ;; esac
-    # 计数器回退（重启/清计数器）才重锚
-    if [ "$_re" = 0 ] && [ "$_lrx" -lt "${_brx:-0}" ]; then _re=1; fi
-    if [ "$_re" = 0 ] && [ "$_ltx" -lt "${_btx:-0}" ]; then _re=1; fi
-    if [ "$_re" = 1 ]; then
-        _brx=$((_lrx - _vd_rx))
-        _btx=$((_ltx - _vd_tx))
-        [ "$_brx" -ge 0 ] 2>/dev/null || _brx=0
-        [ "$_btx" -ge 0 ] 2>/dev/null || _btx=0
-        # ★★ 2026-12-22 18:20 修流量锚点为 0：
-        #   实测 traffic_anchor = "2026-12-22 sipa_eth0 0 0"、
-        #   traffic_manchor = "2026-12 0 0" → rx_today=rx_month=开机至今全部，
-        #   且限速/断网判据全失效。根因：跨天/计数回退触发重锚时 _lrx 可能是 0
-        #   （接口刚起/awk 未就绪），把 0 写进锚点后 _re=0 永不再更新。
-        #   修法：计数无效(<=0)时**不写锚点**，下次再试。
-        if [ "${_lrx:-0}" -gt 0 ] 2>/dev/null || [ "${_ltx:-0}" -gt 0 ] 2>/dev/null; then
-            printf '%s %s %s %s\n' "$_tday" "$_uif" "$_brx" "$_btx" > "$TRAFFIC_ANCHOR" 2>/dev/null
-            printf '%s %s %s %s\n' "$_tday" "$_uif" "$_brx" "$_btx" > /mnt/data/traffic_anchor 2>/dev/null
-        fi
+    for _v in _atrx _attx _amrx _amtg _alrx _altx; do
+        eval "_x=\$$_v"
+        case "$_x" in ''|*[!0-9]*) eval "$_v=" ;; esac
+    done
+    _fresh=0
+    if [ -z "$_ad" ] || [ -z "$_am" ]; then
+        _fresh=1
     fi
-
-    S_RX_TODAY=$((_lrx - _brx))
-    S_TX_TODAY=$((_ltx - _btx))
-    [ "$S_RX_TODAY" -ge 0 ] || S_RX_TODAY=0
-    [ "$S_TX_TODAY" -ge 0 ] || S_TX_TODAY=0
-
-    # 当月流量。
-    # 有 vnstat：= vnstat 月值 + (实时今日 - vnstat 今日)，把不足 5 分钟的增量补上。
-    # ★ 无 vnstat（本机实际情况）：用**月界锚点**独立累计，不能用"月=日"糊弄
-    #   —— 那会让用户以为当月只用了今天的量。月锚点同样持久化到 /mnt/data。
-    if [ -n "$_vs_bin" ] && [ "$_vm_rx" -gt 0 ]; then
-        S_RX_MONTH=$((_vm_rx + S_RX_TODAY - _vd_rx))
-        S_TX_MONTH=$((_vm_tx + S_TX_TODAY - _vd_tx))
-    else
-        _tm=${_TMON:-}
-        if [ -z "$_tm" ]; then _today_ymd; _tm=$_TMON; fi
-        _mday=""; _mrx=""; _mtx=""
-        for _mf in /tmp/.fyapp_traffic_manchor /mnt/data/traffic_manchor; do
-            [ -s "$_mf" ] || continue
-            # ★★ 2026-12-23 v3：set -- $(cat) → 内建 read（0 fork）
-            _mday=""; _mrx=""; _mtx=""
-            read -r _mday _mrx _mtx 2>/dev/null < "$_mf" || :
-            _mday=${_mday%$'\r'}
-            [ -n "$_mday" ] && break
+    if [ "$_fresh" = 1 ]; then
+        # 首次迁移：从旧锚点推一个种子，尽量不丢当前已累计值
+        _ad=$_tday; _am=$_tmon
+        _atrx=0; _attx=0; _amrx=0; _amtg=0
+        _alrx=""; _altx=""
+        for _af in /tmp/.fyapp_traffic_anchor /mnt/data/traffic_anchor; do
+            [ -s "$_af" ] || continue
+            _sd=""; _si=""; _sr=""; _st=""
+            read -r _sd _si _sr _st 2>/dev/null < "$_af" || :
+            _sd=${_sd%$'\r'}
+            [ -n "$_sd" ] && break
         done
-        _mre=0
-        [ "$_mday" = "$_tm" ] || _mre=1
-        case "$_mrx" in ''|*[!0-9]*) _mre=1 ;; esac
-        case "$_mtx" in ''|*[!0-9]*) _mre=1 ;; esac
-        if [ "$_mre" = 0 ] && [ "$_lrx" -lt "$_mrx" ]; then _mre=1; fi
-        if [ "$_mre" = 0 ] && [ "$_ltx" -lt "$_mtx" ]; then _mre=1; fi
-        if [ "$_mre" = 1 ]; then
-            # 新月锚点 = 今日基准（跨天时今日基准就是今天 0 点，可近似月初）
-            _mrx=$_brx; _mtx=$_btx
-            # 2026-12-22 18:20：同「日锚点」保护——计数无效时不写 0，避免
-            # 月锚点也被钉成 0 → rx_month 恒等于开机至今全部流量。
-            if [ "${_lrx:-0}" -gt 0 ] 2>/dev/null || [ "${_ltx:-0}" -gt 0 ] 2>/dev/null; then
-                printf '%s %s %s\n' "$_tm" "$_mrx" "$_mtx" > /tmp/.fyapp_traffic_manchor 2>/dev/null
-                printf '%s %s %s\n' "$_tm" "$_mrx" "$_mtx" > /mnt/data/traffic_manchor 2>/dev/null
-            fi
+        case "$_sr" in ''|*[!0-9]*) _sr=0 ;; esac
+        case "$_st" in ''|*[!0-9]*) _st=0 ;; esac
+        if [ "$_sd" = "$_tday" ] && [ -n "$_uif" ]; then
+            [ "$_lrx" -ge "$_sr" ] && _atrx=$((_lrx - _sr)) || _atrx=0
+            [ "$_ltx" -ge "$_st" ] && _attx=$((_ltx - _st)) || _attx=0
+            _amrx=$_atrx; _amtg=$_attx
+            _alrx=$_lrx; _altx=$_ltx
         fi
-        S_RX_MONTH=$((_lrx - _mrx))
-        S_TX_MONTH=$((_ltx - _mtx))
     fi
-    [ "$S_RX_MONTH" -ge 0 ] || S_RX_MONTH=0
-    [ "$S_TX_MONTH" -ge 0 ] || S_TX_MONTH=0
+
+    # 跨月 → month/today 全清；跨天 → 只清 today
+    _dirty=0
+    if [ "$_am" != "$_tmon" ]; then
+        _atrx=0; _attx=0; _amrx=0; _amtg=0
+        _am=$_tmon; _ad=$_tday
+        _alrx=$_lrx; _altx=$_ltx
+        _dirty=1
+    elif [ "$_ad" != "$_tday" ]; then
+        _atrx=0; _attx=0
+        _ad=$_tday
+        _alrx=$_lrx; _altx=$_ltx
+        _dirty=1
+    fi
+
+    # 累加差值：计数器有效（接口存在且至少一侧 >0）才更新；Δ<0 视为计数器重置，Δ=0
+    if [ -n "$_uif" ] && { [ "${_lrx:-0}" -gt 0 ] 2>/dev/null || [ "${_ltx:-0}" -gt 0 ] 2>/dev/null; }; then
+        if [ -z "$_alrx" ] || [ -z "$_altx" ]; then
+            _alrx=$_lrx; _altx=$_ltx
+            _dirty=1
+        else
+            if [ "$_lrx" -ge "$_alrx" ]; then _drx=$((_lrx - _alrx)); else _drx=0; fi
+            if [ "$_ltx" -ge "$_altx" ]; then _dtx=$((_ltx - _altx)); else _dtx=0; fi
+            _atrx=$((_atrx + _drx)); _attx=$((_attx + _dtx))
+            _amrx=$((_amrx + _drx)); _amtg=$((_amtg + _dtx))
+            if [ "$_drx" -gt 0 ] || [ "$_dtx" -gt 0 ]; then _dirty=1; fi
+            _alrx=$_lrx; _altx=$_ltx
+        fi
+    fi
+
+    S_RX_TODAY=$_atrx; S_TX_TODAY=$_attx
+    S_RX_MONTH=$_amrx; S_TX_MONTH=$_amtg
+    [ "$S_RX_TODAY" -ge 0 ] 2>/dev/null || S_RX_TODAY=0
+    [ "$S_TX_TODAY" -ge 0 ] 2>/dev/null || S_TX_TODAY=0
+    [ "$S_RX_MONTH" -ge 0 ] 2>/dev/null || S_RX_MONTH=0
+    [ "$S_TX_MONTH" -ge 0 ] 2>/dev/null || S_TX_MONTH=0
+
+    # 写回：/tmp 每拍；/mnt/data 每 60s（或首次/跨天/有增量且到节流）
+    _acc_line="$_ad $_am $_atrx $_attx $_amrx $_amtg ${_alrx:-0} ${_altx:-0}"
+    printf '%s\n' "$_acc_line" > "$TRAFFIC_ACC_TMP" 2>/dev/null
+    _epoch_now; _acc_now=$_EP
+    _acc_ts=""; read -r _acc_ts 2>/dev/null < "$TRAFFIC_ACC_TS" || :
+    case "$_acc_ts" in ''|*[!0-9]*) _acc_ts=0 ;; esac
+    if [ "$_fresh" = 1 ] || [ "$_dirty" = 1 ] && [ $((_acc_now - _acc_ts)) -ge 60 ]; then
+        printf '%s\n' "$_acc_line" > "$TRAFFIC_ACC_DB" 2>/dev/null
+        printf '%s\n' "$_acc_now" > "$TRAFFIC_ACC_TS" 2>/dev/null
+    fi
 }
 
 # ★★ 2026-12-23 v3：vnstat 数值+单位 → 字节（结果放全局 _VB_S，0 fork）。
@@ -1378,31 +1319,60 @@ _conn_fast() {
             else
                 _ok=0
             fi
+            # ★★ 2026-12-24 P0：重建期宽限（net.sh wan_data_heal 写 /tmp/.fy_wan_grace=epoch 截止秒）
+            _grace=""; read -r _grace 2>/dev/null < /tmp/.fy_wan_grace || :
+            case "$_grace" in ''|*[!0-9]*) _grace=0 ;; esac
             if [ "$_ok" = 1 ]; then
-                printf '0\n' > /tmp/.fy_wan_probe_fail 2>/dev/null
-                rm -f /tmp/.fy_wan_dead 2>/dev/null
+                # ★★ 2026-12-24 P0：记录最近一次 ping 成功时间（供 net.sh wan_data_heal
+                #   判断「最近 12s 内确实通过」→ 窗口期不清零时也不误触发射频重启）
+                printf '%s\n' "$_pnow" > /tmp/.fy_wan_ok_ts 2>/dev/null
+                # 15s 窗口式清零：距上次失败 >15s 才算真恢复（防一好一坏把计数清零）
+                _fts=""; read -r _fts 2>/dev/null < /tmp/.fy_wan_fail_ts || :
+                case "$_fts" in ''|*[!0-9]*) _fts=0 ;; esac
+                if [ "$_fts" = 0 ] || [ $((_pnow - _fts)) -gt 15 ] 2>/dev/null; then
+                    printf '0\n' > /tmp/.fy_wan_probe_fail 2>/dev/null
+                    rm -f /tmp/.fy_wan_fail_ts /tmp/.fy_wan_dead 2>/dev/null
+                fi
                 _conn=2; _st=online
+            elif [ "$_pnow" -lt "$_grace" ] 2>/dev/null; then
+                # 宽限期内（射频重建中）：不累计失败、不判死
+                _f=""; read -r _f 2>/dev/null < /tmp/.fy_wan_probe_fail || :
+                case "$_f" in ''|*[!0-9]*) _f=0 ;; esac
+                if [ "$_f" -ge 1 ]; then _conn=1; _st=searching; else _conn=2; _st=online; fi
             else
                 _f=""; read -r _f 2>/dev/null < /tmp/.fy_wan_probe_fail || :
                 case "$_f" in ''|*[!0-9]*) _f=0 ;; esac
+                # 15s 窗口（/tmp/.fy_wan_fail_ts=窗口起点）：窗口外重新起算
+                _fts=""; read -r _fts 2>/dev/null < /tmp/.fy_wan_fail_ts || :
+                case "$_fts" in ''|*[!0-9]*) _fts=0 ;; esac
+                if [ "$_fts" = 0 ] || [ $((_pnow - _fts)) -gt 15 ] 2>/dev/null; then
+                    _f=0
+                    printf '%s\n' "$_pnow" > /tmp/.fy_wan_fail_ts 2>/dev/null
+                fi
                 _f=$((_f + 1))
                 printf '%s\n' "$_f" > /tmp/.fy_wan_probe_fail 2>/dev/null
                 if [ "$_f" -ge 3 ]; then
                     _conn=0; _st="no-internet"
                     printf '%s\n' "$_pnow" > /tmp/.fy_wan_dead 2>/dev/null
                 else
-                    _conn=1
+                    _conn=1; _st=searching
                 fi
             fi
         else
             _f=""; read -r _f 2>/dev/null < /tmp/.fy_wan_probe_fail || :
             case "$_f" in ''|*[!0-9]*) _f=0 ;; esac
-            if [ "$_f" -ge 3 ]; then _conn=0; _st="no-internet"
-            elif [ "$_f" -ge 1 ]; then _conn=1
+            _epoch_now; _pnow=$_EP
+            _grace=""; read -r _grace 2>/dev/null < /tmp/.fy_wan_grace || :
+            case "$_grace" in ''|*[!0-9]*) _grace=0 ;; esac
+            if [ "$_pnow" -lt "$_grace" ] 2>/dev/null; then
+                _conn=1; _st=searching
+            elif [ "$_f" -ge 3 ]; then _conn=0; _st="no-internet"
+            elif [ "$_f" -ge 1 ]; then _conn=1; _st=searching
             else _conn=2; _st=online; fi
         fi
     else
         # 无蜂窝IP：用 ofono 注册态兜底（这里才需要 dbus）
+        _epoch_now; _pnow=$_EP
         _dvm --reply-timeout=2000 --dest=org.ofono / org.ofono.Manager.GetDataCard
         _dc=$_DBOUT
         case "$_dc" in
@@ -1421,11 +1391,13 @@ _conn_fast() {
             esac
         fi
         case "$_ost" in
-            registered) _conn=2; _st=online ;;
+            # ★★ 2026-12-24 P0：无 IP 时即便 registered 也只是「假在线」，不能报 connected=2/online
+            #   （否则面板显示已联网、wan_data_heal 又被清零；交给 net.sh pdp_ensure 30s 后重激活）
+            registered) _conn=1; _st=searching ;;
             searching)  _conn=1; _st=searching ;;
             *)          _conn=0; _st="" ;;
         esac
-        printf '0\n' > /tmp/.fy_wan_probe_fail 2>/dev/null
+        # 无 IP 属重建期，保留失败计数（不强制清零，防一好一坏掩盖断网）
     fi
     [ -n "$_st" ] || return 0
     printf '%s' "$_conn" > /tmp/.fy_wan_conn 2>/dev/null

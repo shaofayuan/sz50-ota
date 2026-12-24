@@ -25,7 +25,9 @@ export FYAPP_HOME
 # 加载我方模块函数（hotspot_ensure 绝不调用，只取查询函数）
 # ★ 2026-12-18 必须加载 ledw：新机没有 fyapp 主循环，ledw_ensure 只在那里被调用，
 #   不加载/不调用 → LED worker 永远不起 → 15s 空闲熄灭不生效（实测新机灯常亮）。
-for m in hotspot state led ledw clients web net netenhance; do
+# ★ 2026-12-24：补 storage_fix（原列表漏了它 → 下面 command -v storage_fix 永不成立，
+#   storage_fix.sh 从未执行：atrouter respawn/轮转/日志膨胀全部未固化）
+for m in storage_fix hotspot state led ledw clients web net netenhance; do
     [ -f "$FYAPP_LIB/$m.sh" ] && . "$FYAPP_LIB/$m.sh"
 done
 

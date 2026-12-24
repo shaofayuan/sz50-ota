@@ -19,7 +19,9 @@ export FYAPP_HOME
 # 各功能模块按需加载（尚未实现的阶段直接跳过，不影响已完成的模块）
 # ledw 必须在 led 之后加载（复用 led.sh 的 led_apply/led_off_all）。
 _fyapp_load_modules() {
-    for _m in net state led ledw hotspot clients web cloud task; do
+    # ★ 2026-12-24：补 storage_fix（此前列表漏了它 → module_call storage_fix 被 command -v 静默跳过，
+    #   atrouter 日志洪泛/轮转从未由守护固化）。放在 net 之前，开机第一时间生效。
+    for _m in storage_fix net state led ledw hotspot clients web cloud task; do
         [ -f "$FYAPP_LIB/$_m.sh" ] && . "$FYAPP_LIB/$_m.sh"
     done
 }

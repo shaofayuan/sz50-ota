@@ -1,8 +1,8 @@
 {
-  "version": "1.5.147",
+  "version": "1.5.148",
   "platform": "new",
   "released": "2026-12-24",
-  "note": "本版为老机(WiFi5)专项: state.sh fib_trie缩进判据修复+common.sh首次纳入OTA清单+全套零fork/AP交回connman。新机(WiFi6)仅跟随版本号(index.html)，脚本保持1.5.146未改动(老机专项改动待新机实测后再移植)。",
+  "note": "整机检测与存储/日志/站点表优化: storage_fix函数化并接入fyapp/sz50d加载列表(此前从未执行,atrouter日志洪泛未固化); clients站点表10s缓存(降WIFI_CMD_GET_STATION); dnsmasq日志移tmpfs(/tmp/.ne_dnsmasq.log); celllock_seek修复; 流量单调累计模型; 老机改动+新机同步storage_fix/netenhance",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "681ee78aac3606207699be404a655c4e1e6edbf093e58e98dfdfaa36c310aaea"
+      "sha256": "79552474938d826d031397bf508367bf3bf0712d6aa4fdd49f60f6ddf9a21f19"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -42,7 +42,7 @@
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
       "url": "files-new/netenhance.sh",
-      "sha256": "7adb4e57f5af780912c444e2cfd1f968665a6f287f2bb19affef62950f723dd3"
+      "sha256": "ab8976a32257f16a657b2405cfd2ca253ab45ceb41f34d53dfd47569cbb31537"
     },
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -62,7 +62,7 @@
     {
       "path": "/home/root/fyapp/lib/storage_fix.sh",
       "url": "files-new/storage_fix.sh",
-      "sha256": "87eb8c662670a30fb84561de0450e3c91f6f414b93b88e40e9ad97842d820b2f"
+      "sha256": "86eca0695df6bdc1dc8b8a9a080cbbbdeae5a7620836514203fdc18a2d36c20d"
     },
     {
       "path": "/home/root/fyapp/lib/clients.sh",
@@ -87,7 +87,7 @@
     {
       "path": "/home/root/sz50d.sh",
       "url": "files-new/sz50d.sh",
-      "sha256": "6a54b9d8eb7782e7d7f5bf1a8892da87806ac0d0da27954306c9c5c7580a4247"
+      "sha256": "217c1c55e10fa3db85fc99ceb76b3e08e0f838bbd96905fa219e3e11d5c7f5cf"
     },
     {
       "path": "/usr/bin/pwrkeyd.sh",

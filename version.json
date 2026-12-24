@@ -1,8 +1,8 @@
 {
-  "version": "1.5.147",
+  "version": "1.5.148",
   "platform": "",
   "released": "2026-12-24",
-  "note": "老机12-23全套优化与修复: 1)state.sh修fib_trie缩进判据(断网探针/wan_data_heal此前因_wanip永远为空从未触发); 2)common.sh首次纳入老机OTA清单(新lib依赖其零fork函数,缺它OTA机函数未定义); 3)性能: fyapp/ledw/smsfwd/pwrkeyd FIFO等待, atcollect快照未变跳过写盘+GetProperties缓存, atgate临时文件去子壳, state快照零fork, ledw空转修复; 4)老机AP交回connman管理(hotspot/clients/state/sz50d/dev.cgi); 5)WiFi/短信/U盘守护回归通过",
+  "note": "整机检测与存储/日志/站点表优化: storage_fix函数化并接入fyapp/sz50d加载列表(此前从未执行,atrouter日志洪泛未固化); clients站点表10s缓存(降WIFI_CMD_GET_STATION); dnsmasq日志移tmpfs(/tmp/.ne_dnsmasq.log); celllock_seek修复; 流量单调累计模型; 老机改动+新机同步storage_fix/netenhance",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -52,7 +52,7 @@
     {
       "path": "/home/root/fyapp/lib/clients.sh",
       "url": "files/clients.sh",
-      "sha256": "3bbc4c81400d33cd3d9e320e5f67863d2f5c0658e63226945acfb1230cea2e1e"
+      "sha256": "e684db6e65755cd41ba5a205a7e73798c988934ed6d9f8a8403a05ea40c0e77b"
     },
     {
       "path": "/home/root/fyapp/lib/cloud.sh",
@@ -72,12 +72,12 @@
     {
       "path": "/webui/cgi-bin/dev.cgi",
       "url": "files/dev.cgi",
-      "sha256": "d89e7b3f1e2039b8b94d7b1857cb1f6fa9f56e5a6a1c64a9eb820d4fc1e0014b"
+      "sha256": "601572eece35867ba4ddcf7055988354557f6440787d6fd86083d7685de00a34"
     },
     {
       "path": "/home/root/fyapp/fyapp",
       "url": "files/fyapp",
-      "sha256": "4f072c7cea63c28d27b0c449d65df9e2cdd9120b1c0b1f9df41cdde10114f522"
+      "sha256": "d751d1ea379af09510766274fe060eb20fc4960ac22a52385d96e54bb82e0bb6"
     },
     {
       "path": "/home/root/fyapp/lib/hotspot.sh",
@@ -87,7 +87,7 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "681ee78aac3606207699be404a655c4e1e6edbf093e58e98dfdfaa36c310aaea"
+      "sha256": "79552474938d826d031397bf508367bf3bf0712d6aa4fdd49f60f6ddf9a21f19"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
@@ -142,12 +142,12 @@
     {
       "path": "/home/root/fyapp/lib/net.sh",
       "url": "files/net.sh",
-      "sha256": "d11958906b2b236d949b827ef2e0ae9581ae214667d247b4424971287d23a28b"
+      "sha256": "6e35530cfb7dfb7da813acf563a3dafefad073e0e813aa4dbe005f9b68b582f1"
     },
     {
       "path": "/home/root/fyapp/lib/netenhance.sh",
       "url": "files/netenhance.sh",
-      "sha256": "cbf6908670d67f49cb7eb6f3c945540629188309dc1aa7804c7c6a5a1219075d"
+      "sha256": "d87f9835f8b296dfe8d7b959345ab803a2e8b3abf7bed2ba44ecf2ecf73a3133"
     },
     {
       "path": "/usr/bin/pwrkeyd.sh",
@@ -177,17 +177,17 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files/state.sh",
-      "sha256": "ec2cd6a1890d4f08321b1f7c8d2b8064a16b64fe100c1dbeb59e263f18d1a761"
+      "sha256": "7073bf5dea4b6ceda5cdff330fe2d1a407c0c5756d83475a32e9364888abf662"
     },
     {
       "path": "/home/root/fyapp/lib/storage_fix.sh",
       "url": "files/storage_fix.sh",
-      "sha256": "87eb8c662670a30fb84561de0450e3c91f6f414b93b88e40e9ad97842d820b2f"
+      "sha256": "86eca0695df6bdc1dc8b8a9a080cbbbdeae5a7620836514203fdc18a2d36c20d"
     },
     {
       "path": "/home/root/sz50d.sh",
       "url": "files/sz50d.sh",
-      "sha256": "040a2aba19504ebd182b487dc22499907d4c48d7efd7122ee541e435df5620ae"
+      "sha256": "ab4ff427a01934520ab807251934d1ff44c00a7164fe963ff17040ba55c63456"
     },
     {
       "path": "/home/root/fyapp/lib/task.sh",

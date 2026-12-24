@@ -711,7 +711,21 @@ wan_data_heal() {
     # 探测失败计数：由 state.sh 的 _conn_fast 写入（每 3s 一拍，>=3 判 no-internet）
     _wf=""; read -r _wf 2>/dev/null < /tmp/.fy_wan_probe_fail || :
     case "$_wf" in ''|*[!0-9]*) _wf=0 ;; esac
+    # ★★ 2026-12-24 P0：探测已恢复（fail=0）→ 清退避计数，下次断网从第一档重新计
+    #   （必须在 >=3 早退之前，否则永远不可达、退避档位只增不减）
+    if [ "$_wf" = 0 ]; then
+        rm -f /mnt/data/.wan_data_heal 2>/dev/null
+        return 0
+    fi
     [ "$_wf" -ge 3 ] || return 0
+    # ★★ 2026-12-24 P0：开机 120s 宽限 + 指数退避 + 日志带现场
+    _epoch_now; _now=$_EP
+    _up_i=0; read -r _up_i 2>/dev/null < /proc/uptime || :
+    # 去掉前导空白（/proc/uptime 行可能带空格，busybox ash 的 read 不清）
+    while :; do case "$_up_i" in ' '*) _up_i=${_up_i#?} ;; *) break ;; esac; done
+    _up_i=${_up_i%%.*}
+    case "$_up_i" in ''|*[!0-9]*) _up_i=0 ;; esac
+    [ "$_up_i" -ge 120 ] || return 0
     # 必须有蜂窝数据卡
     _wd_dc=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null)
     case "$_wd_dc" in
@@ -725,24 +739,77 @@ wan_data_heal() {
     [ "$_att" = true ] || return 0
     # 必须有 IP（无 IP 交给 pdp_ensure）
     _cell_ip_get || return 0
-    # 限速 60s
-    _epoch_now; _now=$_EP
-    _last=""; read -r _last 2>/dev/null < /mnt/data/.wan_data_heal || :
+    # ★★ 2026-12-24 P0：最近 12s 内探测曾成功 → 一好一坏窗口期，不误触发射频重启
+    _wok=""; read -r _wok 2>/dev/null < /tmp/.fy_wan_ok_ts || :
+    case "$_wok" in ''|*[!0-9]*) _wok=0 ;; esac
+    [ "$_wok" -gt 0 ] && [ $((_now - _wok)) -le 12 ] 2>/dev/null && return 0
+    # 退避：第1次 60s，第1次之后 120s，第2次及以后 300s（防弱信号下每 60s 反复重建放大断网）
+    _last=0; _cnt=0
+    read -r _last _cnt 2>/dev/null < /mnt/data/.wan_data_heal || :
     case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
-    [ $((_now - _last)) -ge 60 ] 2>/dev/null || return 0
-    printf '%s\n' "$_now" > /mnt/data/.wan_data_heal 2>/dev/null
-    # ★★ 2026-12-22 20:35 实测修正：重激活 context1 **无效**——
-    #   dbus SetProperty Active=false→true 返回成功，但 AT+CGACT? 仍是 1,1
-    #   （ofono 自己又立刻激活同一条承载，IP 保持不变 10.65.223.7），
-    #   数据面照样不通（ping 100% 丢包）。
-    #   真正有效的是 **Modem Online false→true**（射频层重建）：
-    #   实测后 sipa_eth0 重新拿到新 IP（10.65.223.7 → 10.89.243.234）、
-    #   ping 57ms、connected=2、probe_fail 归零。
-    #   代价：射频重建约 10~20s 无网（可接受，反正已经断了）。
-    logi "WAN数据面不通(PDP有IP但ping失败): 重启射频 ${_ril#/} Online false->true"
-    dbus-send --system --print-reply --dest=org.ofono "$_ril"         org.ofono.Modem.SetProperty string:Online variant:boolean:false >/dev/null 2>&1
-    sleep 2
-    dbus-send --system --print-reply --dest=org.ofono "$_ril"         org.ofono.Modem.SetProperty string:Online variant:boolean:true >/dev/null 2>&1
+    case "$_cnt" in ''|*[!0-9]*) _cnt=0 ;; esac
+    case "$_cnt" in 0) _gap=60 ;; 1) _gap=120 ;; *) _gap=300 ;; esac
+    [ $((_now - _last)) -ge "$_gap" ] 2>/dev/null || return 0
+    printf '%s %s\n' "$_now" "$((_cnt + 1))" > /mnt/data/.wan_data_heal 2>/dev/null
+    # 日志带现场：IP / CESQ / CEREG（读 atcollect 快照，零 AT 开销）
+    _wsig=""; read -r _wsig 2>/dev/null < /tmp/.at_snap_sig.json || :
+    _wcesq=''; _wcereg=''
+    case "$_wsig" in *'"Cesq":"'*) _wcesq=${_wsig#*'"Cesq":"'}; _wcesq=${_wcesq%%\"*} ;; esac
+    case "$_wsig" in *'"Cereg":"'*) _wcereg=${_wsig#*'"Cereg":"'}; _wcereg=${_wcereg%%\\\"*} ;; esac
+    # ★★ 2026-12-24 用户定：默认**不重启射频**。
+    #   原因：Online false→true 会把已注册的链路整条拆掉（实测 12:57:20/12:58:32
+    #   弱信号两次动作后 3s 内面板即"无服务"），把切基站/弱信号时 3~5s 的 ping 抖动
+    #   放大成 20s+ 断网。改为**分级软自愈**（不碰射频）：
+    #     ① 清路由缓存 + 邻居表（0 中断）
+    #     ② 重激活 context1（PDP 重建，几秒）
+    #     ③ connman 重连 cellular_context1（数据服务重连，不关射频）
+    #   默认**永不**重启射频；只有当运维显式建 /mnt/data/.wan_heal_allow_rf 标记
+    #   且已连续 6 次软自愈无效时，才允许最后手段 Online false→true（应急后请删除标记）。
+    _n=$((_cnt + 1))
+    _stage=$(( (_n - 1) % 3 + 1 ))
+    _allow_rf=0
+    [ -f /mnt/data/.wan_heal_allow_rf ] && _allow_rf=1
+    [ "$_n" -ge 7 ] && [ "$_allow_rf" = 1 ] && _stage=4
+    case "$_stage" in
+        1)
+            logi "WAN数据面不通(PDP有IP但ping失败): 软自愈①清路由缓存+邻居表 (第${_n}次 CESQ=${_wcesq:-?} CEREG=${_wcereg:-?} IP=${_CELLIP})"
+            ip route flush cache >/dev/null 2>&1
+            ip neigh flush dev sipa_eth0 >/dev/null 2>&1
+            ;;
+        2)
+            logi "WAN数据面不通(PDP有IP但ping失败): 软自愈②重激活 context1 (第${_n}次 CESQ=${_wcesq:-?} CEREG=${_wcereg:-?} IP=${_CELLIP})"
+            dbus-send --system --print-reply --dest=org.ofono "$_ril/context1"                 org.ofono.ConnectionContext.SetProperty string:Active variant:boolean:false >/dev/null 2>&1
+            sleep 1
+            dbus-send --system --print-reply --dest=org.ofono "$_ril/context1"                 org.ofono.ConnectionContext.SetProperty string:Active variant:boolean:true >/dev/null 2>&1
+            ;;
+        3)
+            _svc=""
+            _csvc=$(connmanctl services 2>/dev/null)
+            case "$_csvc" in
+                *cellular_*_context1*)
+                    _t=${_csvc%%_context1*}
+                    _svc=cellular_${_t##*cellular_}_context1
+                    ;;
+            esac
+            logi "WAN数据面不通(PDP有IP但ping失败): 软自愈③connman 重连数据服务 ${_svc:-cellular_context1} (第${_n}次 CESQ=${_wcesq:-?} CEREG=${_wcereg:-?} IP=${_CELLIP})"
+            if [ -n "$_svc" ]; then
+                connmanctl disconnect "$_svc" >/dev/null 2>&1
+                sleep 1
+                connmanctl connect "$_svc" >/dev/null 2>&1
+            fi
+            ;;
+        4)
+            logi "WAN数据面不通(PDP有IP但ping失败): 最后手段重启射频 ${_ril#/} Online false->true (第${_n}次 CESQ=${_wcesq:-?} CEREG=${_wcereg:-?} IP=${_CELLIP})"
+            dbus-send --system --print-reply --dest=org.ofono "$_ril"                 org.ofono.Modem.SetProperty string:Online variant:boolean:false >/dev/null 2>&1
+            sleep 2
+            dbus-send --system --print-reply --dest=org.ofono "$_ril"                 org.ofono.Modem.SetProperty string:Online variant:boolean:true >/dev/null 2>&1
+            ;;
+    esac
+    # 动作后 25s 宽限：清零失败计数并记录保护截止时间，期间不误判为死
+    printf '%s\n' 0 > /tmp/.fy_wan_probe_fail 2>/dev/null
+    printf '%s\n' 0 > /tmp/.fy_wan_fail_ts 2>/dev/null
+    printf '%s\n' "$((_now + 25))" > /tmp/.fy_wan_grace 2>/dev/null
+    rm -f /tmp/.fy_wan_dead 2>/dev/null
 }
 
 # ★★★ 2026-12-19 新增：网络侧动作统一调度（替代 batt_ensure 里的散装调用）。
@@ -1022,7 +1089,19 @@ pdp_ensure() {
     #   判据与原逻辑等价：原逻辑顺序是「附着 && Active=false && 无IP」才动作，
     #   有 IP 时无论其它条件如何都 return 0，故提前判「有 IP 直接返回」不改变任何动作。
     command -v dbus-send >/dev/null 2>&1 || return 0
-    _cell_ip_get && return 0
+    if _cell_ip_get; then
+        rm -f /tmp/.fy_pdp_noip_ts 2>/dev/null
+        return 0
+    fi
+    # ★★ 2026-12-24 P0：无 IP 计时，30s 内的短暂无 IP 属正常重建，不动作
+    _epoch_now; _now=$_EP
+    _nts=""; read -r _nts 2>/dev/null < /tmp/.fy_pdp_noip_ts || :
+    case "$_nts" in ''|*[!0-9]*) _nts=0 ;; esac
+    if [ "$_nts" = 0 ]; then
+        printf '%s\n' "$_now" > /tmp/.fy_pdp_noip_ts 2>/dev/null
+        return 0
+    fi
+    [ $((_now - _nts)) -ge 30 ] 2>/dev/null || return 0
     _pd_dc=$(dbus-send --system --print-reply --dest=org.ofono / org.ofono.Manager.GetDataCard 2>/dev/null)
     case "$_pd_dc" in
         *'object path "'*) _pd_t=${_pd_dc#*'object path "'}; _ril=${_pd_t%%\"*} ;;
@@ -1036,7 +1115,13 @@ pdp_ensure() {
     # context1 Active
     _pd_cx=$(dbus-send --system --print-reply --dest=org.ofono "$_ril/context1" org.ofono.ConnectionContext.GetProperties 2>/dev/null)
     _dbus_bool "$_pd_cx" Active; _ctx=$_DBB
-    [ "$_ctx" = false ] || return 0
+    # ★★ 2026-12-24 P0：允许「Active=true 但无 IP 超过 30s」的卡死态强制重激活
+    _pd_force=0
+    if [ "$_ctx" = true ]; then
+        _pd_force=1
+    elif [ "$_ctx" != false ]; then
+        return 0
+    fi
     # 60s 冷却
     _epoch_now; _now=$_EP
     _last=""; read -r _last 2>/dev/null < "$PDP_HEAL_MARK" || :
@@ -1044,6 +1129,12 @@ pdp_ensure() {
     # 2026-12-18：切卡/切档后承载可能掉，20s 冷却让网络更快自愈
     [ $((_now - _last)) -lt 20 ] 2>/dev/null && return 0
     printf '%s\n' "$_now" > "$PDP_HEAL_MARK" 2>/dev/null
+    printf '%s\n' "$_now" > /tmp/.fy_pdp_noip_ts 2>/dev/null
+    if [ "$_pd_force" = 1 ]; then
+        dbus-send --system --print-reply --dest=org.ofono "$_ril/context1" \
+            org.ofono.ConnectionContext.SetProperty string:Active variant:boolean:false >/dev/null 2>&1
+        sleep 1
+    fi
     # ★ 2026-12-16：激活前回填 APN（广电卡无默认APN会起不来PDP）。
     #   按运营商自动推断（广电cbnet/电信ctnet/联通3gnet/移动cmnet）。
     if [ -f "$FYAPP_LIB/apnctl.sh" ]; then
@@ -1064,7 +1155,11 @@ pdp_ensure() {
     # 激活 PDP（dbus 参数顺序：string:属性 variant:值）
     dbus-send --system --print-reply --dest=org.ofono "$_ril/context1" \
         org.ofono.ConnectionContext.SetProperty string:Active variant:boolean:true >/dev/null 2>&1
-    command -v logi >/dev/null 2>&1 && logi "PDP自愈: $_ril/context1 已附着但无数据,触发激活"
+    if [ "$_pd_force" = 1 ]; then
+        command -v logi >/dev/null 2>&1 && logi "PDP自愈: $_ril/context1 Active=true 但无IP超过30s,强制重激活"
+    else
+        command -v logi >/dev/null 2>&1 && logi "PDP自愈: $_ril/context1 已附着但无数据,触发激活"
+    fi
 }
 
 
@@ -1119,7 +1214,9 @@ ttyd_ensure() {
 #   全程不清锁、不解锁、不用 CFUN（CFUN=0→1 实测会清掉锁列表）。
 #   用户明确要求：锁上后持续搜网直到命中，绝不自动放弃/解锁。
 CELLLOCK_SEEK_LAST=/tmp/.celllock_seek_ts
-CELLLOCK_SEEK_CD=90
+CELLLOCK_UNREG_SINCE=/tmp/.celllock_unreg_since
+CELLLOCK_SEEK_CD=300
+CELLLOCK_UNREG_HOLD=180
 celllock_seek() {
     # ★★ 2026-12-23 v3：原实现每次 3 条 AT（12,3 / 16,3 / CEREG?）各带 tr|grep|head
     #   或 tr|grep|cut|tr 管道 = 30 fork/10s，且无锁时也全烧完。
@@ -1127,6 +1224,12 @@ celllock_seek() {
     #     · 缓存存在且 <300s 且内容为 "[]" 且文件时间早于最近 120s → 无锁，直接返回（0 fork）
     #     · 否则仍走 AT 查询（保守，避免漏掉 dev.cgi 外部写的锁）
     #   同时 AT 回包解析全改内建（0 管道 fork），且只读 1 次 12,3 + 1 次 16,3（保持原语义）。
+    # ★★ 2026-12-24 P0 修：_haslock 必须在函数开头归零。
+    #   根因：_haslock 是全局变量，一旦读到一次锁（或旧版遗留）就永远保持 1；
+    #   解除锁小区后 locks.json 已删、atcmd 回显 12,3 无锁，但 _haslock 仍=1 →
+    #   只要 CEREG=2 就每 90s 触发一次 AT+COPS=0 重新搜网，实测 13:14:47/13:16:19/
+    #   13:18:05 连续三次把已恢复的链路踢断并换 IP（比射频重启更隐蔽的断网源）。
+    _haslock=0
     _lkf=/tmp/.devcg_locks.json
     if [ -s "$_lkf" ]; then
         _lk1=""; _lk2=""
@@ -1161,18 +1264,36 @@ celllock_seek() {
     _st=$(/sbin/atcmd 'AT+CEREG?' 2>/dev/null)
     case "$_st" in
         *'+CEREG:'*)
-            _st=${_st#*+CEREG:}; _st=${_st%%,*}; _st=${_st//[!0-9]/} ;;
+            # ★★ 2026-12-24 P0-c：+CEREG? 回包是 "+CEREG: <n>,<stat>[,...]"（查询带 <n> 首字段），
+            #   原解析取 %% 第一段 = <n>（设备恒为 2）→ 永远判"未注册" → 有锁时必踢网。
+            #   必须跳过 <n> 取第二段 <stat>（1=本地/5=漫游=已注册，2=搜网中）。
+            _st=${_st#*+CEREG:}
+            _st=${_st#*,}; _st=${_st%%,*}
+            _st=${_st//[!0-9]/} ;;
         *) _st="" ;;
     esac
-    case "$_st" in 1|5) return 0 ;; esac
-    # 未注册(2=搜网中/0=未注册/3=拒绝) + 有锁 → 冷却期内只踢一次 COPS=0
+    case "$_st" in
+        1|5)
+            rm -f "$CELLLOCK_UNREG_SINCE" 2>/dev/null
+            return 0 ;;
+    esac
+    # P0-b 2026-12-24: lock/reselect transition can keep CEREG=2 normally;
+    # require continuous unregistered >=CELLLOCK_UNREG_HOLD(180s) before COPS=0.
     _epoch_now; _now=$_EP
+    _us=""; read -r _us 2>/dev/null < "$CELLLOCK_UNREG_SINCE" || :
+    case "$_us" in ''|*[!0-9]*) _us=0 ;; esac
+    if [ "$_us" = 0 ]; then
+        printf '%s\n' "$_now" > "$CELLLOCK_UNREG_SINCE" 2>/dev/null
+        return 0
+    fi
+    [ $((_now - _us)) -ge "$CELLLOCK_UNREG_HOLD" ] 2>/dev/null || return 0
     _last=""; read -r _last 2>/dev/null < "$CELLLOCK_SEEK_LAST" || :
     case "$_last" in ''|*[!0-9]*) _last=0 ;; esac
     [ $((_now - _last)) -lt "$CELLLOCK_SEEK_CD" ] 2>/dev/null && return 0
     printf '%s\n' "$_now" > "$CELLLOCK_SEEK_LAST" 2>/dev/null
+    printf '%s\n' "$_now" > "$CELLLOCK_UNREG_SINCE" 2>/dev/null
     /sbin/atcmd 'AT+COPS=0' >/dev/null 2>&1
-    command -v logi >/dev/null 2>&1 && logi "锁小区看护: 有锁但未注册(CEREG=$_st)，已触发 COPS=0 重新搜网（保留锁定）"
+    command -v logi >/dev/null 2>&1 && logi "锁小区看护: 有锁但连续未注册${CELLLOCK_UNREG_HOLD}s(CEREG=$_st)，已触发 COPS=0 重新搜网（保留锁定，冷却${CELLLOCK_SEEK_CD}s）"
     return 0
 }
 

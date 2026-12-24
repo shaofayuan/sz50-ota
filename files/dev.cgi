@@ -4462,6 +4462,15 @@ api_traffic_reset() {
     #      并把原本登记的接口一并重新加回（实测 --dbiflist 里 sipa_eth0/usb0/tether/wlan0 都在）。
     _db=/var/lib/vnstat/vnstat.db
 
+    # 2026-12-24：老机实测无 vnstat（/webui、/srv/www 都没有 vnstat/vnstatd，
+    # 流量统计已改纯 /proc/net/dev + 累计态模型）。此时不要再走 vnstatd/DB 重建，
+    # 否则接口必回「统计清空失败：vnstatd 未能重建数据库」，但数字其实已清零。
+    _has_vn=0
+    [ -x /webui/vnstat ] && _has_vn=1
+    [ -x /webui/vnstatd ] && _has_vn=1
+    [ -x /srv/www/vnstat ] && _has_vn=1
+    [ -x /srv/www/vnstatd ] && _has_vn=1
+
     # 备份到 /tmp（tmpfs，重启即丢）。先清掉上一次的：不清的话反复点「清空统计」
     # 会在内存里堆一堆 70~350KB 的库副本，白白吃 RAM。
     rm -f /tmp/vnstat.db.bak.* 2>/dev/null
@@ -4481,6 +4490,17 @@ api_traffic_reset() {
 
     [ -f "$_db" ] && rm -f "$_db"
     rm -f /tmp/.fyapp_traffic_anchor
+    # 2026-12-24 流量统计改单调累计模型：清空时必须同时清掉累计态与旧锚点，
+    # 否则清空后下一拍会从累计态继续算出旧值（看着"清空无效"）。
+    rm -f /tmp/.fyapp_traffic_acc /mnt/data/traffic_acc /tmp/.fyapp_traffic_acc_ts
+    rm -f /tmp/.fyapp_traffic_manchor /mnt/data/traffic_manchor /mnt/data/traffic_anchor
+
+    # 本机没有 vnstat：累计态已清掉，直接成功返回（并要求立刻重采一次）。
+    if [ "$_has_vn" = 0 ]; then
+        _mifi_cli once >/dev/null 2>&1
+        _res 0 "统计已清空"
+        return 0
+    fi
 
     # 把 vnstatd 拉回来（它会自建库）。不能只靠 _mifi_cli once ——
     # fyapp_once() 里没有 vnstatd_ensure（那只在主循环的 60s 节拍里）。

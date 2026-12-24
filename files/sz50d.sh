@@ -23,7 +23,8 @@ export FYAPP_HOME
 . "$FYAPP_HOME/lib/common.sh"
 
 # 加载我方模块函数（hotspot_ensure 绝不调用，只取查询函数）
-for m in hotspot state led clients web net netenhance; do
+# ★ 2026-12-24：补 storage_fix（老机 sz50d 与 fyapp 共用 lib/storage_fix.sh 函数，启动后也固化一次）
+for m in storage_fix hotspot state led clients web net netenhance; do
     [ -f "$FYAPP_LIB/$m.sh" ] && . "$FYAPP_LIB/$m.sh"
 done
 
