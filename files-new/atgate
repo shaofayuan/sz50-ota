@@ -37,9 +37,13 @@ EXPLICIT=0
 
 # 没显式指定节点 → 跟随当前数据卡（GetDataCard），读不到退回 /ril_0。
 if [ -z "$NODE" ]; then
-    NODE=$(dbus-send --system --print-reply --dest=org.ofono / \
-           org.ofono.Manager.GetDataCard 2>/dev/null \
-           | sed -n 's/.*object path "\([^"]*\)".*/\1/p' | head -n 1)
+    # ★★ 2026-12-23 v3：dbus|sed|head（3 fork）→ case 内建（0 fork 解析）
+    _dc_o=$(dbus-send --system --print-reply --dest=org.ofono / \
+            org.ofono.Manager.GetDataCard 2>/dev/null)
+    NODE=""
+    case "$_dc_o" in
+        *'object path "'*) _dc_t=${_dc_o#*'object path "'}; NODE=${_dc_t%%\"*} ;;
+    esac
     [ -n "$NODE" ] || NODE=/ril_0
 fi
 
@@ -48,6 +52,21 @@ _send_one() {
     dbus-send --system --print-reply --reply-timeout="$((TMO * 1000))" \
         --dest=org.ofono "$1" org.ofono.Modem.SendAtcmd string:"$_CMD" 2>&1
 }
+# ★★ 2026-12-23 v3：零子壳版 —— 结果放全局 _SO，调用方不再用 $( )（省 1 fork/次）
+# ★★ 2026-12-23 v7：$( ) 子壳（1 fork/条 AT，atcollect 每 10s 发 CESQ+SPENGMD 2 条，
+#   还有 state/面板调用）→ 重定向临时文件 + 内建 read -d ''（0 子壳，dbus-send 进程保留）。
+_AT_OUT_F=/tmp/.atgate_out
+# 用固定路径覆写，无需 rm 清理（rm 本身 1 fork，会抵消省下的子壳）：
+# 普通模式由 flock -x 9 串行化；事务模式（AT_TXN_FD）调用方已持锁，同样串行。
+_send_one_v() {
+    dbus-send --system --print-reply --reply-timeout="$((TMO * 1000))" \
+        --dest=org.ofono "$1" org.ofono.Modem.SendAtcmd string:"$_CMD" \
+        > "$_AT_OUT_F" 2>&1
+    _SO=""
+    [ -s "$_AT_OUT_F" ] && IFS= read -r -d '' _SO < "$_AT_OUT_F" 2>/dev/null || :
+    # 对齐原 $( ) 语义：剥掉尾部的换行（否则收尾的 `*'"'` 去引号匹配不到，会残留一个 "）
+    while :; do case "$_SO" in *$'\n') _SO=${_SO%$'\n'} ;; *) break ;; esac; done
+}
 
 # 在实际发命令（已持锁）的上下文里执行：InProgress 重试 + 换槽兜底 + 剥 D-Bus 外壳
 _do_at() {
@@ -55,7 +74,7 @@ _do_at() {
     _try=0
     # InProgress 可能是 modem 内部/其它客户端占用 AT 会话；短间隔重试到预算上限。
     while [ "$_try" -lt "$RETRY_MAX" ]; do
-        _out=$(_send_one "$NODE")
+        _send_one_v "$NODE"; _out=$_SO
         case "$_out" in
             *InProgress*)
                 _try=$((_try + 1)); [ "$_try" -lt "$RETRY_MAX" ] && sleep "$RETRY_INT"; continue ;;
@@ -68,15 +87,17 @@ _do_at() {
         case "$_out" in
             ''|*Error*|*error*)
                 _alt=/ril_0; [ "$NODE" = /ril_0 ] && _alt=/ril_1
-                _o2=$(_send_one "$_alt")
+                _send_one_v "$_alt"; _o2=$_SO
                 case "$_o2" in ''|*Error*|*error*) : ;; *) _out=$_o2 ;; esac
                 ;;
         esac
     fi
-    if [ -z "$_out" ] || printf '%s\n' "$_out" | grep -qiE '^Error |org.freedesktop.DBus.Error'; then
-        printf 'error\n'
-        return 0
-    fi
+    # ★★ 2026-12-23 v3：printf|grep -qiE（2 fork）→ case 内建匹配（0 fork）
+    if [ -z "$_out" ]; then printf 'error\n'; return 0; fi
+    case "$_out" in
+        Error\ *|*$'\n'Error\ *|*org.freedesktop.DBus.Error*)
+            printf 'error\n'; return 0 ;;
+    esac
     # ★★ 2026-12-22 性能优化（关键）：原来用 3 条 sed 管道剥 D-Bus 外壳：
     #     printf %s "$_out" | sed '1d' | sed '1s/^\s*string "//' | sed '$s/"$//'
     #   实测这 3 条 sed 占单次 atcmd fork 的 62%（20/32 次），而 atcmd 每秒被调
@@ -123,8 +144,8 @@ fi
 # 不再用 ( ... ) 子 shell（省 1 次 fork + 1 个进程）。
 # 2026-12-22 实测：atgate 单次 13 fork，其中子 shell 与 $(...) 占 6。
 # 改用 exec 打开 fd + flock -x 9，命令结束退出进程时锁自动释放。
-(
-    flock -x 9
-    _do_at
-) 9>"$LOCK"
+# ★★ 2026-12-23 v3：去掉 ( ) 子壳（省 1 fork）；exec 9 开锁 fd 后在本进程内 flock + 发命令
+exec 9>"$LOCK"
+flock -x 9
+_do_at
 exit 0
