@@ -140,6 +140,36 @@ _at_snap_load() {
     return 0
 }
 
+# ★★ 2026-12-24 修复（NSA 下 4G/5G 指示灯错乱）：
+#   展锐 modem 在 NSA/ENDC 下 AT+CSCON? 会回**两行**：
+#     +CSCON: 4,1,7,4,0  （LTE 腿 access=7）
+#     +CSCON: 4,1,8,5,0  （ENDC access=8，NR 真实在线标志）
+#   任一行的第 3 字段=8 即 NR 在线。与 dev.cgi 的 _cscon_accessv 同源同逻辑。
+#   全内建 0 fork；入参 $1 = AT+CSCON? 原始回包；结果放全局 _CSCON_NR（0/1）。
+_cscon_nr_online() {
+    _CSCON_NR=0
+    _cn_r=${1//$'\r'/}
+    _cn_r=${_cn_r//$'\n'/';'}
+    _cn_oifs=$IFS; IFS=';'
+    for _cn_line in $_cn_r; do
+        case "$_cn_line" in
+            *'+CSCON:'*)
+                _cn_a=${_cn_line#*+CSCON:}
+                _cn_a=${_cn_a%%OK*}
+                IFS=,
+                set -- $_cn_a
+                IFS=';'
+                _cn_f3=${3:-}; _cn_f3=${_cn_f3//[!0-9]/}
+                case "$_cn_f3" in
+                    8) _CSCON_NR=1; break ;;
+                esac
+                ;;
+        esac
+    done
+    IFS=$_cn_oifs
+    return 0
+}
+
 _at_node() {
     # 兼容包装（内部仍走 _at_node_v；输出到 stdout）
     _at_node_v "$@"
@@ -180,8 +210,12 @@ _at_node_v() {
                         # 不能提前 return（否则 dbm 变空）。
                         [ -n "$_SNAP_CESQ" ] && { printf -v _AT_OUT '+CESQ: %s\nOK\n' "$_SNAP_CESQ"; return 0; } ;;
                     'AT+CSCON?')
-                        [ -n "$_SNAP_CSCON" ] && printf -v _AT_OUT '+CSCON: %s\nOK\n' "$_SNAP_CSCON"
-                        return 0 ;;
+                        # ★ 2026-12-24 修复（NSA 4G/5G 指示灯）：atcollect 的 Cscon 快照不可靠
+                        #   （dbus 路径写死 "4,1" 仅 2 字段无 access；AT 回退路径 _jescv 删掉换行
+                        #   把 NSA 两行拼成 "4,1,7,4,04,1,8,5,0"），任何快路命中都会丢掉第 2 行
+                        #   access=8 → NSA 误判纯 LTE。故 CSCON 一律不走快路，落真实 AT 由
+                        #   state_signal 的 _cscon_nr_online 逐行扫描（见该函数）。
+                        ;;
                 esac
             fi
             ;;
@@ -495,15 +529,10 @@ _DB_EOF
     case "$S_ACT" in NR) S_NR=1 ;; esac
     if [ "$S_NR" = 0 ]; then
         _at_node_v "$_atril" 'AT+CSCON?'; _r=$_AT_OUT
-        case "$_r" in
-            *'+CSCON:'*)
-                _a=${_r#*+CSCON:}; _a=${_a%%OK*}; _a=${_a//$'\r'/}
-                _oifs=$IFS; IFS=,
-                set -- $_a
-                IFS=$_oifs
-                _f3=${3:-}; _f3=${_f3//[!0-9]/}
-                case "$_f3" in 8) S_NR=1 ;; esac ;;
-        esac
+        # ★ 2026-12-24 修复（NSA 4G/5G 指示灯）：改用 _cscon_nr_online 扫描所有
+        #   +CSCON: 行，任一行第 3 字段=8 即 NR 在线（详见函数注释）。
+        _cscon_nr_online "$_r"
+        [ "$_CSCON_NR" = 1 ] && S_NR=1
     fi
     # 未注册（无卡/无服务）时 act、CSCON 都是 modem 残值：实测无卡 CEREG 报 stat=8，
     # 但 act 仍是上次注册的 NR、CSCON 仍 access=8，于是 5G 灯被点成绿色（2026-09-23

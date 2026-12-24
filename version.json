@@ -1,8 +1,8 @@
 {
-  "version": "1.5.148",
+  "version": "1.5.149",
   "platform": "",
   "released": "2026-12-24",
-  "note": "整机检测与存储/日志/站点表优化: storage_fix函数化并接入fyapp/sz50d加载列表(此前从未执行,atrouter日志洪泛未固化); clients站点表10s缓存(降WIFI_CMD_GET_STATION); dnsmasq日志移tmpfs(/tmp/.ne_dnsmasq.log); celllock_seek修复; 流量单调累计模型; 老机改动+新机同步storage_fix/netenhance",
+  "note": "修复NSA指示灯:state.sh CSCON多行解析(任一行access=8)+禁用不可靠快照快路;led.sh NSA下4G+5G双绿(原厂SA仍只5G绿)",
   "files": [
     {
       "path": "/home/root/fyapp/lib/apnctl.sh",
@@ -87,12 +87,12 @@
     {
       "path": "/webui/index.html",
       "url": "files/index.html",
-      "sha256": "79552474938d826d031397bf508367bf3bf0712d6aa4fdd49f60f6ddf9a21f19"
+      "sha256": "ca6b1da8779123046bff9495fcb1327523b52e7a5486e54f62f7c44ac4ddb8eb"
     },
     {
       "path": "/home/root/fyapp/lib/led.sh",
       "url": "files/led.sh",
-      "sha256": "4ecf0ab50786eed475ed8c535cf09e5cde03f0dc80731bd7c6c531f35a7daf81"
+      "sha256": "5fa7fa467552e9da7f1ec5a517f6acd5516ef01c853198cc6ea27d213797970a"
     },
     {
       "path": "/home/root/fyapp/lib/ledw.sh",
@@ -177,7 +177,7 @@
     {
       "path": "/home/root/fyapp/lib/state.sh",
       "url": "files/state.sh",
-      "sha256": "7073bf5dea4b6ceda5cdff330fe2d1a407c0c5756d83475a32e9364888abf662"
+      "sha256": "1a5af7be14a754eed5d3ddf715fa97193fc49f22e74577249f2d21b6bc8374c4"
     },
     {
       "path": "/home/root/fyapp/lib/storage_fix.sh",

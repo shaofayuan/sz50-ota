@@ -130,7 +130,11 @@ _at_node() {
                     'AT+CESQ')
                         [ -n "$_SNAP_CESQ" ] && { printf '+CESQ: %s\nOK\n' "$_SNAP_CESQ"; return 0; } ;;
                     'AT+CSCON?')
-                        [ -n "$_SNAP_CSCON" ] && { printf '+CSCON: %s\nOK\n' "$_SNAP_CSCON"; return 0; } ;;
+                        # ★ 2026-12-24 修复（NSA 4G/5G 指示灯）：atcollect 的 Cscon 快照
+                        #   _jesc 用 tr -d '\r\n' 把 NSA 两行拼成 "4,1,7,4,04,1,8,5,0"，
+                        #   快路命中后 cut -d, -f3 只取首行 7 → 漏判 access=8 → 误判纯 LTE。
+                        #   故 CSCON 不走快路，落真实 AT 由 state_signal 多行解析。
+                        ;;
                 esac
             fi
             ;;
