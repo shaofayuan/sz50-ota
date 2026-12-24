@@ -961,12 +961,23 @@ state_traffic() {
     case "$_ltx" in ''|*[!0-9]*) _ltx=0 ;; esac
 
     # 读累计态（先 /tmp 后 /mnt/data）
+    # ★★ 2026-12-24 修「流量数字反复归零/重置」：/tmp 文件由 fyapp 主循环与
+    #   dev.cgi 写操作后的异步重采(mifi_cli once)并发写，若读到一个被 truncate 的半行，
+    #   旧逻辑仅凭 _ad 非空就 break，导致 _atrx 等数值为空→本拍归零、下一拍又恢复。
+    #   改为要求 8 个字段齐全且核心累计字段为数字才算有效，否则回退读 /mnt/data。
     _ad=""; _am=""; _atrx=""; _attx=""; _amrx=""; _amtg=""; _alrx=""; _altx=""
     for _af in "$TRAFFIC_ACC_TMP" "$TRAFFIC_ACC_DB"; do
         [ -s "$_af" ] || continue
         read -r _ad _am _atrx _attx _amrx _amtg _alrx _altx 2>/dev/null < "$_af" || :
         _ad=${_ad%$'\r'}
-        [ -n "$_ad" ] && break
+        # 6 个核心字段必须齐全且为纯数字，否则视为半行 → 回退读 /mnt/data
+        case "$_ad" in ''|*[!0-9-]*) _ad=""; continue ;; esac
+        case "$_am" in ''|*[!0-9-]*) _ad=""; continue ;; esac
+        case "$_atrx" in ''|*[!0-9]*) _ad=""; continue ;; esac
+        case "$_attx" in ''|*[!0-9]*) _ad=""; continue ;; esac
+        case "$_amrx" in ''|*[!0-9]*) _ad=""; continue ;; esac
+        case "$_amtg" in ''|*[!0-9]*) _ad=""; continue ;; esac
+        break
     done
     for _v in _atrx _attx _amrx _amtg _alrx _altx; do
         eval "_x=\$$_v"
@@ -1034,13 +1045,21 @@ state_traffic() {
     [ "$S_RX_MONTH" -ge 0 ] 2>/dev/null || S_RX_MONTH=0
     [ "$S_TX_MONTH" -ge 0 ] 2>/dev/null || S_TX_MONTH=0
 
-    # 写回：/tmp 每拍；/mnt/data 每 60s（或首次/跨天/有增量且到节流）
+    # 写回：/tmp 每拍；/mnt/data 每 10s（或有首次迁移/跨天/跨月时立即落盘）。
+    # ★★ 2026-12-24 修「流量数字反复归零/回退」：
+    #   原条件 `_fresh=1 || _dirty=1 && now-ts>=60` 因 shell 中 && 与 || 左结合等价于
+    #   `(_fresh=1 || _dirty=1) && now-ts>=60`，导致首次迁移(_fresh=1)也必须等满 60s
+    #   才落盘；且 60s 节流太长，重启/掉电时 /tmp 被清、/mnt/data 落后最多 60s 增量，
+    #   界面看起来像「归零/重置」。改为：_fresh=1 立即落盘，_dirty=1 按 10s 节流落盘，
+    #   把重启丢失窗口压到 10s，且首次迁移必落盘。
     _acc_line="$_ad $_am $_atrx $_attx $_amrx $_amtg ${_alrx:-0} ${_altx:-0}"
-    printf '%s\n' "$_acc_line" > "$TRAFFIC_ACC_TMP" 2>/dev/null
+    # 原子替换：避免并发读/truncate 撞出半行（配合上面的读校验根治归零）
+    printf '%s\n' "$_acc_line" > "${TRAFFIC_ACC_TMP}.tmp.$$" 2>/dev/null
+    mv -f "${TRAFFIC_ACC_TMP}.tmp.$$" "$TRAFFIC_ACC_TMP" 2>/dev/null || printf '%s\n' "$_acc_line" > "$TRAFFIC_ACC_TMP" 2>/dev/null
     _epoch_now; _acc_now=$_EP
     _acc_ts=""; read -r _acc_ts 2>/dev/null < "$TRAFFIC_ACC_TS" || :
     case "$_acc_ts" in ''|*[!0-9]*) _acc_ts=0 ;; esac
-    if [ "$_fresh" = 1 ] || [ "$_dirty" = 1 ] && [ $((_acc_now - _acc_ts)) -ge 60 ]; then
+    if [ "$_fresh" = 1 ] || { [ "$_dirty" = 1 ] && [ $((_acc_now - _acc_ts)) -ge 10 ]; }; then
         printf '%s\n' "$_acc_line" > "$TRAFFIC_ACC_DB" 2>/dev/null
         printf '%s\n' "$_acc_now" > "$TRAFFIC_ACC_TS" 2>/dev/null
     fi
