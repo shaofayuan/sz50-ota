@@ -1,8 +1,8 @@
 {
-  "version": "1.5.149",
+  "version": "1.5.150",
   "platform": "new",
   "released": "2026-12-24",
-  "note": "修复NSA指示灯:state.sh CSCON多行解析(任一行access=8)+禁用不可靠快照快路;led.sh NSA下4G+5G双绿(原厂SA仍只5G绿)",
+  "note": "纯4G断网最终根因修复(netmode_zero_heal)同步+dev.cgi对齐稳定机空闲槽恒0",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "ca6b1da8779123046bff9495fcb1327523b52e7a5486e54f62f7c44ac4ddb8eb"
+      "sha256": "b7a4a77b54e5d04735a6121dd0b56bba44ab6efc217cc95d71145aadc293b070"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -92,7 +92,7 @@
     {
       "path": "/usr/bin/pwrkeyd.sh",
       "url": "files-new/pwrkeyd.sh",
-      "sha256": "d17957880fc524d7e81b3bcb71a4729c35b8f9eb451bcacdbc4a7b211ac91bdc"
+      "sha256": "a265e0d80c97325991bec94ba2fba3c839b80de383fd207f7f1fd0d886c6f427"
     },
     {
       "path": "/usr/bin/charge",
@@ -117,7 +117,7 @@
     {
       "path": "/sbin/atgate",
       "url": "files-new/atgate",
-      "sha256": "f9eb246e0053338dde133a10724bec91530cf31b7be0cf691795ee4e2574127b"
+      "sha256": "023d8916d148e1da1da2da9d9e3ff6b849590bfb79e9d8a0a5c296464b97187d"
     },
     {
       "path": "/sbin/atcmd",
@@ -187,7 +187,7 @@
     {
       "path": "/home/root/fyapp/smsfwd.sh",
       "url": "files-new/smsfwd.sh",
-      "sha256": "1a28ccceebb4fb8398ed87145f18036c934a8aa97c32355dc14af6358e4a34c3"
+      "sha256": "e6c4fb61e2428da23b67c3d78b08a12d2a2c63780fbd59cf5eb7e5daa1edb2c6"
     },
     {
       "path": "/home/root/fyapp/ota.sh",
