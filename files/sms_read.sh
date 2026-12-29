@@ -15,7 +15,8 @@ SLOT=${1:-2}
 MODE=read
 IDX=
 case "$1" in
-  del) MODE=del; SLOT=$2; IDX=$3 ;;
+  del)  MODE=del;  SLOT=$2; IDX=$3 ;;
+  cnmi) MODE=cnmi; SLOT=$2 ;;
 esac
 case "$SLOT" in
   1|2) ;;
@@ -35,8 +36,16 @@ else
 fi
 case "$SLOT" in 2) _RIL=/ril_1 ;; 1) _RIL=/ril_0 ;; esac
 
-# 该槽 IMSI（走 rild AT，允许 transient 失败）
-IMSI=$(ATCMD_NODE=$_RIL /sbin/atcmd "AT+CIMI" 2>/dev/null | tr -dc '0-9\n' | awk 'length($0)>=5{print; exit}')
+# 该槽 IMSI：★ 2026-12-24 根治短信触发的 AT 雪崩 ——
+#   原走 ATCMD_NODE=$_RIL /sbin/atcmd "AT+CIMI"（SendAtcmd 全局单槽），收短信/刷短信页时
+#   与 rild CIAT 抢会话，导致 ofono SendAtcmd 永久 InProgress → atgate 队列堆积 →
+#   dev.cgi 挂死 → httpd 子进程堆积 → web 崩。改走纯 DBus SimManager.SubscriberIdentity
+#   （不占 AT 会话）；读不到则 IMSI 空，select_chan 回退按槽默认通道（不影响功能）。
+IMSI=$(dbus-send --system --print-reply --reply-timeout=3000 --dest=org.ofono "$_RIL" \
+       org.ofono.SimManager.GetProperties 2>/dev/null \
+       | sed -n '/string "SubscriberIdentity"/{n;s/.*string "\([0-9]*\)".*/\1/p;}' \
+       | sed -n '1p' | tr -dc '0-9')
+case "$IMSI" in ''|*[!0-9]*) IMSI="" ;; esac
 
 chan_cimi() {  # $1=通道号 -> 打印其绑定 IMSI（失败空）
   _dev="/dev/stty_lte$1"
@@ -108,6 +117,13 @@ send_wait() {  # $1=cmd  $2=timeout
   done
   return 1
 }
+
+# ★ 2026-12-24：设 CNMI 也走直连空闲串口（旁路 SendAtcmd，避免收短信时挂死全局 AT 会话）
+if [ "$MODE" = cnmi ]; then
+  send_wait "AT+CNMI=3,1,0,1,0" 3 >/dev/null 2>&1
+  echo "ok"
+  exit 0
+fi
 
 if [ "$MODE" = del ]; then
   send_wait "AT+CMGF=0" 2

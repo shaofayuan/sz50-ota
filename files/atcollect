@@ -367,7 +367,7 @@ collect_sig() {
             printf '%s' "$_cnow" > "$CESQ_AT_LAST" 2>/dev/null
             _cq=$(_at 2 "$_node" 'AT+CESQ')
             case "$_cq" in
-                *'+CESQ:'*) _t=${_cq#*+CESQ:}; _cesq_v=${_t%%OK*}; _cesq_v=${_cesq_v//$'\r'/}; _cesq_v=${_cesq_v# }; _cesq_v=${_cesq_v% } printf '%s' "$_cesq_v" > "$CESQ_AT_VAL" 2>/dev/null ;;
+                *'+CESQ:'*) _t=${_cq#*+CESQ:}; _cesq_v=${_t%%OK*}; _cesq_v=${_cesq_v//$'\r'/}; _cesq_v=${_cesq_v# }; _cesq_v=${_cesq_v% }; printf '%s' "$_cesq_v" > "$CESQ_AT_VAL" 2>/dev/null ;;
             esac
         fi
         _fail_clear

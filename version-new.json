@@ -1,8 +1,8 @@
 {
-  "version": "1.5.154",
+  "version": "1.5.168",
   "platform": "new",
-  "released": "2026-12-24",
-  "note": "插电时指示灯自动点亮且不熄灭(ledw插电解除关灯/空闲熄灭标志)",
+  "released": "2026-12-29",
+  "note": "修指示灯双写/关机充电/切卡自动/短信AT雪崩/流量统计服务误报",
   "files": [
     {
       "path": "/srv/www/app.js",
@@ -17,7 +17,7 @@
     {
       "path": "/srv/www/index.html",
       "url": "files-new/index.html",
-      "sha256": "6d6d383a01609a09148eebd13fb37d446edfab7ba32150ac92caf99dfb048a20"
+      "sha256": "9b76956fe4c9ef3243f3360c422087353503f2f2c62231fb38e234cfb76668ec"
     },
     {
       "path": "/srv/www/cgi-bin/dev.cgi",
@@ -117,7 +117,7 @@
     {
       "path": "/sbin/atgate",
       "url": "files-new/atgate",
-      "sha256": "023d8916d148e1da1da2da9d9e3ff6b849590bfb79e9d8a0a5c296464b97187d"
+      "sha256": "fcaef925dc030c46c91f765961c77ad3d9d9db25f06fe7899f1b0634f2477c53"
     },
     {
       "path": "/sbin/atcmd",
@@ -172,7 +172,7 @@
     {
       "path": "/srv/www/sms_read.sh",
       "url": "files-new/sms_read.sh",
-      "sha256": "06701cc5b53e21154a563a906db00099638049f627de853f8476b8edcdea1733"
+      "sha256": "030abf10101e316585f400473dc03d37987b0bdc116f928a6adafa7a46fc7dfd"
     },
     {
       "path": "/srv/www/sms_pdu.py",
@@ -182,7 +182,7 @@
     {
       "path": "/srv/www/sms_cnmi_boot.sh",
       "url": "files-new/sms_cnmi_boot.sh",
-      "sha256": "4f3cabec813e3a3266efa5b5471019a4cf07758f164b83678f11dc3d2ed436d8"
+      "sha256": "63a6474332ac57a596a58d6a6ef2fea8b2a847acb254135f7dd5bf0c2830217d"
     },
     {
       "path": "/home/root/fyapp/smsfwd.sh",

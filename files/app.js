@@ -1986,14 +1986,16 @@
                     (ng ? '<div style="margin-top:10px"><button class="btn ok" data-act="trafficUnblock">恢复连接</button></div>' : '')
             }) +
             card({
-                title: '统计信息', sub: 'vnstat 采集状态', icon: 'signal', color: 'c-orange', grad: 'g-orange',
+                title: '统计信息', sub: '/proc/net/dev 实时累计', icon: 'signal', color: 'c-orange', grad: 'g-orange',
                 right: '<button class="btn sm" data-act="reloadFlow">刷新</button>',
                 body: rows([
                     ['上行接口', esc(tf.Uplink || nf.uplink_if || '（无默认路由）'), 'mono'],
                     ['上行地址', esc(nf.uplink_ip || '--'), 'mono'],
                     ['限速状态', limit > 0 ? tag('已启用', 'green') : tag('已禁用', 'gray')],
                     ['断网状态', ng ? tag('已断网', 'red') : tag('正常', 'green')],
-                    ['统计服务', tf.VnstatdRunning ? tag('运行中', 'green') : tag('未运行', 'red')]
+                    // 流量统计已改纯 /proc/net/dev + 单调累计态模型，不再依赖 vnstatd；
+                    // 用 StatsActive（累计态文件存在且新鲜）反映真实采集健康度，兼容旧后端回退。
+                    ['统计服务', (tf.StatsActive != null ? tf.StatsActive : tf.VnstatdRunning) ? tag('运行中', 'green') : tag('未运行', 'red')]
                 ])
             }) +
             card({

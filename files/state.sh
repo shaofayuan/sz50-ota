@@ -583,7 +583,45 @@ _DB_EOF
     # ★ 尾换行必须带（2026-10-24 修坑）：POSIX read 对无尾换行文件会正常赋值
     # 但返回非 0，worker 侧 `read x < f || x=":"` 曾因此把正确值覆盖成 ":"
     # → 灯恒红闪。写侧带上 \n，双保险（ledw.sh 读取侧也已改为容错）。
-    printf '%s:%s:%s\n' "$S_REG" "$S_NR" "$S_SIM" > /tmp/fyapp_led_sig 2>/dev/null
+    # ★ 2026-12-24 第4字段 SA：S_ACT=NR(act 10/11/12)=纯5G SA，否则 NSA/ENDC。
+    #   led_apply 据此区分：SA 只亮 5G 绿(4G 灭)，NSA 才 4G/5G 双绿。
+    #   旧 3 字段消费方读前 3 段不受影响（向后兼容）。
+    _led_sa=0
+    case "$S_ACT" in NR) _led_sa=1 ;; esac
+
+    # ★★ 2026-12-25 指示灯注册态滞回去抖（修「4G/5G 灯反复切换」）：
+    #   AT 会话偶发 InProgress/卡死时 CGREG 会瞬时回 stat=8(emergency) 或空，
+    #   使 sig 在 1:1:1:1 与 0:0:0:0 间硬跳，4G/5G 灯反复切换。
+    #   仅对【写 led_sig 的灯态】做滞回：本拍未注册(REG 非 1/5)但有卡(S_SIM=1)
+    #   且最近 60s 有过有效注册(REG=1/5)时，沿用上次有效 REG:NR:SA，过滤 AT 瞬态；
+    #   真无卡(S_SIM=0)或有效态超 60s 则如实反映。用独立局部变量，不污染 state.json
+    #   （面板网络信息仍显示真实 AT 状态，遵守「网络信息不回退旧快照」）。
+    _led_reg=$S_REG; _led_nr=$S_NR
+    _gfile=/tmp/.fyapp_led_sig_good
+    _gts_file=/tmp/.fyapp_led_sig_good_ts
+    case "$S_REG" in
+        1|5)
+            printf '%s:%s:%s\n' "$S_REG" "$S_NR" "$_led_sa" > "$_gfile" 2>/dev/null
+            printf '%s\n' "$SNAP_NOW" > "$_gts_file" 2>/dev/null
+            ;;
+        *)
+            if [ "$S_SIM" = 1 ] && [ -s "$_gfile" ] && [ -s "$_gts_file" ]; then
+                _gts=""; read -r _gts 2>/dev/null < "$_gts_file" || :
+                case "$_gts" in ''|*[!0-9]*) _gts=0 ;; esac
+                if [ $(( SNAP_NOW - _gts )) -le 60 ] 2>/dev/null; then
+                    _good=""; read -r _good 2>/dev/null < "$_gfile" || :
+                    _g_reg=${_good%%:*}
+                    _gr=${_good#*:}; _g_nr=${_gr%%:*}; _g_sa=${_gr#*:}
+                    case "$_g_reg" in
+                        1|5)
+                            case "$_g_sa" in 1|0) _led_reg=$_g_reg; _led_nr=$_g_nr; _led_sa=$_g_sa ;; esac
+                            ;;
+                    esac
+                fi
+            fi
+            ;;
+    esac
+    printf '%s:%s:%s:%s\n' "$_led_reg" "$_led_nr" "$S_SIM" "$_led_sa" > /tmp/fyapp_led_sig 2>/dev/null
     # 唤醒 worker：fifo 写 1 字节 → read -t 立即返回，注册态变化 ~0ms 反映到灯
     # （不唤醒也只会晚最多 100ms 拍子；fifo 不存在时 ledw_wake 静默跳过）。
     ledw_wake 2>/dev/null
@@ -1439,11 +1477,11 @@ _conn_fast() {
             esac
         fi
         case "$_ost" in
-            # ★★ 2026-12-24 P0：无 IP 时即便 registered 也只是「假在线」，不能报 connected=2/online
-            #   （否则面板显示已联网、wan_data_heal 又被清零；交给 net.sh pdp_ensure 30s 后重激活）
-            registered) _conn=1; _st=searching ;;
-            searching)  _conn=1; _st=searching ;;
-            *)          _conn=0; _st="" ;;
+            # ★★ 2026-12-24 P1：无蜂窝 IP 就是没有数据面，一律报 connected=0「未联网」。
+            #   原 P0 把 registered/searching 报 connected=1，前端 conn===1 显示「已连接」，
+            #   导致「无 IP + CGATT=0 + 无默认路由」时仍显示已连接的假在线；
+            #   只有真正拿到蜂窝 IP、ping 通过后（上面 _wanip 分支）才报 online/已联网。
+            registered|searching|*) _conn=0; _st=searching ;;
         esac
         # 无 IP 属重建期，保留失败计数（不强制清零，防一好一坏掩盖断网）
     fi

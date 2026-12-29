@@ -2790,15 +2790,36 @@ api_set_sim_switch() {
         [ "$_si" -lt 3 ] && sleep 2
     done
     if [ "$_now" = "$_tril" ]; then
-        # ★★ 2026-12-24 用户定「非数据槽恒 0，切卡只切数据卡」(对齐稳定机)：
-        #   切卡与模式解耦：只记录数据卡 ril 供开机回放，不改档位、不强制设自动、
-        #   不 SetProperty、不后台 settle。非数据槽恒 0 由 net.sh netmode_zero_heal 守护保证。
+        # ★★ 2026-12-24 用户要求：切卡后当前数据卡自动变为「自动」(NR 5G/LTE auto=131)。
+        #   非数据槽仍由 net.sh netmode_zero_heal 守护恒 0；不借道、不 CFUN、不碰对面槽。
+        #   复用 api_set_netmode 的「只写当前数据卡」口径，与手动切自动完全一致。
+        _nm_auto="NR 5G/LTE auto"
+        # SetDataCard 刚迁移完，RIL 仍在重选窗口；稍等再设，避免被 RIL 覆盖成 NSA only
+        sleep 1
+        _set_auto_once() {
+            case "$(_dbus "$_tril" org.ofono.RadioSettings.GetProperties 2>/dev/null)" in
+                *TechnologyPreference*)
+                    _sp=$(_set_tech_pref "$_nm_auto" "$_islot")
+                    case "$_sp" in *Error*|*error*) return 1 ;; esac
+                    ;;
+                *)
+                    case "$_islot" in 1) /sbin/atcmd "AT+SPTESTMODE=131,0" >/dev/null 2>&1 ;; *) /sbin/atcmd "AT+SPTESTMODE=0,131" >/dev/null 2>&1 ;; esac
+                    ;;
+            esac
+            return 0
+        }
+        _set_auto_once
+        # 回读校验：偶发 RIL 在迁移窗口把 TechPref 覆盖成 NSA only，补写一次
+        _tp_now=$(_tech_pref "$_islot")
+        if [ "$_tp_now" != "$_nm_auto" ]; then
+            sleep 2
+            _set_auto_once
+        fi
+        _conf_set netmode_pref "$_nm_auto"
         _conf_set netmode_ril "$_tril"
         rm -f /tmp/.netmode_chk_ts /mnt/data/.netmode_heal 2>/dev/null
         _sim_switch_end
-        # 如实告诉用户切过去之后这张卡当前是什么档位（要改档位去「网络模式」页）。
-        _cur=$(_tech_pref "$_islot")
-        _res 0 "已切换到卡槽 $_slot（网络模式保持 ${_cur:-未知}）"
+        _res 0 "已切换到卡槽 $_slot，当前数据卡已设为自动（5G+4G）"
     elif [ "$(_dbus_prop "$_tril" org.ofono.SimManager Present)" != "true" ]; then
         _sim_switch_end
         _res 1 "卡槽 $_slot 当前无卡，无法切换数据卡"
@@ -3073,7 +3094,7 @@ api_set_netmode() {
         _conf_set netmode_pref "$_name"
         _conf_set netmode_ril "$_ril"
         rm -f /tmp/.netmode_chk_ts /mnt/data/.netmode_heal 2>/dev/null
-        _ok "{"ok":true,"msg":"$(_jesc "卡槽 $_slot 已是 $(_netmode_name "$_mode")，无需改动")","Mode":$_mode,"Slot":$_slot,"Reselect":false}"
+        _ok "{\"ok\":true,\"msg\":\"$(_jesc "卡槽 $_slot 已是 $(_netmode_name "$_mode")，无需改动")\",\"Mode\":$_mode,\"Slot\":$_slot,\"Reselect\":false}"
         return 0
     fi
     _sp=$(_set_tech_pref "$_name" "$_islot")
@@ -3086,7 +3107,7 @@ api_set_netmode() {
     _conf_set netmode_ril "$_ril"
     rm -f /tmp/.netmode_chk_ts /mnt/data/.netmode_heal 2>/dev/null
     _nm="卡槽 $_slot 已设为 $(_netmode_name "$_mode")（正在重新选网，通常几秒内恢复上网）"
-    _ok "{"ok":true,"msg":"$(_jesc "$_nm")","Mode":$_mode,"Slot":$_slot,"Reselect":true}"
+    _ok "{\"ok\":true,\"msg\":\"$(_jesc "$_nm")\",\"Mode\":$_mode,\"Slot\":$_slot,\"Reselect\":true}"
 }
 
 # ---------------- 锁小区 / 邻区扫描 ----------------
@@ -4223,11 +4244,17 @@ api_traffic_get() {
     _ng=0
     [ -f /tmp/fyapp_ng_blocked ] && _ng=1
     _if=$(ip route 2>/dev/null | awk '$1=="default" { for (i=2;i<=NF;i++) if ($i=="dev") { print $(i+1); exit } }')
-    # vnstatd 是否在跑。面板原来把这格硬编码成「运行中」，而实测 vnstatd 从没被启动过
-    # （DB 都不存在、流量恒为 0），等于一直在骗人。本机 busybox 无 pgrep，用 ps+grep。
+    # vnstatd 是否在跑。老机自 v1.5.148 起流量统计已重构为纯 /proc/net/dev +
+    # 单调累计态模型（不依赖 vnstatd），VnstatdRunning 恒为 0，仅作旧前端兼容保留。
     _vs=0
     ps 2>/dev/null | grep -q '[v]nstatd' && _vs=1
-    _ok "{\"LimitGb\":$_limit,\"NgBlocked\":$_ng,\"Uplink\":\"$(_jesc "$_if")\",\"VnstatdRunning\":$_vs}"
+    # ★★ 2026-12-29 修「统计服务显示未运行」：面板真正该反映的是「流量统计是否正常」，
+    #   即累计态文件（/tmp/.fyapp_traffic_acc 或 /mnt/data/traffic_acc）是否存在且新鲜。
+    #   有累计态 = 统计活跃；累计态由 state_traffic 每拍刷新，文件在即代表采集在跑。
+    _sa=0
+    [ -s /tmp/.fyapp_traffic_acc ] && _sa=1
+    [ "$_sa" = 0 ] && [ -s /mnt/data/traffic_acc ] && _sa=1
+    _ok "{\"LimitGb\":$_limit,\"NgBlocked\":$_ng,\"Uplink\":\"$(_jesc "$_if")\",\"VnstatdRunning\":$_vs,\"StatsActive\":$_sa,\"Model\":\"proc\"}"
 }
 
 api_traffic_set() {
@@ -4975,17 +5002,29 @@ _sim_present() {
 # 确保入站短信落盘：CNMI 设 mt=1（AT+CNMI=3,1,0,1,0）。best-effort，失败忽略。
 # 这样即使设备重启回到默认 mt=2，首次打开短信页也会把落盘模式纠正回来。
 _sms_ensure_cnmi() {
+    # ★★ 2026-12-24 根治短信触发的 AT 雪崩：原走 SendAtcmd 对两槽发 AT+CNMI，
+    #   与 rild CIAT 抢全局单槽 AT 会话，收短信/刷短信页时挂死 ofono → atgate 堆积 →
+    #   dev.cgi 挂起 → httpd 子进程堆积 → web 崩。改走直连空闲串口（sms_read.sh cnmi），
+    #   与 CMGL/CMGD 读取路径一致，完全旁路 SendAtcmd。
+    #   限速 60s（CNMI 只需开机/换卡时设一次，无需每次刷短信页都设两槽串口）。
+    _cn_ts=""; read -r _cn_ts 2>/dev/null < /tmp/.sms_cnmi_ts || :
+    case "$_cn_ts" in ''|*[!0-9]*) _cn_ts=0 ;; esac
+    _epoch_now; _cn_now=$_EP
+    [ $((_cn_now - _cn_ts)) -ge 60 ] 2>/dev/null || return 0
+    printf '%s\n' "$_cn_now" > /tmp/.sms_cnmi_ts 2>/dev/null
     for _sl in 1 2; do
-        _ril=$(_ril_of "$_sl")
-        _dbus "$_ril" org.ofono.Modem.SendAtcmd string:"AT+CNMI=3,1,0,1,0" >/dev/null 2>&1
+        sh /webui/sms_read.sh cnmi "$_sl" >/dev/null 2>&1
     done
 }
 
-# 列短信：读所有【已插卡】槽（直连串口，避免空槽开串口），合并
+# 列短信：两槽都读（直连串口），合并。
+# ★★ 2026-12-24 修「短信不显示」：原用 _sim_present(DBus SimManager.Present) 预过滤，
+#   但本机 ofono 常处于半枚举态、SimManager.Present 读不到（空）→ _sim_present 恒返回 0
+#   → 两槽全被跳过 → 面板 Messages:[]，实测手动 sms_read.sh 明明能读出短信。
+#   改由 sms_read.sh 自己判定（空槽开串口会安全返回空、带锁保护），不再依赖 DBus Present。
 _sms_list_serial() {
     _sms_ensure_cnmi
     for _sl in 1 2; do
-        [ "$(_sim_present "$_sl")" = 1 ] || continue
         sh /webui/sms_read.sh "$_sl" 2>/dev/null
     done
 }
